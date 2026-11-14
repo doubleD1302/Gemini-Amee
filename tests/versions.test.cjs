@@ -60,3 +60,11 @@ test('main.cjs exposes appVersion/protocol/extension to the UI but not the token
   const body = main.slice(start, main.indexOf('\n}', start));
   assert.ok(start > 0 && !/token/i.test(body), 'publicBridgeInfo never includes the token');
 });
+
+test('content.js clears a stale HUD left by an older extension build and explains the "reload the tab" situation', () => {
+  const src = read('extension/content.js');
+  assert.match(src, /getElementById\('gps-bridge-hud'\)\?\.remove\(\)/);
+  assert.ok(src.indexOf("getElementById('gps-bridge-hud')?.remove()") < src.indexOf('function addHud'), 'stale HUD is removed before the new one is built');
+  assert.match(src, /Extension vừa được cập nhật · nhấn F5/);
+  assert.match(src, /chrome\.runtime\.id/);
+});

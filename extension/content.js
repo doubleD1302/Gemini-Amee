@@ -3,6 +3,9 @@
 (() => {
   if (window.__gpsBridgeInjected) return;
   window.__gpsBridgeInjected = true;
+  // Sau khi Reload extension mà chưa tải lại tab, HUD của bản cũ còn sót trên trang (script cũ không gọi được extension nữa).
+  // Xoá nó để HUD của bản này được dựng lại thay vì bị bỏ qua.
+  try { document.getElementById('gps-bridge-hud')?.remove(); document.getElementById('gps-bridge-diag')?.remove(); } catch (_) { /* bỏ qua */ }
   let active = null;
   let seenCount = 0;
   let lastText = '';
@@ -442,7 +445,9 @@
       else if (result?.error && !result.error.includes('Chưa cấu hình')) setBadge('Bridge chưa kết nối', 'error');
       else if (!result?.error) setBadge('Sẵn sàng nhận prompt', 'ready');
     } catch {
-      setBadge('Bridge chưa sẵn sàng', 'error');
+      // Extension vừa được Reload/cập nhật: script cũ trên trang mất liên lạc với extension → cần tải lại tab.
+      const stale = !(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+      setBadge(stale ? 'Extension vừa được cập nhật · nhấn F5 để tải lại tab Gemini' : 'Bridge chưa sẵn sàng', 'error');
     } finally {
       polling = false;
     }
