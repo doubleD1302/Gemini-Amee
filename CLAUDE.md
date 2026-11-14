@@ -25,11 +25,11 @@ Giao tiếp và UI bằng **tiếng Việt**. Không có API key Gemini; không 
 - `desktop/workspace.cjs` – truy cập file an toàn (realpath, ghi nguyên tử, .gitignore, chấm điểm ngữ cảnh, `configureContext`).
 - `desktop/checkpoints.cjs`, `desktop/diff.cjs` – hoàn tác (lưu ngoài project), unified diff, `parseUnified/sideBySide/firstChangedLine/diffExtras`.
 - `extension/` – `selectors.js` (bảng SELECTORS + find*/diagnose; nguồn của docs/diagnose-gemini-dom.js, sinh bằng `node scripts/make-diagnostic-snippet.cjs`), `md.js`, `content.js` (tự động hóa DOM Gemini, đính kèm ảnh, tự chuyển cuộc trò chuyện khi `job.navigate`), `background.js`, `popup.*`.
-- `src/` – React UI; `AgentSessions.tsx` (tab phiên song song) → `AgentPanel.tsx` (tab Agent, gắn `sessionId`) cùng `RulesPanel`, `GitPanel`, `TerminalPanel`, `PreviewPanel`; `SettingsPanel` nằm trong tab Bridge; `src/utils/historyStorage.ts` lưu lịch sử vào localStorage.
+- `src/` – React UI; khung nhập của App có công tắc Chat (chỉ đọc) ↔ Agent (giao việc cho phiên chính, ghi file có duyệt); `AgentSessions.tsx` (tab phiên song song) → `AgentPanel.tsx` (tab Agent, gắn `sessionId`) cùng `RulesPanel`, `GitPanel`, `TerminalPanel`, `PreviewPanel`; `SettingsPanel` nằm trong tab Bridge; `src/utils/historyStorage.ts` lưu lịch sử vào localStorage.
 
 ## Lệnh
 ```
-npm test                 # node --test tests/*.test.cjs  (249 test; KHÔNG dùng `node --test tests/`)
+npm test                 # node --test tests/*.test.cjs  (250 test; KHÔNG dùng `node --test tests/`)
 npx tsc --noEmit         # strict, phải exit 0
 npx vite build
 npm run package:win      # build bản Windows; xem docs/PACKAGING.md (ký mã, phát hành)

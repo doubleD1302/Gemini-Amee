@@ -5082,3 +5082,10 @@ button:disabled {
 .bridge-compat { display: block; margin-top: 4px; line-height: 1.45; }
 .bridge-compat.ok { color: #10b981; }
 .bridge-compat.outdated, .bridge-compat.newer { color: #f59e0b; }
+
+/* Công tắc Chat ↔ Agent trong khung nhập */
+.mode-seg { display: inline-flex; border: 1px solid rgba(148,163,184,.3); border-radius: 8px; overflow: hidden; padding: 0 !important; }
+.mode-seg button { display: inline-flex; align-items: center; gap: 5px; background: none; border: 0; color: inherit; font: inherit; font-size: 11.5px; padding: 4px 9px; cursor: pointer; opacity: .75; }
+.mode-seg button.on { background: rgba(99,102,241,.22); opacity: 1; font-weight: 600; }
+.mode-seg button.on.agent { background: rgba(16,185,129,.2); color: #6ee7b7; }
+.auto-edit { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; cursor: pointer; }

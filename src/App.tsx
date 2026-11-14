@@ -1,7 +1,7 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, ErrorInfo, FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import {
-  Activity, ArrowRight, ArrowUp, BookOpen, BookOpenText, Brain, BrainCircuit,
+  Activity, ArrowRight, ArrowUp, BookOpen, BookOpenText, Bot, Brain, BrainCircuit,
   Check, CheckCircle2, ChevronDown, ChevronRight, ClipboardCopy, Clock,
   Code2, Copy, Cpu, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder,
   FolderOpen, Globe2, HelpCircle, History, KeyRound, Layers3,
@@ -101,6 +101,19 @@ function MainApp() {
   const [onboardingTab, setOnboardingTab] = useState<TabType>('quickstart');
   const [selectedModel, setSelectedModel] = useState<ModelOption>('gemini-pro');
   const [analysisMode, setAnalysisMode] = useState<ModeOption>('general');
+  // Chế độ gửi: Chat (Gemini chỉ đọc code được gom) hoặc Agent (Gemini đọc, sửa file, chạy lệnh qua Studio — mọi thay đổi có duyệt).
+  const [agentMode, setAgentModeState] = useState<boolean>(() => { try { return window.localStorage.getItem('gps.agentMode') === '1'; } catch { return false; } });
+  const [agentAuto, setAgentAuto] = useState(false);
+  const setAgentMode = useCallback((on: boolean) => {
+    setAgentModeState(on);
+    try { window.localStorage.setItem('gps.agentMode', on ? '1' : '0'); } catch { /* chỉ là tiện ích */ }
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    window.studio.agent.state().then(s => { if (alive) setAgentAuto(s.policy.autoEdits); }).catch(() => undefined);
+    const off = window.studio.agent.onState(s => { if (alive) setAgentAuto(s.policy.autoEdits); });
+    return () => { alive = false; off(); };
+  }, []);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
@@ -491,6 +504,25 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
   const sendMessage = useCallback(async (customPrompt?: string) => {
     const rawText = (customPrompt || question).trim();
     if (!rawText || !workspace || busy) return;
+    if (agentMode && !customPrompt) {
+      // Chế độ Agent: giao việc cho Agent (phiên chính). Mọi sửa file hiện diff để bạn duyệt; lệnh terminal luôn cần duyệt.
+      setBusy(true);
+      setError('');
+      try {
+        const st = await window.studio.agent.state();
+        if (!st.id || st.status === 'idle') await window.studio.agent.start(rawText);
+        else if (st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled') await window.studio.agent.reply(rawText);
+        else throw new Error(`Agent chưa nhận được việc mới (trạng thái: ${st.status}). Hãy duyệt, trả lời hoặc dừng ở tab Agent trước.`);
+        setQuestion('');
+        setInspectorTab('agent');
+        inform('Đã giao cho Agent. Theo dõi và duyệt thay đổi ở tab Agent.');
+      } catch (err) {
+        setError(normalizedError(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     const text = getPromptWithMode(rawText, analysisMode);
     setBusy(true);
     setError('');
@@ -542,7 +574,7 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     } finally {
       setBusy(false);
     }
-  }, [question, workspace, busy, activeFile, analysisMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, messages.length]);
+  }, [question, workspace, busy, activeFile, analysisMode, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, messages.length]);
 
   const handleComposerKey = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -917,8 +949,8 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
           <div className="sidebar-foot">
             <div className="sidebar-foot-icon"><ShieldCheck size={17} /></div>
             <div>
-              <strong>Read-only workspace</strong>
-              <span>An toàn 100% · Không sửa file</span>
+              <strong>{agentMode ? 'Agent được ghi file' : 'Read-only workspace'}</strong>
+              <span>{agentMode ? 'Mọi thay đổi cần bạn duyệt · hoàn tác được' : 'Chat không sửa file'}</span>
             </div>
             <LockKeyhole size={13} />
           </div>
@@ -1402,7 +1434,19 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
               <div className="composer-actions">
                 <div className="composer-hints">
                   <span><Layers3 size={12} /> Tự động gom code</span>
-                  <span><LockKeyhole size={12} /> Chỉ đọc (Read-only)</span>
+                  <span className="mode-seg" role="group" aria-label="Chế độ gửi">
+                    <button type="button" className={!agentMode ? 'on' : ''} onClick={() => setAgentMode(false)} title="Chat: Gemini chỉ đọc phần code Studio gom giúp, không ghi file nào.">
+                      <LockKeyhole size={12} /> Chat · chỉ đọc
+                    </button>
+                    <button type="button" className={agentMode ? 'on agent' : ''} onClick={() => setAgentMode(true)} title="Agent: Gemini tự đọc, đề xuất sửa file và chạy lệnh qua Studio. Mọi thay đổi hiện diff để bạn duyệt (hoàn tác được); lệnh terminal luôn cần bạn duyệt.">
+                      <Bot size={12} /> Agent · ghi file (có duyệt)
+                    </button>
+                  </span>
+                  {agentMode && (
+                    <label className="auto-edit" title="Bật thì các lần sửa/tạo file tự áp dụng (vẫn hoàn tác được). Chạy lệnh terminal LUÔN cần bạn duyệt.">
+                      <input type="checkbox" checked={agentAuto} onChange={e => { void window.studio.agent.setPolicy({ autoEdits: e.target.checked }); }} /> Tự duyệt sửa file
+                    </label>
+                  )}
                   {!connected && <span className="offline-hint"><Globe2 size={12} /> Chế độ thủ công sẵn sàng</span>}
                 </div>
                 <div className="composer-buttons">
@@ -1418,8 +1462,8 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
                     className="send-button"
                     onClick={() => sendMessage()}
                     disabled={!workspace || !question.trim() || busy}
-                    aria-label="Gửi câu hỏi"
-                    title="Gửi câu hỏi (Enter)"
+                    aria-label={agentMode ? 'Giao việc cho Agent' : 'Gửi câu hỏi'}
+                    title={agentMode ? 'Giao việc cho Agent (Enter)' : 'Gửi câu hỏi (Enter)'}
                   >
                     {busy ? <LoaderCircle size={17} className="spin" /> : <ArrowUp size={18} />}
                   </button>
@@ -1624,7 +1668,9 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
 
           <div className="inspector-footer">
             <TerminalSquare size={15} />
-            <span>Local execution <strong>disabled</strong> (Chỉ đọc)</span>
+            {agentMode
+              ? <span>Chạy lệnh cục bộ: <strong>luôn cần bạn duyệt</strong> (tab Agent)</span>
+              : <span>Chat: <strong>không</strong> chạy lệnh, không sửa file (chuyển sang Agent để ghi file)</span>}
           </div>
         </aside>
       </div>
