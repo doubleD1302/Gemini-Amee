@@ -133,3 +133,80 @@ test('browser file writes are only PROPOSALS delegated to Studio, never written 
     assert.match(bad.data.error,/outside project/);
   }finally{await bridge.stop();}
 });
+
+test('long-poll /v1/next?wait returns a job as soon as it is enqueued, without waiting for the poll cycle',async()=>{
+  const {bridge,call}=await harness();
+  try{
+    const started=Date.now();
+    const pending=call('/v1/next?wait=5000');
+    await new Promise(r=>setTimeout(r,150));
+    assert.equal(bridge.isConnected(),true,'an open long-poll counts as connected');
+    bridge.enqueue('q','prompt-lp',[]);
+    const res=await pending;
+    assert.equal(res.status,200);
+    assert.equal(res.data.job.prompt,'prompt-lp');
+    assert.ok(Date.now()-started<2000,'job delivered immediately, not after the wait timeout');
+    assert.equal(bridge.jobs[0].status,'dispatched');
+    assert.equal(bridge.waiters.size,0);
+  }finally{await bridge.stop();}
+});
+
+test('long-poll times out with job:null, is capped by maxLongPollMs, and an old extension (no wait) still gets an immediate answer',async()=>{
+  const {bridge,call}=await harness({maxLongPollMs:300});
+  try{
+    const t0=Date.now();
+    const res=await call('/v1/next?wait=999999');
+    assert.equal(res.data.job,null);
+    const took=Date.now()-t0;
+    assert.ok(took>=250&&took<3000,`capped wait (${took}ms)`);
+    const t1=Date.now();
+    const old=await call('/v1/next');
+    assert.equal(old.data.job,null);
+    assert.ok(Date.now()-t1<250,'no wait parameter means no long-poll');
+  }finally{await bridge.stop();}
+});
+
+test('long-poll wakes for model actions and a requeued job; a disconnected waiter never swallows a job',async()=>{
+  const {bridge,call}=await harness();
+  try{
+    bridge.lastSeen=Date.now();
+    const p1=call('/v1/next?wait=5000');
+    await new Promise(r=>setTimeout(r,100));
+    bridge.requestModelScan();
+    const r1=await p1;
+    assert.equal(r1.data.job,null);
+    assert.equal(r1.data.modelAction.type,'scan');
+
+    // Client hủy long-poll: waiter phải bị gỡ, job sau đó vẫn còn trong hàng đợi.
+    const ctrl=new AbortController();
+    const {url,token}=bridge.info();
+    const aborted=fetch(url+'/v1/next?wait=5000',{headers:{Authorization:`Bearer ${token}`},signal:ctrl.signal}).catch(()=>null);
+    await new Promise(r=>setTimeout(r,100));
+    assert.equal(bridge.waiters.size,1);
+    ctrl.abort();await aborted;
+    await new Promise(r=>setTimeout(r,100));
+    assert.equal(bridge.waiters.size,0,'waiter removed on disconnect');
+    const j=bridge.enqueue('q','after-abort',[]);
+    assert.equal(bridge.getJob(j.id).status,'queued');
+
+    // Job bị xếp lại (navigating) đánh thức long-poll đang chờ.
+    const first=await call('/v1/next');assert.equal(first.data.job.id,j.id);
+    const p2=call('/v1/next?wait=5000');
+    await new Promise(r=>setTimeout(r,100));
+    await call('/v1/result','POST',{id:j.id,status:'error',text:'nav',code:'navigating'});
+    const r2=await p2;
+    assert.equal(r2.data.job.id,j.id);
+  }finally{await bridge.stop();}
+});
+
+test('POST /v1/model/passive updates the current Gemini model while a long-poll is open',async()=>{
+  const {bridge,call}=await harness();
+  try{
+    const r=await call('/v1/model/passive','POST',{current:'2.5 Flash'});
+    assert.equal(r.status,200);
+    assert.equal(bridge.model.current,'2.5 Flash');
+    const bad=await call('/v1/model/passive','POST',{current:'evil@x.com'});
+    assert.equal(bad.status,200);
+    assert.equal(bridge.model.current,'2.5 Flash','e-mail-like text is never stored');
+  }finally{await bridge.stop();}
+});

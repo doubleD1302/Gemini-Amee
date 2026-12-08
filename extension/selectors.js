@@ -99,7 +99,49 @@
       '[class*="file-preview"]',
       '[class*="image-preview"]'
     ],
-    fileInput: ['input[type="file"]']
+    fileInput: ['input[type="file"]'],
+    // Nút mở menu chọn model/chế độ trên Gemini Web (đã xác nhận mẫu tiếng Việt: "Mở công cụ chọn chế độ, hiện tại là …").
+    modelSwitcher: [
+      'button[aria-label*="Mở công cụ chọn chế độ" i]',
+      'button[aria-label*="công cụ chọn chế độ" i]',
+      'button[aria-label*="chọn mô hình" i]',
+      'button[aria-label*="Open mode picker" i]',
+      'button[aria-label*="Open model picker" i]',
+      'button[aria-label*="mode picker" i]',
+      'button[aria-label*="model picker" i]',
+      'button[aria-label*="model selector" i]',
+      '[data-test-id="bard-mode-menu-button"]',
+      'bard-mode-switcher button',
+      '[data-test-id*="mode-menu"] button',
+      '[data-test-id*="mode-menu"]',
+      '[data-test-id*="model-switcher"] button',
+      '[data-test-id*="bard-mode"] button',
+      '.input-area-switch button',
+      '[role="button"][aria-label*="chọn chế độ" i]',
+      '[role="button"][aria-label*="mode picker" i]'
+    ],
+    // Chữ trên nút chọn chế độ (đã xác nhận 2026-12-09): ".picker-primary-text" = model ("Carbon"),
+    // ".picker-secondary-text" = cấp độ tư duy ("Cao"); chế độ Tự động có thể không có dòng phụ.
+    pickerPrimary: ['.picker-primary-text', '[class*="picker-primary"]'],
+    pickerSecondary: ['.picker-secondary-text', '[class*="picker-secondary"]'],
+    // Menu chế độ gốc (đã xác nhận 2026-12-09): <gem-menu data-test-id="gem-mode-menu" role="menu">, mục <gem-menu-item role="menuitemradio">
+    // có ".label" (tên hiển thị) và ".sublabel" (tên model, ví dụ "4 Carbon"). Mục "Cấp độ tư duy" là role="menuitem" aria-haspopup="true",
+    // mở một <gem-menu> con (Thấp / Trung bình / Cao).
+    modeMenuRoot: ['gem-menu[data-test-id="gem-mode-menu"]', '[data-test-id="bard-mode-desktop-gem-menu"] gem-menu', '[data-test-id*="mode-menu"][role="menu"]'],
+    gemMenu: ['gem-menu', '[role="menu"]'],
+    gemMenuItem: ['gem-menu-item', '[role="menuitemradio"]', '[role="menuitem"]'],
+    // Các mục trong menu chọn model khi popup đang mở (Angular Material CDK overlay / menuitemradio / option).
+    modelMenuItem: [
+      '.cdk-overlay-container [role="menuitemradio"]',
+      '.cdk-overlay-container [role="menuitem"]',
+      '.cdk-overlay-container [role="option"]',
+      '.cdk-overlay-container button.mat-mdc-menu-item',
+      'bard-mode-switcher-menu [role="menuitem"]',
+      '[data-test-id*="bard-mode"] [role="menuitem"]',
+      '[role="menu"] [role="menuitemradio"]',
+      '[role="menu"] [role="menuitem"]',
+      '[role="listbox"] [role="option"]'
+    ]
   };
 
   // Mô tả từng mục để HUD giải thích khi không tìm thấy.
@@ -210,6 +252,338 @@
     return out;
   }
 
+  // ---- Đọc & chuyển đổi Model trên Gemini Web (đồng bộ 2 chiều với Studio) ----
+
+  const ICON_LIGATURE_RE = /^(?:keyboard_arrow_down|keyboard_arrow_up|expand_more|expand_less|arrow_drop_down|arrow_drop_up|check_circle|radio_button_checked|radio_button_unchecked|auto_awesome|spark|bolt|psychology|check|done|lock)\b/gi;
+  const UPGRADE_ITEM_RE = /^(?:nâng cấp|upgrade|get gemini advanced|dùng thử|try gemini|tìm hiểu thêm|learn more|quản lý gói|manage subscription)\b/i;
+
+  function cleanModelLabel(raw, max = 60) {
+    if (!raw) return '';
+    let s = String(raw).replace(/[\x00-\x1f\x7f]/g, ' ');
+    if (s.includes('@')) return '';
+    // Bỏ tên ligature của Material Icon thường dính ở đầu/cuối textContent
+    s = s.trim().replace(ICON_LIGATURE_RE, '').trim();
+    s = s.replace(/\s+(?:keyboard_arrow_down|expand_more|arrow_drop_down|check_circle|check|done)\s*$/i, '').trim();
+    s = s.replace(/\s+/g, ' ').trim();
+    return s.length > max ? s.slice(0, max).trim() : s;
+  }
+
+  /**
+   * Trích tên model đang bật từ aria-label/title hoặc chữ hiển thị trên nút chọn chế độ của Gemini Web.
+   * Ví dụ thật trên Gemini tiếng Việt: "Mở công cụ chọn chế độ, hiện tại là Hydrogen Cao" -> "Hydrogen Cao".
+   * Ví dụ tiếng Anh: "Open mode picker, currently 2.5 Pro" -> "2.5 Pro".
+   */
+  function extractModelNameFromLabel(ariaOrTitle, innerText) {
+    const rawAttr = String(ariaOrTitle || '').replace(/\s+/g, ' ').trim();
+    if (rawAttr && !rawAttr.includes('@')) {
+      const patterns = [
+        /hiện tại là\s+([^·|]+?)$/i,
+        /đang chọn\s+([^·|]+?)$/i,
+        /currently(?:\s+set\s+to|\s+selected)?\s*:?\s+([^·|]+?)$/i,
+        /(?:mode|model)\s+picker\s*[,:-]\s*([^·|]+?)$/i,
+        /chọn\s+(?:chế độ|mô hình)\s*[,:-]\s*([^·|]+?)$/i
+      ];
+      for (const re of patterns) {
+        const m = re.exec(rawAttr);
+        if (m && m[1]) {
+          // Tách mệnh đề phụ sau dấu ", " (ví dụ ", nhấn để thay đổi") nhưng giữ nguyên dấu chấm thập phân như "2.5 Pro"
+          const firstClause = m[1].split(/,\s+/)[0].replace(/[.;)]+$/, '').trim();
+          const cleaned = cleanModelLabel(firstClause, 60);
+          if (cleaned && !/^currently\b|^hiện tại\b/i.test(cleaned)) return cleaned;
+        }
+      }
+    }
+    const fromText = cleanModelLabel(innerText, 60);
+    if (fromText && !/^(?:mở công cụ|open mode|open model|chọn chế độ|mode|model)$/i.test(fromText)) {
+      return fromText;
+    }
+    return '';
+  }
+
+  function findModelSwitcher(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    const accept = el => !isStopLike(el);
+    return findFirst(doc, SELECTORS.modelSwitcher, { isVisible, accept });
+  }
+
+  function firstText(scope, candidates, max = 60) {
+    if (!scope || typeof scope.querySelector !== 'function') return '';
+    for (const sel of candidates) {
+      let node = null;
+      try { node = scope.querySelector(sel); } catch (_) { node = null; }
+      const t = node ? cleanModelLabel(node.textContent, max) : '';
+      if (t) return t;
+    }
+    return '';
+  }
+
+  /**
+   * Đọc thụ động model + cấp độ tư duy đang hiển thị trên Gemini Web (không cần click mở menu).
+   * label = tên model (ví dụ "Carbon"); thinking = cấp độ tư duy ("Cao") hoặc '' nếu không có.
+   * Giao diện cũ không tách 2 dòng: label = cả chuỗi trích từ aria-label, thinking = ''.
+   */
+  function readCurrentModel(doc, opts = {}) {
+    const hit = findModelSwitcher(doc, opts);
+    if (!hit || !hit.el) return null;
+    const g = n => (hit.el.getAttribute && hit.el.getAttribute(n)) || '';
+    const primary = firstText(hit.el, SELECTORS.pickerPrimary, 60);
+    const secondary = firstText(hit.el, SELECTORS.pickerSecondary, 40);
+    if (primary) return { el: hit.el, selector: hit.selector, index: hit.index, label: primary, thinking: secondary };
+    const aria = [g('aria-label'), g('title'), g('mattooltip')].filter(Boolean).join(' · ');
+    const text = (hit.el.innerText !== undefined ? hit.el.innerText : hit.el.textContent) || '';
+    const label = extractModelNameFromLabel(aria, text);
+    return { el: hit.el, selector: hit.selector, index: hit.index, label, thinking: '' };
+  }
+
+  // ---- Menu chế độ dạng <gem-menu> (giao diện Gemini 2026-12) ----
+  const THINKING_TRIGGER_RE = /^(?:cap do tu duy|muc do tu duy|muc do suy nghi|do sau suy nghi|thinking level|thinking|reasoning level|reasoning effort)\b/;
+
+  function ownerMenu(el) {
+    try { return el && typeof el.closest === 'function' ? el.closest('gem-menu, [role="menu"]') : null; } catch (_) { return null; }
+  }
+
+  function findModeMenuRoot(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    const hit = findFirst(doc, SELECTORS.modeMenuRoot, { isVisible });
+    return hit ? hit.el : null;
+  }
+
+  /** Các mục THUỘC TRỰC TIẾP một menu (bỏ mục của menu con lồng bên trong). */
+  function directMenuItems(menu, isVisible) {
+    if (!menu) return [];
+    for (const sel of SELECTORS.gemMenuItem) {
+      const list = safeAll(menu, sel).list.filter(i => ownerMenu(i) === menu).filter(isVisible);
+      if (list.length) return list;
+    }
+    return [];
+  }
+
+  function itemTexts(item) {
+    const label = firstText(item, ['.label', '[class*="label"]:not([class*="sublabel"])'], 80);
+    const sub = firstText(item, ['.sublabel', '[class*="sublabel"]'], 140);
+    if (label) return { label, sub };
+    const lines = String((item.innerText !== undefined ? item.innerText : item.textContent) || '').split(/\r?\n/).map(l => cleanModelLabel(l, 140)).filter(Boolean);
+    return { label: cleanModelLabel(lines[0] || '', 80), sub: cleanModelLabel(lines.slice(1).join(' · '), 140) };
+  }
+
+  function isSelectedItem(item) {
+    const g = n => (item.getAttribute && item.getAttribute(n)) || '';
+    const cls = ' ' + g('class').toLowerCase() + ' ';
+    return g('aria-checked') === 'true' || g('aria-selected') === 'true' || cls.includes(' selected ') || cls.includes('is-selected') || cls.includes('mdc-list-item--selected');
+  }
+
+  function isThinkingTrigger(item) {
+    const g = n => (item.getAttribute && item.getAttribute(n)) || '';
+    const { label } = itemTexts(item);
+    return THINKING_TRIGGER_RE.test(normalizeFold(label)) || (g('aria-haspopup') === 'true' && g('role') === 'menuitem');
+  }
+
+  /** "4 Carbon" -> "Carbon"; "Gemini 3 Pro" -> giữ nguyên; rỗng -> ''. Dùng làm id ổn định khớp với chữ trên nút chọn. */
+  function shortModelName(sub, label) {
+    const m = /^\s*\d+(?:\.\d+)?\s+([^·|]{1,40})$/.exec(String(sub || ''));
+    return m ? cleanModelLabel(m[1], 40) : cleanModelLabel(label, 60);
+  }
+
+  /** Mục chọn model trong menu gem-menu gốc (không gồm "Cấp độ tư duy"). [] nếu menu kiểu mới chưa mở. */
+  function findGemModeItems(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    const root = findModeMenuRoot(doc, { isVisible });
+    if (!root) return [];
+    const out = [];
+    for (const item of directMenuItems(root, isVisible)) {
+      if (isOwnUi(item) || isThinkingTrigger(item)) continue;
+      const { label, sub } = itemTexts(item);
+      if (!label) continue;
+      const g = n => (item.getAttribute && item.getAttribute(n)) || '';
+      const disabled = Boolean(item.disabled) || g('aria-disabled') === 'true';
+      const isUpgrade = UPGRADE_ITEM_RE.test(label) || UPGRADE_ITEM_RE.test(sub);
+      out.push({ el: item, id: shortModelName(sub, label), label, description: sub, selected: isSelectedItem(item), disabled, isUpgrade });
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  /** Mục "Cấp độ tư duy" trong menu chế độ đang mở (null nếu model hiện tại không có cấp độ tư duy). */
+  function findThinkingTrigger(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    const root = findModeMenuRoot(doc, { isVisible });
+    if (!root) return null;
+    return directMenuItems(root, isVisible).find(isThinkingTrigger) || null;
+  }
+
+  /** Các cấp độ tư duy trong menu con đang mở: [{ el, id, label, description, selected }]. */
+  function findThinkingMenuItems(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    const root = findModeMenuRoot(doc, { isVisible });
+    const menus = safeAll(doc, 'gem-menu').list.concat(safeAll(doc, '[role="menu"]').list)
+      .filter((m, i, a) => a.indexOf(m) === i && m !== root && !isOwnUi(m) && isVisible(m));
+    for (const menu of menus) {
+      const items = directMenuItems(menu, isVisible).filter(i => ((i.getAttribute && i.getAttribute('role')) || '') !== 'menuitem' || !isThinkingTrigger(i));
+      const out = items.map(item => {
+        const { label, sub } = itemTexts(item);
+        return { el: item, id: label, label, description: sub, selected: isSelectedItem(item) };
+      }).filter(x => x.label);
+      if (out.length) return out.slice(0, 8);
+    }
+    return [];
+  }
+
+  const THINKING_ALIASES = [
+    ['thap', 'low', 'nhanh', 'fast', 'minimal'],
+    ['trung binh', 'medium', 'vua', 'balanced', 'can bang'],
+    ['cao', 'high', 'ky luong', 'max', 'deep']
+  ];
+  /** Khớp cấp độ tư duy theo tên (không dấu, không phân biệt hoa/thường) hoặc từ đồng nghĩa Anh/Việt. */
+  function matchThinkingOption(options, target) {
+    if (!Array.isArray(options) || !options.length || !target) return null;
+    const t = normalizeFold(target);
+    const exact = options.find(o => normalizeFold(o.label) === t || normalizeFold(o.id) === t);
+    if (exact) return exact;
+    const group = THINKING_ALIASES.find(g => g.includes(t));
+    if (group) return options.find(o => group.includes(normalizeFold(o.label))) || null;
+    return null;
+  }
+
+  function normalizeFold(s) {
+    return String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * Đọc danh sách các tuỳ chọn model trong menu popup đang mở của Gemini Web.
+   * Trả về mảng [{ el, id, label, description, selected, disabled, isUpgrade }].
+   */
+  function findModelMenuItems(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    const gem = findGemModeItems(doc, { isVisible });
+    if (gem.length) return gem;
+    let rawEls = [];
+    for (const sel of SELECTORS.modelMenuItem) {
+      const list = safeAll(doc, sel).list.filter(e => !isOwnUi(e)).filter(isVisible);
+      if (list.length) { rawEls = list; break; }
+    }
+    if (!rawEls.length) return [];
+
+    const current = opts.currentLabel || (readCurrentModel(doc, { isVisible }) || {}).label || '';
+    const currentNorm = normalizeFold(current);
+    const seen = new Set();
+    const out = [];
+
+    for (const item of rawEls) {
+      const g = n => (item.getAttribute && item.getAttribute(n)) || '';
+      const cls = g('class').toLowerCase();
+      const disabled = Boolean(item.disabled) || g('aria-disabled') === 'true' || item.hasAttribute?.('disabled') || cls.includes('disabled');
+
+      // Ưu tiên tách dòng tiêu đề và dòng mô tả phụ
+      let titleText = '';
+      let descText = '';
+      const titleNode = item.querySelector && item.querySelector('[data-test-id*="title"], [class*="mode-title"], [class*="model-title"], [class*="item-title"], strong, b');
+      const descNode = item.querySelector && item.querySelector('[data-test-id*="desc"], [data-test-id*="subtitle"], [class*="description"], [class*="subtitle"], small');
+      if (titleNode && titleNode.textContent) {
+        titleText = cleanModelLabel(titleNode.textContent, 60);
+      }
+      if (descNode && descNode.textContent) {
+        descText = cleanModelLabel(descNode.textContent, 140);
+      }
+
+      const rawFull = String((item.innerText !== undefined ? item.innerText : item.textContent) || '');
+      const lines = rawFull
+        .split(/\r?\n/)
+        .map(l => cleanModelLabel(l, 140))
+        .filter(Boolean);
+
+      if (!titleText && lines.length > 0) {
+        titleText = cleanModelLabel(lines[0], 60);
+        if (!descText && lines.length > 1) descText = cleanModelLabel(lines.slice(1).join(' · '), 140);
+      }
+      if (!titleText) {
+        titleText = cleanModelLabel(g('aria-label') || g('title'), 60);
+      }
+      if (!titleText) continue;
+
+      const norm = normalizeFold(titleText);
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+
+      const checkIcon = item.querySelector && item.querySelector('mat-icon, .google-symbols');
+      const iconTxt = checkIcon ? String(checkIcon.textContent || '').trim().toLowerCase() : '';
+      const selected =
+        g('aria-checked') === 'true' ||
+        g('aria-selected') === 'true' ||
+        cls.includes('is-selected') ||
+        cls.includes('mdc-list-item--selected') ||
+        iconTxt === 'check' ||
+        iconTxt === 'check_circle' ||
+        iconTxt === 'done' ||
+        iconTxt === 'radio_button_checked' ||
+        Boolean(currentNorm && norm === currentNorm);
+
+      const isUpgrade = UPGRADE_ITEM_RE.test(titleText) || UPGRADE_ITEM_RE.test(descText);
+      out.push({
+        el: item,
+        id: titleText,
+        label: titleText,
+        description: descText && descText !== titleText ? descText : '',
+        selected,
+        disabled,
+        isUpgrade
+      });
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  const MODEL_PRESET_KEYWORDS = {
+    'gemini-flash': ['flash', 'nhanh', 'fast', 'toc do', 'lite', 'tieu chuan', 'standard', 'low', 'thap'],
+    'gemini-thinking': ['thinking', 'think', 'suy luan', 'tu duy', 'reasoning', 'deep think', 'phan tich'],
+    'gemini-pro': ['pro', 'advanced', 'ultra', 'cao', 'high', 'chuyen sau', 'deep']
+  };
+
+  /**
+   * Tìm mục model phù hợp nhất với yêu cầu `target` (hỗ trợ cả tên thật từ Gemini Web lẫn preset gemini-pro/flash/thinking).
+   */
+  function matchModelOption(options, target) {
+    if (!Array.isArray(options) || !options.length || !target) return null;
+    const rawTarget = String(target).replace(/^web:/i, '').trim();
+    if (!rawTarget || rawTarget.toLowerCase() === 'auto') return null;
+    const targetNorm = normalizeFold(rawTarget);
+    const candidates = options.filter(o => o && !o.disabled && !o.isUpgrade);
+    if (!candidates.length) return null;
+
+    // 1. Khớp chính xác theo id hoặc label
+    const exact = candidates.find(o => normalizeFold(o.id) === targetNorm || normalizeFold(o.label) === targetNorm);
+    if (exact) return exact;
+
+    // 2. Khớp chuỗi con trực tiếp trên tên hiển thị (ví dụ "2.5 Pro" khớp "Gemini 2.5 Pro")
+    const sub = candidates.find(o => {
+      const l = normalizeFold(o.label);
+      return l && (l.includes(targetNorm) || (targetNorm.length >= 4 && targetNorm.includes(l)));
+    });
+    if (sub) return sub;
+
+    // 3. Khớp theo họ preset ngữ nghĩa (gemini-pro / gemini-flash / gemini-thinking)
+    const presetKey = Object.keys(MODEL_PRESET_KEYWORDS).find(k => k === targetNorm || targetNorm === k.replace('gemini-', ''));
+    const keywords = presetKey ? MODEL_PRESET_KEYWORDS[presetKey] : null;
+    if (keywords) {
+      // Ưu tiên khớp trong label trước, sau đó mới xét tới description
+      for (const kw of keywords) {
+        const hitLabel = candidates.find(o => normalizeFold(o.label).includes(kw));
+        if (hitLabel) return hitLabel;
+      }
+      for (const kw of keywords) {
+        const hitDesc = candidates.find(o => normalizeFold(o.description).includes(kw));
+        if (hitDesc) return hitDesc;
+      }
+    }
+    return null;
+  }
+
   function isIconSend(icon) {
     const text = (icon.textContent || '').trim().toLowerCase();
     const iconName = ((icon.getAttribute && icon.getAttribute('data-mat-icon-name')) || '').toLowerCase();
@@ -310,11 +684,14 @@
     const nc = findNewChat(doc, { isVisible });
     results.newChat = targetEntry(by.newChat, tryAll(doc, SELECTORS.newChat, isVisible), nc);
 
+    const curModel = readCurrentModel(doc, { isVisible });
+
     return {
       version: 1,
       at: new Date().toISOString(),
       path: sanitizePath(opts.pathname),
       results,
+      currentModel: curModel ? curModel.label : '',
       // Mục cốt lõi để gửi tự động chạy được: ô nhập + nút Gửi (hoặc dự phòng Enter) + khối trả lời.
       coreOk: results.composer.ok
     };
@@ -431,7 +808,13 @@
     };
   }
 
-  const api = { SELECTORS, TARGETS, findFirst, findComposer, findResponses, findResponseContent, findStopButton, findNewChat, findCodeBlocks, findSendButton, countAttachmentPreviews, findFileInputs, diagnose, formatReport, collectHints, collectResponseSkeleton, skeletonOf, isOwnUi, isStopLike, defaultVisible };
+  const api = {
+    SELECTORS, TARGETS, findFirst, findComposer, findResponses, findResponseContent, findStopButton, findNewChat,
+    findCodeBlocks, findSendButton, countAttachmentPreviews, findFileInputs,
+    findModelSwitcher, extractModelNameFromLabel, readCurrentModel, findModelMenuItems, matchModelOption,
+    findModeMenuRoot, findGemModeItems, findThinkingTrigger, findThinkingMenuItems, matchThinkingOption, shortModelName,
+    diagnose, formatReport, collectHints, collectResponseSkeleton, skeletonOf, isOwnUi, isStopLike, defaultVisible
+  };
   root.__gpsSelectors = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -12,8 +12,8 @@ function errText(err: unknown): string {
  * Xem trước web (Giai đoạn 3, mục 2). Tuỳ chọn và luôn hỏi quyền: bạn tự mở trang (chỉ localhost) và tự bấm chụp;
  * ảnh chỉ rời máy khi bạn gửi tin nhắn kèm ảnh. Agent muốn mở/chụp phải qua thẻ duyệt ở timeline.
  */
-export function PreviewPanel({ sessionId, onToast }: { sessionId: string; onToast: (message: string) => void }) {
-  const [open, setOpen] = useState(false);
+export function PreviewPanel({ sessionId, onToast, defaultOpen = false }: { sessionId: string; onToast: (message: string) => void; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [st, setSt] = useState<PreviewStatus>({ open: false, url: '' });
   const [url, setUrl] = useState('http://localhost:5173');
   const [err, setErr] = useState('');

@@ -11,7 +11,20 @@
   let lastText = '';
   let lastTextChangedAt = 0;
   let polling = false;
+  let capturing = false;
+  let lastPassiveModel = '';
+  let lastPollOk = false;
+  // Thời gian (ms) — tinh chỉnh độ trễ phản hồi.
+  const T = {
+    longPoll: 15000,        // giữ kết nối chờ việc từ Studio (long-poll)
+    captureEvery: 300,      // chu kỳ đọc câu trả lời đang stream
+    streamEvery: 400,       // gửi bản stream về Studio tối đa mỗi 400ms
+    settleAfterStop: 600,   // đã thấy nút Dừng biến mất: chữ đứng yên 600ms là xong
+    settleNoSignal: 2000,   // không bao giờ thấy nút Dừng (bộ chọn hỏng): giữ quy tắc cũ 2s
+    minRun: 1200            // tối thiểu kể từ lúc gửi trước khi chốt câu trả lời
+  };
   let hudText;
+  let hudDot;
 
   const S = globalThis.__gpsSelectors;
   if (!S) { console.warn('[GPS] selectors.js chưa được nạp'); return; }
@@ -168,34 +181,177 @@
     try { return new URL(expectedUrl).pathname.replace(/^\/u\/\d+/, '') === appPath(); } catch (_) { return true; }
   }
 
+  function currentModelOnPage() {
+    try {
+      const hit = S.readCurrentModel(document, { isVisible: visible });
+      return hit && hit.label ? hit.label : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /** Cấp độ tư duy đang hiển thị trên nút chọn chế độ ("Cao"), '' nếu model hiện tại không có. */
+  function currentThinkingOnPage() {
+    try {
+      const hit = S.readCurrentModel(document, { isVisible: visible });
+      return hit && hit.thinking ? hit.thinking : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  async function waitFor(fn, timeoutMs, stepMs = 90) {
+    const start = Date.now();
+    let v = fn();
+    while (!(Array.isArray(v) ? v.length : v) && Date.now() - start < timeoutMs) {
+      await pause(stepMs);
+      v = fn();
+    }
+    return v;
+  }
+
+  async function closeOpenModelMenu(switcherEl) {
+    const escOpts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true, view: window };
+    for (let i = 0; i < 2 && S.findModelMenuItems(document, { isVisible: visible }).length > 0; i++) {
+      try {
+        const target = document.activeElement || document.body;
+        target.dispatchEvent(new KeyboardEvent('keydown', escOpts));
+        target.dispatchEvent(new KeyboardEvent('keyup', escOpts));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', escOpts));
+      } catch (_) {}
+      await pause(120);
+    }
+    if (switcherEl && S.findModelMenuItems(document, { isVisible: visible }).length > 0) {
+      clickButton(switcherEl);
+      await pause(120);
+    }
+  }
+
+  async function waitForModelMenuItems(timeoutMs = 1400) {
+    return await waitFor(() => S.findModelMenuItems(document, { isVisible: visible }), timeoutMs);
+  }
+
+  /** Mở menu con "Cấp độ tư duy" (khi menu chế độ đang mở) và trả về các cấp độ; [] nếu model hiện tại không có. */
+  async function openThinkingSubmenu() {
+    const trigger = S.findThinkingTrigger(document, { isVisible: visible });
+    if (!trigger) return [];
+    let items = S.findThinkingMenuItems(document, { isVisible: visible });
+    if (items.length) return items;
+    try {
+      for (const type of ['pointerenter', 'mouseenter', 'mouseover']) trigger.dispatchEvent(new MouseEvent(type, { bubbles: type === 'mouseover', cancelable: true, view: window }));
+    } catch (_) {}
+    items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 400);
+    if (items.length) return items;
+    clickButton(trigger);
+    return await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 1200);
+  }
+
+  const publicModels = list => list.filter(x => !x.isUpgrade).map(x => ({ id: x.id, label: x.label, description: x.description || '', selected: Boolean(x.selected) }));
+  const publicLevels = list => list.map(x => ({ id: x.id, label: x.label, description: x.description || '', selected: Boolean(x.selected) }));
+
+  /**
+   * Quét / đổi model / đổi cấp độ tư duy trên Gemini Web.
+   * action.type: 'scan' | 'switch' (target = tên model, ví dụ "Carbon") | 'thinking' (target = "Thấp" | "Trung bình" | "Cao").
+   * Kết quả: { ok, current, thinking, available, thinkingLevels, error }.
+   */
+  async function scanOrSwitchModel(action) {
+    const type = (action && action.type) || 'scan';
+    const target = String((action && action.target) || '').trim();
+    const switcher = S.findModelSwitcher(document, { isVisible: visible });
+    const fail = (error, extra = {}) => ({ ok: false, current: currentModelOnPage(), thinking: currentThinkingOnPage(), available: [], thinkingLevels: [], error, ...extra });
+    if (!switcher || !switcher.el) return fail('Không tìm thấy nút chọn model trên trang Gemini Web. Hãy mở tab gemini.google.com/app.');
+
+    const openMenu = async () => {
+      if (!S.findModelMenuItems(document, { isVisible: visible }).length) clickButton(switcher.el);
+      return await waitForModelMenuItems(1400);
+    };
+    // Đọc lại toàn bộ (model + cấp độ tư duy) rồi đóng menu.
+    const readAll = async () => {
+      const items = await openMenu();
+      const levels = items.length ? await openThinkingSubmenu() : [];
+      const res = { available: publicModels(items), thinkingLevels: publicLevels(levels) };
+      await closeOpenModelMenu(switcher.el);
+      res.current = currentModelOnPage() || (res.available.find(x => x.selected) || {}).id || '';
+      res.thinking = currentThinkingOnPage() || (res.thinkingLevels.find(x => x.selected) || {}).label || '';
+      return res;
+    };
+
+    if (type === 'scan' || !target || (type === 'switch' && target.toLowerCase() === 'auto')) {
+      const all = await readAll();
+      if (!all.available.length) return fail('Không mở được danh sách model trên trang Gemini Web.');
+      return { ok: true, ...all };
+    }
+
+    if (type === 'thinking') {
+      const items = await openMenu();
+      if (!items.length) { await closeOpenModelMenu(switcher.el); return fail('Không mở được menu chế độ trên Gemini Web.'); }
+      const levels = await openThinkingSubmenu();
+      const available = publicModels(items);
+      if (!levels.length) {
+        await closeOpenModelMenu(switcher.el);
+        return fail('Model đang chọn trên Gemini Web không có "Cấp độ tư duy".', { available });
+      }
+      const matched = S.matchThinkingOption(levels, target);
+      if (!matched) {
+        await closeOpenModelMenu(switcher.el);
+        return fail(`Không có cấp độ tư duy "${target}" (hiện có: ${levels.map(l => l.label).join(', ')}).`, { available, thinkingLevels: publicLevels(levels) });
+      }
+      if (!matched.selected) {
+        clickButton(matched.el);
+        await waitFor(() => S.matchThinkingOption([{ id: currentThinkingOnPage(), label: currentThinkingOnPage() }], matched.label), 1500, 100);
+      }
+      const after = await readAll();
+      return { ok: true, ...after };
+    }
+
+    // type === 'switch'
+    const rawItems = await openMenu();
+    const matched = S.matchModelOption(rawItems, target);
+    if (!matched) {
+      const available = publicModels(rawItems);
+      await closeOpenModelMenu(switcher.el);
+      return fail(available.length
+        ? `Không tìm thấy model "${target}" trong menu Gemini Web (hiện có: ${available.map(a => a.id).join(', ')}).`
+        : 'Không mở được danh sách model trên trang Gemini Web.', { available });
+    }
+    if (!matched.selected) {
+      const before = currentModelOnPage();
+      clickButton(matched.el);
+      await waitFor(() => { const cur = currentModelOnPage(); return cur && cur !== before && !S.findModelMenuItems(document, { isVisible: visible }).length; }, 1500, 100);
+    }
+    // Model mới có thể có bộ cấp độ tư duy khác → đọc lại cả hai.
+    const after = await readAll();
+    return { ok: true, ...after };
+  }
+
   function setBadge(message, status = 'idle') {
     if (!hudText) return;
     hudText.textContent = message;
     hudText.dataset.status = status;
+    if (hudDot) {
+      const colors = { ready: '#10b981', done: '#34d399', working: '#38bdf8', error: '#f59e0b', idle: '#94a3b8' };
+      const c = colors[status] || colors.idle;
+      hudDot.style.background = c;
+      hudDot.style.boxShadow = status === 'idle' ? 'none' : `0 0 8px ${c}`;
+    }
   }
 
   function formatToSafeQuillHtml(text) {
-    const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const rawLines = text.split('\n');
+    const escapeLine = s => {
+      let escaped = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      escaped = escaped.replace(/\t/g, '  ').replace(/^ +/, m => '&nbsp;'.repeat(m.length)).replace(/  /g, ' &nbsp;');
+      return escaped;
+    };
+    const rawLines = String(text || '').replace(/\r\n/g, '\n').split('\n');
     const blocks = [];
-    let currentBlock = [];
-
-    for (let i = 0; i < rawLines.length; i++) {
-      const line = rawLines[i];
-      if (line.trim() === '' && currentBlock.length > 0) {
-        blocks.push(currentBlock);
-        currentBlock = [];
-      } else {
-        currentBlock.push(line);
-        if (currentBlock.length >= 25) {
-          blocks.push(currentBlock);
-          currentBlock = [];
-        }
-      }
+    const CHUNK = 40;
+    for (let i = 0; i < rawLines.length; i += CHUNK) {
+      const slice = rawLines.slice(i, i + CHUNK);
+      const inner = slice.map(escapeLine).join('<br>');
+      blocks.push(`<p>${inner || '<br>'}</p>`);
     }
-    if (currentBlock.length > 0) blocks.push(currentBlock);
-
-    return blocks.map(b => `<p>${b.map(escape).join('<br>') || '<br>'}</p>`).join('');
+    return blocks.join('') || '<p><br></p>';
   }
 
   function insertPrompt(text) {
@@ -226,35 +382,47 @@
 
     let injected = false;
 
-    // Method 1: document.execCommand('insertHTML') - fastest, native browser command handled by Quill in one batch
+    // Method 1: Synthetic ClipboardEvent text/plain paste (Quill preserves exact newlines, blank lines & indentation)
     try {
-      injected = document.execCommand('insertHTML', false, safeHtml);
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      const pasteEvt = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt
+      });
+      composer.dispatchEvent(pasteEvt);
       if (composer.textContent && composer.textContent.trim().length > 0) {
         injected = true;
       }
     } catch (_) {}
 
-    // Method 2: Synthetic ClipboardEvent paste fallback (handles custom Quill clipboard listeners)
+    // Method 2: document.execCommand('insertHTML') fallback with preserved indentation & blank lines
     if (!injected || !composer.textContent.trim()) {
       try {
-        const dt = new DataTransfer();
-        dt.setData('text/plain', text);
-        dt.setData('text/html', safeHtml);
-        const pasteEvt = new ClipboardEvent('paste', {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: dt
-        });
-        composer.dispatchEvent(pasteEvt);
+        injected = document.execCommand('insertHTML', false, safeHtml);
         if (composer.textContent && composer.textContent.trim().length > 0) {
           injected = true;
         }
       } catch (_) {}
     }
 
-    // Method 3: Batched HTML block injection fallback (grouped into few paragraphs to prevent Quill UI freeze)
+    // Method 3: Trusted-Types-safe DOM node injection fallback (zero innerHTML)
     if (!injected || !composer.textContent.trim()) {
-      composer.innerHTML = safeHtml;
+      const frag = document.createDocumentFragment();
+      const rawLines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+      const CHUNK = 40;
+      for (let i = 0; i < rawLines.length; i += CHUNK) {
+        const p = document.createElement('p');
+        const slice = rawLines.slice(i, i + CHUNK);
+        slice.forEach((line, idx) => {
+          if (idx > 0) p.appendChild(document.createElement('br'));
+          if (line) p.appendChild(document.createTextNode(line));
+        });
+        if (!p.hasChildNodes()) p.appendChild(document.createElement('br'));
+        frag.appendChild(p);
+      }
+      composer.replaceChildren(frag);
       composer.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', composed: true }));
     }
 
@@ -310,17 +478,29 @@
     if (!active) return;
     const result = await api({ type: 'GPS_REPORT', id: active.id, status, text, conversationUrl: conversationUrlNow(), ...extra });
     if (result?.error) throw new Error(result.error);
-    // Studio đã huỷ job này: dừng chờ câu trả lời.
+    // Studio đã huỷ job này: dừng tạo trên Gemini (nếu đang chạy) và ngừng chờ câu trả lời.
     if (result?.data?.cancelled) {
       active = null;
+      const stopHit = S.findStopButton(document, { isVisible: visible });
+      if (stopHit && stopHit.el) clickButton(stopHit.el);
       setBadge('Studio đã huỷ yêu cầu này', 'ready');
       return 'cancelled';
     }
   }
 
+  async function waitUntilIdle(maxMs) {
+    const start = Date.now();
+    while (busyGenerating() && Date.now() - start < maxMs) await new Promise(r => setTimeout(r, 250));
+  }
+
   async function processJob(job) {
-    active = { id: job.id, started: Date.now(), completed: false, lastReportedStreaming: 0, lastKeepAlive: Date.now() };
+    active = { id: job.id, started: Date.now(), completed: false, lastReportedStreaming: 0, lastKeepAlive: Date.now(), sawBusy: false };
     try {
+      // Long-poll có thể trả job đúng lúc người dùng đang tự chat trên Gemini: đợi lượt đó xong rồi mới điền prompt.
+      if (busyGenerating()) {
+        setBadge('Đang chờ Gemini xong lượt trước…', 'working');
+        await waitUntilIdle(90000);
+      }
       if (job.newChat) {
         setBadge('Đang mở cuộc trò chuyện mới…', 'working');
         const ok = await ensureNewChat();
@@ -340,9 +520,26 @@
         active = null;
         return;
       }
+      // Đồng bộ model + cấp độ tư duy mà Studio chọn trước khi gửi (chỉ khi khác với trang).
+      if (job.model && job.model !== 'auto') {
+        const curModel = currentModelOnPage();
+        const alreadyMatches = curModel && S.matchModelOption([{ id: curModel, label: curModel, description: '', disabled: false }], job.model);
+        if (!alreadyMatches) {
+          setBadge(`Đang đồng bộ model (${job.model})…`, 'working');
+          await reportModel('', await scanOrSwitchModel({ type: 'switch', target: job.model }));
+        }
+      }
+      if (job.thinking) {
+        const curThinking = currentThinkingOnPage();
+        if (curThinking && !S.matchThinkingOption([{ id: curThinking, label: curThinking }], job.thinking)) {
+          setBadge(`Đang đặt cấp độ tư duy (${job.thinking})…`, 'working');
+          await reportModel('', await scanOrSwitchModel({ type: 'thinking', target: job.thinking }));
+        }
+      }
       seenCount = responses().length;
       lastText = '';
       lastTextChangedAt = Date.now();
+      active.started = Date.now();
       const composer = insertPrompt(job.prompt);
       const hasImages = Array.isArray(job.attachments) && job.attachments.length > 0;
       if (hasImages) {
@@ -388,9 +585,16 @@
   }
 
   async function capture(force = false) {
+    if (!active || active.completed || capturing) return;
+    capturing = true;
+    try { await captureOnce(force); } finally { capturing = false; }
+  }
+
+  async function captureOnce(force) {
     if (!active || active.completed) return;
     const text = latestResponse();
     const isBusy = busyGenerating();
+    if (isBusy) active.sawBusy = true;
     if (!text) {
       // Gemini đang "suy nghĩ" chưa có chữ: báo tín hiệu sống để Studio không coi là treo.
       if (isBusy && Date.now() - (active.lastKeepAlive || 0) > 20000) {
@@ -403,18 +607,21 @@
     if (text !== lastText) {
       lastText = text;
       lastTextChangedAt = Date.now();
-      // Real-time streaming update to Studio every ~1000ms
-      if (Date.now() - (active.lastReportedStreaming || 0) > 1000) {
+      // Gửi bản stream về Studio (tối đa mỗi T.streamEvery ms)
+      if (Date.now() - (active.lastReportedStreaming || 0) > T.streamEvery) {
         active.lastReportedStreaming = Date.now();
-        await report('streaming', text).catch(() => {});
+        const rep = await report('streaming', text).catch(() => null);
+        if (rep === 'cancelled' || !active) return;
         setBadge(`Gemini đang viết… (${text.length} ký tự)`, 'working');
       }
       return;
     }
 
-    // Text hasn't changed. Check completion conditions:
-    const isStable = Date.now() - lastTextChangedAt >= 2000;
-    const hasRanMinTime = Date.now() - active.started >= 3000;
+    // Chữ không đổi. Điều kiện hoàn tất: nếu đã thấy nút Dừng rồi nó biến mất thì chốt nhanh (T.settleAfterStop);
+    // nếu chưa từng thấy (bộ chọn nút Dừng không khớp) thì dùng ngưỡng an toàn cũ (T.settleNoSignal).
+    const settle = active.sawBusy ? T.settleAfterStop : T.settleNoSignal;
+    const isStable = Date.now() - lastTextChangedAt >= settle;
+    const hasRanMinTime = Date.now() - active.started >= (active.sawBusy ? T.minRun : 3000);
 
     if (!force) {
       if (isBusy) {
@@ -438,13 +645,37 @@
 
   async function poll() {
     if (active || polling) return;
+    if (busyGenerating()) {
+      setBadge('Đang chờ Gemini xong lượt trước…', 'working');
+      return;
+    }
     polling = true;
     try {
-      const result = await api({ type: 'GPS_POLL' });
+      const curModel = currentModelOnPage();
+      const curThinking = currentThinkingOnPage();
+      lastPassiveModel = curModel ? `${curModel}|${curThinking}` : lastPassiveModel;
+      if (lastPollOk) setBadge(`Sẵn sàng${curModel ? ` · ${curModel}${curThinking ? ' ' + curThinking : ''}` : ''}`, 'ready');
+      const result = await api({ type: 'GPS_POLL', currentModel: curModel, currentThinking: curThinking, wait: T.longPoll });
+      lastPollOk = !result?.error;
+      if (result?.data?.modelAction) {
+        const ma = result.data.modelAction;
+        setBadge(ma.type === 'switch' ? `Đang chuyển model sang ${ma.target}…` : ma.type === 'thinking' ? `Đang đặt cấp độ tư duy: ${ma.target}…` : 'Đang quét danh sách model…', 'working');
+        const sw = await scanOrSwitchModel(ma);
+        await reportModel(ma.id || '', sw);
+        if (sw.ok) {
+          setBadge(`Đã đồng bộ: ${sw.current || ma.target || 'Gemini Web'}${sw.thinking ? ' · ' + sw.thinking : ''} ✓`, 'ready');
+        } else {
+          setBadge(sw.error || 'Không đổi được model trên Gemini Web', 'error');
+        }
+      }
       if (result?.data?.job) await processJob(result.data.job);
       else if (result?.error && !result.error.includes('Chưa cấu hình')) setBadge('Bridge chưa kết nối', 'error');
-      else if (!result?.error) setBadge('Sẵn sàng nhận prompt', 'ready');
+      else if (!result?.error && !result?.data?.modelAction) {
+        const modelSuffix = curModel ? ` · ${curModel}` : '';
+        setBadge(`Sẵn sàng${modelSuffix}`, 'ready');
+      }
     } catch {
+      lastPollOk = false;
       // Extension vừa được Reload/cập nhật: script cũ trên trang mất liên lạc với extension → cần tải lại tab.
       const stale = !(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
       setBadge(stale ? 'Extension vừa được cập nhật · nhấn F5 để tải lại tab Gemini' : 'Bridge chưa sẵn sàng', 'error');
@@ -472,7 +703,16 @@
       color: '#e5e7f3',
       font: '11px system-ui,sans-serif',
       boxShadow: '0 9px 34px #0005',
-      maxWidth: '370px'
+      maxWidth: '390px'
+    });
+    hudDot = document.createElement('span');
+    Object.assign(hudDot.style, {
+      width: '8px',
+      height: '8px',
+      borderRadius: '50%',
+      background: '#94a3b8',
+      flexShrink: '0',
+      transition: 'all 0.2s ease'
     });
     hudText = document.createElement('span');
     hudText.textContent = 'Project Studio · chưa ghép nối';
@@ -486,7 +726,8 @@
       borderRadius: '6px',
       padding: '7px 9px',
       cursor: 'pointer',
-      font: '11px system-ui,sans-serif'
+      font: '11px system-ui,sans-serif',
+      whiteSpace: 'nowrap'
     });
     button.addEventListener('click', () => capture(true));
     const diagBtn = document.createElement('button');
@@ -499,10 +740,11 @@
       borderRadius: '6px',
       padding: '7px 9px',
       cursor: 'pointer',
-      font: '11px system-ui,sans-serif'
+      font: '11px system-ui,sans-serif',
+      whiteSpace: 'nowrap'
     });
     diagBtn.addEventListener('click', () => toggleDiagnostics(div));
-    div.append(hudText, button, diagBtn);
+    div.append(hudDot, hudText, button, diagBtn);
     document.body.append(div);
   }
 
@@ -563,13 +805,22 @@
     document.body.append(panel);
   }
 
+  function sanitizeTargetPath(raw) {
+    const clean = String(raw || '').trim().replace(/^['"`]+|['"`]+$/g, '').replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!clean || clean.length > 200) return '';
+    if (/[<>:"|?*\x00-\x1f]/.test(clean)) return '';
+    if (clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.split('/').includes('..')) return '';
+    return clean;
+  }
+
   function extractTargetFile(code, preEl) {
     const lines = code.split('\n');
     for (let j = 0; j < Math.min(lines.length, 5); j++) {
       const line = lines[j].trim();
-      const match = line.match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN|Đường dẫn):\s*([^\r\n*]+?)(?:\*\/)?$/i);
+      const match = line.match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN|Đường dẫn|filepath):\s*([^\r\n*]+?)(?:\*\/)?$/i);
       if (match && match[1]) {
-        return match[1].trim();
+        const safe = sanitizeTargetPath(match[1]);
+        if (safe) return safe;
       }
     }
     // Check preceding text elements
@@ -579,7 +830,8 @@
       const text = prev.textContent || '';
       const match = text.match(/`([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]{1,10})`/) || text.match(/(?:file|tệp|tạo|sửa)\s*[:`'"]*([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]{1,10})/i);
       if (match && match[1]) {
-        return match[1].trim();
+        const safe = sanitizeTargetPath(match[1]);
+        if (safe) return safe;
       }
       prev = prev.previousElementSibling;
       attempts++;
@@ -587,22 +839,39 @@
     return '';
   }
 
+  function setVibeButtonLabel(btn, prefix, boldText = '', suffix = '') {
+    btn.textContent = '';
+    btn.appendChild(document.createTextNode(prefix));
+    if (boldText) {
+      const b = document.createElement('b');
+      b.textContent = boldText;
+      btn.appendChild(b);
+    }
+    if (suffix) btn.appendChild(document.createTextNode(suffix));
+  }
+
   function injectVibeCodeButtons() {
     const codeBlocks = S.findCodeBlocks(document).els;
     codeBlocks.forEach(block => {
       if (block.querySelector('.gps-vibe-btn') || block.classList.contains('gps-vibe-injected')) return;
-      
+
       const codeEl = block.querySelector('code') || block;
       const fullCode = (codeEl.innerText || codeEl.textContent || '').trim();
       if (!fullCode || fullCode.length < 10) return;
+      // Không chèn nút Vibe vào khối gps-tool của Agent
+      if (/^\s*tool:\s*[a-z][a-z0-9_]*\s*$/im.test(fullCode.split('\n')[0] || '')) return;
 
       const targetFile = extractTargetFile(fullCode, block);
       block.classList.add('gps-vibe-injected');
 
       const btn = document.createElement('button');
       btn.className = 'gps-vibe-btn';
-      const targetBasename = targetFile ? (targetFile.split('/').pop().split('\\').pop()) : '';
-      btn.innerHTML = targetFile ? `⚡ Đề xuất ghi vào <b>${targetBasename}</b>` : `⚡ Đề xuất ghi vào Project`;
+      const targetBasename = targetFile ? (targetFile.split('/').pop() || '') : '';
+      const restoreDefaultLabel = () => {
+        if (targetFile) setVibeButtonLabel(btn, '⚡ Đề xuất ghi vào ', targetBasename);
+        else setVibeButtonLabel(btn, '⚡ Đề xuất ghi vào Project');
+      };
+      restoreDefaultLabel();
       btn.title = targetFile ? `Gửi đề xuất ghi ${targetFile} sang Studio (bạn xem diff và duyệt trước khi ghi)` : `Gửi đề xuất ghi file sang Studio (bạn xem diff và duyệt trước khi ghi)`;
 
       Object.assign(btn.style, {
@@ -647,40 +916,44 @@
 
         let dest = targetFile;
         if (!dest) {
-          dest = prompt('Nhập đường dẫn file trong project (ví dụ: src/App.tsx):', '');
-          if (!dest || !dest.trim()) return;
-          dest = dest.trim();
+          const entered = prompt('Nhập đường dẫn file trong project (ví dụ: src/App.tsx):', '');
+          if (!entered || !entered.trim()) return;
+          dest = sanitizeTargetPath(entered);
+          if (!dest) {
+            setBadge('Đường dẫn file không hợp lệ (phải là đường dẫn tương đối trong project)', 'error');
+            return;
+          }
         }
 
         let cleanCode = fullCode;
         const lines = cleanCode.split('\n');
-        if (lines[0]?.trim().match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN):\s*[^\r\n*]+/i)) {
+        if (lines[0]?.trim().match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN|filepath):\s*[^\r\n*]+/i)) {
           cleanCode = lines.slice(1).join('\n');
         }
 
         btn.disabled = true;
-        btn.textContent = '⏳ Đang ghi...';
+        btn.textContent = '⏳ Đang gửi đề xuất...';
         btn.style.background = '#d97706';
 
         try {
           const resp = await api({ type: 'GPS_WRITE_FILE', path: dest, content: cleanCode });
           if (resp?.error) throw new Error(resp.error);
           // Không ghi trực tiếp: Studio hiện diff và chờ bạn bấm Duyệt.
-          btn.innerHTML = `✓ Đã gửi đề xuất cho <b>${dest.split('/').pop()}</b> · duyệt trong Studio`;
+          setVibeButtonLabel(btn, '✓ Đã gửi đề xuất cho ', dest.split('/').pop() || dest, ' · duyệt trong Studio');
           btn.style.background = '#059669';
           setBadge('Đề xuất ghi file đang chờ bạn duyệt trong Studio', 'ready');
           setTimeout(() => {
             btn.disabled = false;
-            btn.innerHTML = targetFile ? `⚡ Đề xuất ghi vào <b>${targetBasename}</b>` : `⚡ Đề xuất ghi vào Project`;
+            restoreDefaultLabel();
             btn.style.background = '#4f46e5';
           }, 3500);
         } catch (err) {
           setBadge('Không gửi được đề xuất: ' + (err.message || String(err)), 'error');
           btn.disabled = false;
-          btn.innerHTML = `❌ Lỗi`;
+          btn.textContent = '❌ Lỗi';
           btn.style.background = '#dc2626';
           setTimeout(() => {
-            btn.innerHTML = targetFile ? `⚡ Đề xuất ghi vào <b>${targetBasename}</b>` : `⚡ Đề xuất ghi vào Project`;
+            restoreDefaultLabel();
             btn.style.background = '#4f46e5';
           }, 3000);
         }
@@ -690,9 +963,35 @@
     });
   }
 
+  /** Gửi kết quả quét/đổi model về Studio (gồm cấp độ tư duy). */
+  async function reportModel(actionId, sw) {
+    await api({
+      type: 'GPS_MODEL_REPORT',
+      actionId,
+      ok: sw.ok,
+      current: sw.current || currentModelOnPage(),
+      thinking: sw.thinking !== undefined ? sw.thinking : currentThinkingOnPage(),
+      available: sw.available && sw.available.length ? sw.available : undefined,
+      thinkingLevels: Array.isArray(sw.thinkingLevels) ? sw.thinkingLevels : undefined,
+      error: sw.error || ''
+    }).catch(() => {});
+  }
+
+  // Trong lúc long-poll đang chờ, model/cấp độ tư duy đổi tay trên Gemini được báo riêng để Studio cập nhật ngay.
+  async function reportPassiveModel() {
+    if (active || !polling) return;
+    const cur = currentModelOnPage();
+    const thinking = currentThinkingOnPage();
+    const key = `${cur}|${thinking}`;
+    if (!cur || key === lastPassiveModel) return;
+    lastPassiveModel = key;
+    await api({ type: 'GPS_MODEL_PASSIVE', current: cur, thinking }).catch(() => {});
+  }
+
   addHud();
-  setInterval(poll, 800);
-  setInterval(() => { capture(false).catch(() => {}); }, 750);
+  setInterval(poll, 500);
+  setInterval(() => { capture(false).catch(() => {}); }, T.captureEvery);
+  setInterval(() => { reportPassiveModel().catch(() => {}); }, 1500);
   setInterval(injectVibeCodeButtons, 1200);
   void poll();
 })();

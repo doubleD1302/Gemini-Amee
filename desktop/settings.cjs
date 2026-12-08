@@ -11,8 +11,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DEFAULTS = Object.freeze({
-  maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: ''
+  maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '',
+  // Agent tự áp dụng thao tác TẠO/SỬA FILE (luôn có checkpoint hoàn tác). Người dùng chọn bật mặc định (2026-12-09).
+  // KHÔNG ảnh hưởng lệnh terminal/tiến trình/git commit/xem trước: các tool `exec` luôn cần duyệt.
+  autoApplyEdits: true,
+  autoRunCommands: true
 });
+const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands']);
 const RANGES = Object.freeze({
   maxTurns: [5, 100], contextBudgetChars: [20000, 2000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535]
 });
@@ -61,6 +66,7 @@ function sanitize(raw) {
   const out = {};
   for (const k of Object.keys(RANGES)) out[k] = clampInt(r[k], RANGES[k], DEFAULTS[k]);
   out.checkpointDir = typeof r.checkpointDir === 'string' && r.checkpointDir.length <= 500 && !r.checkpointDir.includes('\0') ? r.checkpointDir.trim() : '';
+  for (const k of BOOL_KEYS) out[k] = typeof r[k] === 'boolean' ? r[k] : DEFAULTS[k];
   return out;
 }
 
@@ -83,6 +89,11 @@ class SettingsStore {
     for (const k of Object.keys(p)) {
       if (!(k in DEFAULTS)) throw new Error(`Cài đặt không tồn tại: ${k}`);
       if (k === 'checkpointDir') { next.checkpointDir = validateCheckpointDir(p[k], projectRoot); continue; }
+      if (BOOL_KEYS.includes(k)) {
+        if (typeof p[k] !== 'boolean') throw new Error(`${LABELS[k]} phải là bật/tắt.`);
+        next[k] = p[k];
+        continue;
+      }
       const [min, max] = RANGES[k];
       const n = typeof p[k] === 'number' ? p[k] : typeof p[k] === 'string' && /^\s*\d+\s*$/.test(p[k]) ? parseInt(p[k], 10) : NaN;
       if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${LABELS[k]} phải là số nguyên từ ${min.toLocaleString('vi-VN')} đến ${max.toLocaleString('vi-VN')}.`);
@@ -105,7 +116,9 @@ class SettingsStore {
 
 const LABELS = {
   maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetChars: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (ký tự)', contextFiles: 'Số file tối đa gửi kèm',
-  contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint'
+  contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint',
+  autoApplyEdits: 'Agent tự ghi/tạo/xoá file (có hoàn tác)',
+  autoRunCommands: 'Toàn quyền: Agent tự chạy lệnh terminal (lệnh nguy hiểm vẫn hỏi)'
 };
 
-module.exports = { SettingsStore, DEFAULTS, RANGES, RESTART_KEYS, LABELS, sanitize, validateCheckpointDir, clampInt };
+module.exports = { SettingsStore, DEFAULTS, RANGES, RESTART_KEYS, LABELS, BOOL_KEYS, sanitize, validateCheckpointDir, clampInt };

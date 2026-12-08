@@ -1,8 +1,8 @@
-# Gemini Project Studio (0.2.0)
+# Gemini Project Studio (0.3.0)
 
-A **separate Electron + React coding assistant** for your own projects, using **Gemini Web** in normal Chrome via an opt-in extension. It does **not** call the Gemini API, use Google login cookies, bypass account limits, or require an API key.
+A **separate Electron + React coding assistant** for your own projects, using **Gemini Web** in normal Chrome/Edge via an opt-in extension. It does **not** call the Gemini API, use Google login cookies, bypass account limits, or require an API key.
 
-> **Trạng thái (0.2.0):** Đã có **chế độ Agent** kiểu Antigravity chạy qua Gemini Web (vòng lặp đọc → sửa → chạy lệnh, có duyệt từng bước, hoàn tác). Logic lõi được test bằng Node (250 test, dùng Gemini giả). Bộ chọn DOM đã được chẩn đoán trên Gemini Web thật (giao diện tiếng Việt, 2026-11-14) nhưng **luồng gửi/nhận tự động end-to-end và cửa sổ Electron thật chưa được chạy** — selector có thể vỡ khi Gemini đổi giao diện; dùng nút "Kiểm tra bộ chọn" trên HUD để chẩn đoán. Luôn có đường dự phòng copy/paste thủ công.
+> **Trạng thái (0.3.0):** Đã có **chế độ Agent** kiểu Antigravity chạy qua Gemini Web (vòng lặp đọc → sửa → chạy lệnh, xem trước luồng trực tiếp, duyệt từng bước kèm Diff hoặc tự chối có lý do, hoàn tác qua Checkpoint, hủy job tức thì, đồng bộ ngữ cảnh khi đổi phiên/thư mục). Logic lõi được test toàn diện bằng Node (dùng Gemini giả). Bộ chọn DOM đã được chẩn đoán trên Gemini Web thật (giao diện tiếng Việt) nhưng **luồng gửi/nhận tự động end-to-end và cửa sổ Electron thật cần kiểm tra theo từng đợt cập nhật giao diện Gemini** — dùng nút "Kiểm tra bộ chọn" trên HUD để chẩn đoán. Luôn có đường dự phòng copy/paste thủ công ngay cả khi đang kết nối.
 
 ## Chế độ Agent (mới)
 

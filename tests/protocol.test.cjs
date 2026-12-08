@@ -83,3 +83,19 @@ test('system prompt documents every tool and the safety rules',()=>{
   const recap=buildRecap({systemPrompt:sys,goal:'G',steps:['a','b'],followUp:'tiếp đi'});
   assert.match(recap,/TIẾN ĐỘ ĐÃ LÀM/);assert.match(recap,/- b/);assert.match(recap,/tiếp đi/);
 });
+
+test('write_file and finish bodies after --- preserve literal SEARCH/REPLACE markers verbatim',()=>{
+  const docBody='Ví dụ sửa file:\n<<<<<<< SEARCH\noldLine()\n=======\nnewLine()\n>>>>>>> REPLACE\nHết.';
+  const wf=parseToolCalls(`${F}gps-tool\ntool: write_file\npath: docs/GUIDE.md\n---\n${docBody}\n${F}`);
+  assert.equal(wf.calls.length,1);
+  assert.equal(wf.calls[0].valid,true);
+  assert.equal(wf.calls[0].tool,'write_file');
+  assert.equal(wf.calls[0].args.body,docBody);
+  assert.equal(wf.calls[0].args.edits,undefined);
+
+  const fin=parseToolCalls(`${F}gps-tool\ntool: finish\n---\n${docBody}\n${F}`);
+  assert.equal(fin.calls.length,1);
+  assert.equal(fin.calls[0].valid,true);
+  assert.equal(fin.calls[0].args.body,docBody);
+  assert.equal(fin.calls[0].args.edits,undefined);
+});

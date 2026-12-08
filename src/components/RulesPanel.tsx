@@ -20,8 +20,8 @@ const NEW_SKILL_TEMPLATE = '---\ndescription: \n---\n';
  * Quy tắc & kỹ năng theo project (.gps/rules.md, .gps/skills/*.md). Nội dung có thể đến từ repo lạ nên chỉ được nạp
  * sau khi người dùng duyệt đúng nội dung đó; mọi văn bản hiển thị/sửa dưới dạng text thuần (textarea/React text).
  */
-export function RulesPanel({ onToast }: { onToast: (message: string) => void }) {
-  const [open, setOpen] = useState(false);
+export function RulesPanel({ onToast, defaultOpen = false }: { onToast: (message: string) => void; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [data, setData] = useState<ProjectRules | null>(null);
   const [rules, setRules] = useState('');
   const [skill, setSkill] = useState<{ name: string; text: string; isNew: boolean } | null>(null);

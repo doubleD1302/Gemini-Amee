@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import {
-  Bot, Check, Circle, CircleCheck, ExternalLink, ChevronDown, ChevronRight, ClipboardCopy, FilePen, FileSearch, History, ListChecks, LoaderCircle, Paperclip,
-  Play, RotateCcw, ShieldAlert, ShieldCheck, Square, TerminalSquare, Undo2, X
+  Bot, Check, Circle, CircleCheck, ExternalLink, ChevronDown, ChevronRight, ClipboardCopy,
+  FilePen, FileSearch, History, GitBranch, Globe, ListChecks, LoaderCircle, MessageSquareWarning,
+  Paperclip, ScrollText, Play, RotateCcw, ShieldAlert, ShieldCheck, Square, TerminalSquare, Undo2, X
 } from 'lucide-react';
 import type { AgentAttachment, AgentPending, AgentPlan, AgentPlanStatus, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -19,6 +21,44 @@ const EMPTY: AgentState = {
 };
 
 const fmt = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+
+/** Tách văn xuôi và danh sách tool đang được Gemini stream trực tiếp để hiển thị gọn gàng. */
+function summarizeLiveStream(raw: string): { prose: string; tools: string[] } {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  const proseLines: string[] = [];
+  const tools: string[] = [];
+  let inTool = false;
+  let fenceLen = 0;
+  let fenceChar = '`';
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!inTool) {
+      const m = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\n`]*)$/.exec(line);
+      if (m) {
+        const info = m[2].trim();
+        const nextNonEmpty = (lines.slice(i + 1, i + 4).find(l => l.trim() !== '') || '').trim();
+        if (/^gps-tool\b/i.test(info) || /^tool:\s*[a-z][a-z0-9_]*\s*$/i.test(nextNonEmpty)) {
+          inTool = true;
+          fenceChar = m[1][0];
+          fenceLen = m[1].length;
+          const toolMatch = /^tool:\s*([a-z][a-z0-9_]*)/i.exec(nextNonEmpty);
+          const pathLine = lines.slice(i + 1, i + 6).find(l => /^(?:path|command|pattern|query):\s*/i.test(l.trim()));
+          const detail = pathLine ? pathLine.trim().replace(/^[a-z_]+:\s*/i, '').slice(0, 60) : '';
+          tools.push(`${toolMatch ? toolMatch[1] : 'gps-tool'}${detail ? ` (${detail})` : ''}`);
+          continue;
+        }
+      }
+      proseLines.push(line);
+    } else {
+      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+      if (closeRe.test(line)) {
+        inTool = false;
+      }
+    }
+  }
+  return { prose: proseLines.join('\n').trim(), tools };
+}
 
 /** Ước lượng ngữ cảnh đã dùng trong cuộc trò chuyện Gemini hiện tại (không phải số token thật). */
 function ContextMeterBar({ context: c, canRotate, onRotate }: { context: AgentState['context']; canRotate: boolean; onRotate: () => void }) {
@@ -86,7 +126,7 @@ function fileToBase64(file: File): Promise<string> {
 }
 const kb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-/** Nút đính kèm + danh sách tệp chờ gửi. Ảnh đi qua extension (chưa kiểm chứng trên Gemini thật); tệp văn bản được nhúng thẳng vào prompt. */
+/** Nút đính kèm + danh sách tệp chờ gửi. Ảnh đi qua extension; tệp văn bản được nhúng thẳng vào prompt. */
 function AttachBar({ items, disabled, onPick, onRemove }: { items: AgentAttachment[]; disabled: boolean; onPick: (files: File[]) => void; onRemove: (id: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   return (
@@ -96,7 +136,7 @@ function AttachBar({ items, disabled, onPick, onRemove }: { items: AgentAttachme
       </button>
       <input ref={input} type="file" hidden multiple accept={ATTACH_ACCEPT} onChange={e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) onPick(f); }} />
       {items.map(a => (
-        <span key={a.id} className={`agent-chip ${a.kind}`} title={`${a.name} · ${a.kind === 'image' ? 'ảnh gửi qua extension (cơ chế tải ảnh chưa được kiểm chứng trên Gemini thật)' : 'văn bản nhúng vào prompt'}`}>
+        <span key={a.id} className={`agent-chip ${a.kind}`} title={`${a.name} · ${a.kind === 'image' ? 'ảnh gửi qua extension' : 'văn bản nhúng vào prompt'}`}>
           <span className="agent-chip-name">{a.name}</span>
           <span className="agent-chip-meta">{a.kind === 'image' ? 'ảnh' : 'văn bản'} · {kb(a.size)}</span>
           <button type="button" aria-label={`Bỏ đính kèm ${a.name}`} onClick={() => onRemove(a.id)}><X size={11} /></button>
@@ -105,6 +145,15 @@ function AttachBar({ items, disabled, onPick, onRemove }: { items: AgentAttachme
     </div>
   );
 }
+
+type DockTab = 'changes' | 'git' | 'terminal' | 'preview' | 'rules';
+const DOCK_TABS: { id: DockTab; label: string; title: string; icon: ReactNode }[] = [
+  { id: 'changes', label: 'Thay đổi', title: 'Lịch sử thay đổi & hoàn tác', icon: <History size={13} /> },
+  { id: 'git', label: 'Git', title: 'Trạng thái git, diff và commit có xác nhận', icon: <GitBranch size={13} /> },
+  { id: 'terminal', label: 'Terminal', title: 'Tiến trình nền, log trực tiếp', icon: <TerminalSquare size={13} /> },
+  { id: 'preview', label: 'Xem trước', title: 'Xem trước web localhost + chụp màn hình', icon: <Globe size={13} /> },
+  { id: 'rules', label: 'Quy tắc', title: 'Quy tắc & kỹ năng của project', icon: <ScrollText size={13} /> }
+];
 
 const STATUS_LABEL: Record<AgentState['status'], string> = {
   idle: 'Sẵn sàng',
@@ -117,13 +166,14 @@ const STATUS_LABEL: Record<AgentState['status'], string> = {
 };
 
 function toolIcon(tool?: string) {
-  if (tool === 'run_command') return <TerminalSquare size={14} />;
+  if (tool === 'run_command' || tool === 'process_start' || tool === 'process_send') return <TerminalSquare size={14} />;
+  if (tool === 'git_commit' || tool === 'git_status' || tool === 'git_diff') return <GitBranch size={14} />;
+  if (tool === 'preview_open' || tool === 'preview_screenshot') return <Globe size={14} />;
   if (tool === 'write_file' || tool === 'edit_file') return <FilePen size={14} />;
   return <FileSearch size={14} />;
 }
 function errText(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-  // Electron bọc lỗi IPC: "Error invoking remote method 'x': Error: <thông điệp>"
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
 }
 
@@ -132,7 +182,12 @@ const EDITOR_CHOICES: { id: string; label: string }[] = [
   { id: 'vscode', label: 'VS Code' }, { id: 'cursor', label: 'Cursor' }, { id: 'windsurf', label: 'Windsurf' },
   { id: 'vscode-insiders', label: 'VS Code Insiders' }, { id: 'vscodium', label: 'VSCodium' }, { id: 'default', label: 'Ứng dụng mặc định' }
 ];
-interface DiffPrefs { mode: DiffMode; editor: string; open: (rel: string, line?: number) => void; }
+interface DiffPrefs {
+  mode: DiffMode;
+  editor: string;
+  open: (rel: string, line?: number) => void;
+  previewInStudio?: (rel: string, line?: number) => void;
+}
 const DiffPrefsContext = createContext<DiffPrefs>({ mode: 'unified', editor: 'vscode', open: () => undefined });
 
 function readPref(key: string, fallback: string): string {
@@ -171,9 +226,16 @@ function OpenInEditorButton({ rel, line }: { rel: string; line?: number }) {
   const prefs = useContext(DiffPrefsContext);
   if (!rel) return null;
   return (
-    <button className="agent-link" title={`Mở ${rel} trong editor tại dòng ${line || 1} (bản hiện tại trên đĩa)`} onClick={() => prefs.open(rel, line)}>
-      <ExternalLink size={11} /> Mở tại dòng {line || 1}
-    </button>
+    <div className="agent-editor-links">
+      {prefs.previewInStudio && (
+        <button className="agent-link" title={`Xem ${rel} tại dòng ${line || 1} ngay trong Studio`} onClick={() => prefs.previewInStudio?.(rel, line)}>
+          Xem trong Studio (dòng {line || 1})
+        </button>
+      )}
+      <button className="agent-link" title={`Mở ${rel} trong editor ngoài tại dòng ${line || 1} (bản hiện tại trên đĩa)`} onClick={() => prefs.open(rel, line)}>
+        <ExternalLink size={11} /> Mở editor dòng {line || 1}
+      </button>
+    </div>
   );
 }
 
@@ -198,20 +260,31 @@ function DiffView({ diff, view }: { diff: string; view?: DiffHunkView[] }) {
 function ApprovalCard({ item, busy, onDecide }: {
   item: AgentPending;
   busy: boolean;
-  onDecide: (id: string, decision: 'approve' | 'reject' | 'approve_all_edits' | 'approve_group') => void;
+  onDecide: (id: string, decision: 'approve' | 'reject' | 'approve_all_edits' | 'approve_group', reason?: string) => void;
 }) {
   const isExec = item.kind === 'exec';
   const [tab, setTab] = useState<'one' | 'group'>(item.group ? 'group' : 'one');
+  const [showReason, setShowReason] = useState(false);
+  const [reason, setReason] = useState('');
   const group = item.group || null;
   const showGroup = !!group && tab === 'group';
   return (
     <div className={`agent-approval ${isExec ? 'exec' : 'edit'}`}>
       <div className="agent-approval-head">
         {isExec ? <ShieldAlert size={15} /> : <FilePen size={15} />}
-        <strong>{isExec ? 'Chạy lệnh' : item.tool === 'write_file' ? 'Ghi file' : 'Sửa file'}</strong>
-        {item.source === 'vibe' && <span className="agent-badge">từ trang Gemini</span>}
+        <strong>
+          {isExec
+            ? (item.tool === 'git_commit' ? 'Tạo Git Commit'
+              : item.tool === 'preview_open' ? 'Mở Xem trước Web'
+              : item.tool === 'preview_screenshot' ? 'Chụp màn hình Xem trước'
+              : item.tool === 'process_start' ? 'Chạy tiến trình nền'
+              : item.tool === 'process_send' ? 'Gửi input tiến trình'
+              : 'Chạy lệnh')
+            : item.tool === 'write_file' ? 'Ghi file' : 'Sửa file'}
+        </strong>
+        {item.source === 'vibe' && <span className="agent-badge">đề xuất ngoài</span>}
       </div>
-      <code className="agent-approval-target" title={item.label}>{isExec ? '$ ' : ''}{item.label}</code>
+      <code className="agent-approval-target" title={item.label}>{isExec && item.tool === 'run_command' ? '$ ' : ''}{item.label}</code>
       {item.summary && <div className="agent-approval-summary">{showGroup && group ? group.summary : item.summary}</div>}
       {group && (
         <div className="agent-tabs" role="tablist">
@@ -221,16 +294,42 @@ function ApprovalCard({ item, busy, onDecide }: {
       )}
       {!isExec && <DiffView diff={showGroup && group ? group.diff : item.diff} view={showGroup && group ? group.view : item.view} />}
       {!isExec && <div className="agent-approval-tools"><OpenInEditorButton rel={item.label} line={showGroup && group ? group.line : item.line} /></div>}
-      {isExec && <div className="agent-warn">Lệnh chạy với quyền của bạn trong thư mục dự án. Chỉ duyệt nếu bạn hiểu rõ lệnh này.</div>}
+      {isExec && <div className="agent-warn">Thao tác thực thi cục bộ trong thư mục dự án. Chỉ duyệt nếu bạn hiểu rõ nội dung trên.</div>}
+
+      {showReason && item.source === 'agent' && (
+        <div className="agent-reject-reason">
+          <input
+            type="text"
+            value={reason}
+            onChange={e => setReason(e.target.value)}
+            placeholder="Lý do từ chối hoặc hướng dẫn khác cho Agent (tuỳ chọn, Enter để gửi)…"
+            maxLength={240}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                onDecide(item.id, 'reject', reason.trim());
+              }
+              if (e.key === 'Escape') setShowReason(false);
+            }}
+            autoFocus
+          />
+        </div>
+      )}
+
       <div className="agent-approval-actions">
         <button className="agent-btn primary" disabled={busy} onClick={() => onDecide(item.id, 'approve')}><Check size={14} /> Duyệt{group ? ' thao tác này' : ''}</button>
         {group && item.source === 'agent' && (
           <button className="agent-btn primary" disabled={busy} title="Áp dụng tuần tự cả nhóm thao tác sửa cùng file đã xem ở tab Tổng hợp. Mỗi thao tác vẫn có checkpoint riêng để hoàn tác; lệnh terminal vẫn luôn hỏi." onClick={() => onDecide(item.id, 'approve_group')}><Check size={14} /> Duyệt cả {group.count}</button>
         )}
-        <button className="agent-btn" disabled={busy} onClick={() => onDecide(item.id, 'reject')}><X size={14} /> Từ chối</button>
+        <button className="agent-btn" disabled={busy} onClick={() => onDecide(item.id, 'reject', reason.trim())}><X size={14} /> Từ chối</button>
+        {item.source === 'agent' && !showReason && (
+          <button className="agent-btn ghost small" disabled={busy} title="Kèm lý do để Agent điều chỉnh hướng làm" onClick={() => setShowReason(true)}>
+            <MessageSquareWarning size={13} /> Lý do…
+          </button>
+        )}
         {!isExec && item.source === 'agent' && (
           <button className="agent-btn ghost" disabled={busy} title="Các lần sửa file sau sẽ tự áp dụng. Lệnh terminal vẫn luôn hỏi." onClick={() => onDecide(item.id, 'approve_all_edits')}>
-            Duyệt & tự duyệt sửa file
+            Duyệt &amp; tự duyệt sửa file
           </button>
         )}
       </div>
@@ -238,10 +337,10 @@ function ApprovalCard({ item, busy, onDecide }: {
   );
 }
 
-function StepRow({ step }: { step: AgentStep }) {
+function StepRow({ step, onOpenFile }: { step: AgentStep; onOpenFile?: (rel: string, line?: number) => void }) {
   const [open, setOpen] = useState(false);
   if (step.type === 'assistant') {
-    return <div className="agent-step assistant"><MarkdownRenderer content={step.text || ''} /></div>;
+    return <div className="agent-step assistant"><MarkdownRenderer content={step.text || ''} onOpenFile={p => onOpenFile?.(p)} /></div>;
   }
   if (step.type === 'user') return <div className="agent-step user">{step.text}</div>;
   if (step.type === 'info') return <div className="agent-step info">{step.text}</div>;
@@ -279,26 +378,36 @@ function StepRow({ step }: { step: AgentStep }) {
   );
 }
 
-export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged }: {
+/**
+ * layout:
+ *  - 'full' (mặc định): bảng Agent đầy đủ (trạng thái, luồng bước, khung nhập riêng, dock công cụ).
+ *  - 'transcript': chỉ luồng bước + thẻ duyệt, hiển thị trong khung chat giữa (khung nhập chung của Studio điều khiển Agent).
+ *  - 'tools': chỉ tuỳ chọn diff + dock công cụ (Thay đổi/Git/Terminal/Xem trước/Quy tắc) cho khung bên phải.
+ */
+export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, layout = 'full' }: {
+  layout?: 'full' | 'transcript' | 'tools';
   sessionId?: string;
   connected: boolean;
   workspaceOpen: boolean;
   onToast: (message: string) => void;
   onFilesChanged?: () => void;
+  onOpenFileInStudio?: (rel: string, line?: number) => void;
 }) {
-  // Mỗi phiên song song có API riêng gắn với sessionId; panel được mount lại (key) khi đổi phiên.
   const api = useMemo(() => window.studio.agentFor(sessionId), [sessionId]);
   const [state, setState] = useState<AgentState>(EMPTY);
   const [goal, setGoal] = useState('');
   const [reply, setReply] = useState('');
   const [manual, setManual] = useState('');
+  const [forceManual, setForceManual] = useState(false);
+  const [showLiveStream, setShowLiveStream] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [previous, setPrevious] = useState<PreviousSession | null>(null);
   const [diffMode, setDiffMode] = useState<DiffMode>(() => (readPref('gps.diffMode', 'unified') === 'split' ? 'split' : 'unified'));
   const [editor, setEditor] = useState<string>(() => { const v = readPref('gps.editor', 'vscode'); return EDITOR_CHOICES.some(e => e.id === v) ? v : 'vscode'; });
   const [checkpoints, setCheckpoints] = useState<CheckpointInfo[]>([]);
-  const [showCheckpoints, setShowCheckpoints] = useState(false);
+  const [runningProcs, setRunningProcs] = useState(0);
+  const [dock, setDock] = useState<DockTab | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastStepCount = useRef(0);
 
@@ -306,6 +415,14 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     let alive = true;
     api.state().then(s => { if (alive) setState(s); }).catch(() => {});
     const off = api.onState(s => { if (alive) setState(s); });
+    return () => { alive = false; off(); };
+  }, [api]);
+
+  // Theo dõi số tiến trình nền đang chạy để hiển thị badge trên thanh Dock
+  useEffect(() => {
+    let alive = true;
+    window.studio.terminal.list().then(l => { if (alive) setRunningProcs(l.filter(p => p.status === 'running').length); }).catch(() => {});
+    const off = window.studio.terminal.onUpdate(l => { if (alive) setRunningProcs(l.filter(p => p.status === 'running').length); });
     return () => { alive = false; off(); };
   }, []);
 
@@ -315,7 +432,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     if (!workspaceOpen || state.id) { setPrevious(null); return () => { alive = false; }; }
     api.previous().then(p => { if (alive) setPrevious(p); }).catch(() => { if (alive) setPrevious(null); });
     return () => { alive = false; };
-  }, [workspaceOpen, state.id]);
+  }, [api, workspaceOpen, state.id]);
 
   const openInEditor = useCallback((rel: string, line?: number) => {
     api.openInEditor(rel, line || 1, editor).then(r => {
@@ -323,20 +440,32 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
       else if (r.fallback) onToast('Không mở được bằng editor đã chọn (chưa cài hoặc chưa đăng ký) → đã mở bằng ứng dụng mặc định, không tới đúng dòng.');
     }).catch(err => onToast(errText(err)));
   }, [api, editor, onToast]);
-  const prefs = useMemo<DiffPrefs>(() => ({ mode: diffMode, editor, open: openInEditor }), [diffMode, editor, openInEditor]);
+
+  const prefs = useMemo<DiffPrefs>(
+    () => ({ mode: diffMode, editor, open: openInEditor, previewInStudio: onOpenFileInStudio }),
+    [diffMode, editor, openInEditor, onOpenFileInStudio]
+  );
 
   const refreshCheckpoints = useCallback(() => {
+    if (!workspaceOpen) { setCheckpoints([]); return; }
     api.checkpoints().then(setCheckpoints).catch(() => {});
-  }, []);
-  // Tải lại danh sách checkpoint khi có bước mới (một file vừa được ghi).
+  }, [api, workspaceOpen]);
+
+  useEffect(() => {
+    refreshCheckpoints();
+  }, [refreshCheckpoints]);
+
   useEffect(() => {
     if (state.steps.length !== lastStepCount.current) {
       lastStepCount.current = state.steps.length;
-      if (showCheckpoints) refreshCheckpoints();
+      refreshCheckpoints();
       bottomRef.current?.scrollIntoView({ block: 'end' });
     }
-  }, [state.steps.length, showCheckpoints, refreshCheckpoints]);
-  useEffect(() => { if (showCheckpoints) refreshCheckpoints(); }, [showCheckpoints, refreshCheckpoints]);
+  }, [state.steps.length, refreshCheckpoints]);
+
+  useEffect(() => {
+    if (state.status !== 'running') setForceManual(false);
+  }, [state.status, state.jobId]);
 
   const run = useCallback(async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -346,6 +475,13 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
 
   const start = () => run(async () => { await api.start(goal); setGoal(''); });
   const send = () => run(async () => { await api.reply(reply); setReply(''); });
+  const resetSession = () => run(async () => {
+    const fresh = await api.reset();
+    setState(fresh);
+    setGoal('');
+    setReply('');
+    setError('');
+  });
   const addFiles = (files: File[]) => run(async () => {
     for (const f of files) {
       if (f.size > ATTACH_MAX_BYTES) throw new Error(`${f.name}: tệp quá lớn (tối đa ${ATTACH_MAX_BYTES / 1024 / 1024} MB).`);
@@ -357,8 +493,14 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     const files = Array.from(e.clipboardData.files || []);
     if (files.length) { e.preventDefault(); void addFiles(files); }
   };
-  const decide = (id: string, decision: 'approve' | 'reject' | 'approve_all_edits' | 'approve_group') =>
-    run(async () => { await api.approve(id, decision); if (decision !== 'reject') onFilesChanged?.(); });
+  const decide = (id: string, decision: 'approve' | 'reject' | 'approve_all_edits' | 'approve_group', reason?: string) =>
+    run(async () => {
+      await api.approve(id, decision, reason);
+      if (decision !== 'reject') {
+        refreshCheckpoints();
+        onFilesChanged?.();
+      }
+    });
   const copyPrompt = () => run(async () => {
     if (!state.jobId) return;
     const prompt = await api.jobPrompt(state.jobId);
@@ -366,10 +508,17 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     await window.studio.copy(prompt);
     onToast('Đã sao chép prompt. Dán vào gemini.google.com, rồi dán câu trả lời vào ô bên dưới.');
   });
+  const pasteManualClipboard = () => run(async () => {
+    const clip = await window.studio.readClipboard();
+    if (!clip || !clip.trim()) throw new Error('Bộ nhớ tạm đang trống.');
+    setManual(clip.trim());
+    onToast('Đã dán nội dung từ Clipboard.');
+  });
   const importManual = () => run(async () => {
     if (!state.jobId) return;
     await window.studio.importReply(state.jobId, manual);
     setManual('');
+    setForceManual(false);
   });
   const undo = (cp: CheckpointInfo) => run(async () => {
     try {
@@ -388,42 +537,75 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
 
   const { status } = state;
   const working = status === 'running' || status === 'waiting_approval';
-  const canStart = (status === 'idle' || status === 'cancelled' || status === 'done') && !working;
-  const awaitingReply = status === 'waiting_user' || status === 'done' || status === 'cancelled';
   const hasRun = !!state.id;
+  const canStart = !hasRun && !working;
+  const awaitingReply = hasRun && (status === 'waiting_user' || status === 'done' || status === 'cancelled' || status === 'error');
   const stepList = useMemo(() => state.steps, [state.steps]);
   const waitingForGemini = status === 'running' && !!state.jobId;
+  const liveSummary = useMemo(() => (state.liveText ? summarizeLiveStream(state.liveText) : null), [state.liveText]);
+  const activeCheckpointCount = useMemo(() => checkpoints.filter(c => !c.undone).length, [checkpoints]);
 
   if (!workspaceOpen) {
     return <div className="agent-pane agent-empty"><Bot size={28} /><p>Hãy mở một thư mục dự án để dùng Agent.</p></div>;
   }
 
+  const isTranscript = layout === 'transcript';
+  const isTools = layout === 'tools';
+
+  const prefsBar = (
+    <div className="agent-prefs">
+      <span className="agent-prefs-label">Diff</span>
+      <div className="agent-seg" role="group" aria-label="Kiểu hiển thị diff">
+        <button className={diffMode === 'unified' ? 'on' : ''} onClick={() => { setDiffMode('unified'); writePref('gps.diffMode', 'unified'); }} title="Diff gộp (unified)">Gộp</button>
+        <button className={diffMode === 'split' ? 'on' : ''} onClick={() => { setDiffMode('split'); writePref('gps.diffMode', 'split'); }} title="Diff cạnh nhau: trái = hiện tại, phải = sau khi sửa">Cạnh nhau</button>
+      </div>
+      <span className="agent-prefs-label">Mở bằng</span>
+      <select className="agent-select" value={editor} onChange={e => { setEditor(e.target.value); writePref('gps.editor', e.target.value); }} title="Editor dùng cho nút 'Mở editor dòng N'" aria-label="Editor">
+        {EDITOR_CHOICES.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
+      </select>
+    </div>
+  );
+
+  if (isTools) {
+    return (
+      <DiffPrefsContext.Provider value={prefs}>
+      <div className="agent-pane agent-pane-tools">
+        <div className="agent-top">
+          <div className="agent-top-main">
+            <div className={`agent-status ${status}`}>
+              {working && <LoaderCircle size={13} className="agent-spin" />}
+              <span>{STATUS_LABEL[status]}</span>
+              {hasRun && status !== 'idle' && <span className="agent-turn">lượt {state.turn}/{state.maxTurns}</span>}
+            </div>
+          </div>
+          {prefsBar}
+        </div>
+        {renderDock(true)}
+      </div>
+      </DiffPrefsContext.Provider>
+    );
+  }
+
   return (
     <DiffPrefsContext.Provider value={prefs}>
-    <div className="agent-pane">
-      <div className="agent-top">
-        <div className={`agent-status ${status}`}>
-          {working && <LoaderCircle size={13} className="agent-spin" />}
-          <span>{STATUS_LABEL[status]}</span>
-          {hasRun && status !== 'idle' && <span className="agent-turn">lượt {state.turn}/{state.maxTurns}</span>}
-        </div>
-        <div className="agent-prefs">
-          <div className="agent-seg" role="group" aria-label="Kiểu hiển thị diff">
-            <button className={diffMode === 'unified' ? 'on' : ''} onClick={() => { setDiffMode('unified'); writePref('gps.diffMode', 'unified'); }} title="Diff gộp (unified)">Gộp</button>
-            <button className={diffMode === 'split' ? 'on' : ''} onClick={() => { setDiffMode('split'); writePref('gps.diffMode', 'split'); }} title="Diff cạnh nhau: trái = hiện tại, phải = sau khi sửa">Cạnh nhau</button>
+    <div className={`agent-pane ${isTranscript ? 'agent-pane-transcript' : ''}`}>
+      {!isTranscript && <div className="agent-top">
+        <div className="agent-top-main">
+          <div className={`agent-status ${status}`}>
+            {working && <LoaderCircle size={13} className="agent-spin" />}
+            <span>{STATUS_LABEL[status]}</span>
+            {hasRun && status !== 'idle' && <span className="agent-turn">lượt {state.turn}/{state.maxTurns}</span>}
           </div>
-          <select className="agent-select" value={editor} onChange={e => { setEditor(e.target.value); writePref('gps.editor', e.target.value); }} title="Editor dùng cho nút 'Mở tại dòng N'" aria-label="Editor">
-            {EDITOR_CHOICES.map(e => <option key={e.id} value={e.id}>{e.label}</option>)}
-          </select>
+          <label className="agent-toggle" title="Khi bật, các lần sửa/tạo file tự áp dụng (vẫn hoàn tác được). Chạy lệnh terminal LUÔN cần bạn duyệt.">
+            <input
+              type="checkbox" checked={state.policy.autoEdits}
+              onChange={e => { void api.setPolicy({ autoEdits: e.target.checked }); }}
+            />
+            <span>Tự ghi file</span>
+          </label>
         </div>
-        <label className="agent-toggle" title="Khi bật, các lần sửa/tạo file tự áp dụng (vẫn hoàn tác được). Chạy lệnh terminal LUÔN cần bạn duyệt.">
-          <input
-            type="checkbox" checked={state.policy.autoEdits}
-            onChange={e => { void api.setPolicy({ autoEdits: e.target.checked }); }}
-          />
-          <span>Tự duyệt sửa file</span>
-        </label>
-      </div>
+        {prefsBar}
+      </div>}
       {hasRun && state.context.chatIndex > 0 && (
         <ContextMeterBar
           context={state.context}
@@ -432,119 +614,197 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         />
       )}
       {hasRun && state.plan && state.plan.items.length > 0 && <PlanChecklist plan={state.plan} />}
-      {state.policy.autoEdits && (
+      {state.policy.autoEdits && !isTranscript && (
         <div className="agent-note"><ShieldCheck size={13} /> Sửa file tự áp dụng. Lệnh terminal vẫn luôn hỏi bạn.</div>
       )}
 
       <div className="agent-scroll">
         {!hasRun && previous && (
           <div className="agent-resume">
-            <div className="agent-resume-head"><History size={14} /> <strong>Phiên trước chưa kết thúc trong Studio</strong></div>
+            <div className="agent-resume-head"><History size={14} /> <strong>Phiên trước đã lưu của dự án này</strong></div>
             <div className="agent-resume-goal" title={previous.goal}>{previous.goal}</div>
             <div className="agent-resume-meta">
               Lưu lúc {previous.savedAt ? new Date(previous.savedAt).toLocaleString('vi-VN') : 'không rõ'} · {previous.stepCount} bước
               {previous.filesChanged.length > 0 && <> · đã sửa {previous.filesChanged.length} file ({previous.filesChanged.slice(0, 3).join(', ')}{previous.filesChanged.length > 3 ? '…' : ''})</>}
             </div>
             {previous.interrupted && <div className="agent-warn">Phiên bị gián đoạn khi ứng dụng đóng.{previous.expiredApprovals > 0 ? ` ${previous.expiredApprovals} yêu cầu duyệt đang chờ đã HẾT HẠN và sẽ không tự chạy.` : ''}</div>}
-            <div className="agent-resume-note">Gemini cũ không còn dùng được: tiếp tục sẽ mở chat Gemini mới kèm bản tóm tắt tiến độ. Chính sách tự duyệt luôn tắt sau khi mở lại.</div>
+            <div className="agent-resume-note">Gemini cũ không còn dùng được: tiếp tục sẽ mở chat Gemini mới kèm bản tóm tắt tiến độ. Các yêu cầu duyệt cũ đã hết hạn và không bao giờ tự chạy; việc tự ghi file theo Cài đặt.</div>
             <div className="agent-row">
-              <button className="agent-btn primary" disabled={busy || !connected} title={connected ? '' : 'Cần extension kết nối để gửi tiếp tới Gemini'} onClick={() => run(async () => { await api.resume({ continueRun: true }); setPrevious(null); })}><Play size={14} /> Tiếp tục phiên trước</button>
+              <button className="agent-btn primary" disabled={busy || !connected} title={connected ? '' : 'Cần extension kết nối (hoặc bấm Chỉ xem lại rồi gửi thủ công)'} onClick={() => run(async () => { await api.resume({ continueRun: true }); setPrevious(null); })}><Play size={14} /> Tiếp tục phiên trước</button>
               <button className="agent-btn" disabled={busy} onClick={() => run(async () => { await api.resume({ continueRun: false }); setPrevious(null); })}>Chỉ xem lại</button>
               <button className="agent-btn ghost" disabled={busy} onClick={() => run(async () => { await api.discardPrevious(); setPrevious(null); })}>Bỏ</button>
             </div>
           </div>
         )}
-        {!hasRun && (
+        {!hasRun && state.pending.length === 0 && (
           <div className="agent-intro">
             <Bot size={22} />
-            <p>Giao một mục tiêu, Gemini sẽ tự đọc code, đề xuất sửa file và chạy lệnh qua Studio. <b>Mọi thay đổi và lệnh đều hiện để bạn duyệt</b> (kèm diff), và có thể hoàn tác.</p>
-            {!connected && <p className="agent-warn">Extension chưa kết nối. Vẫn dùng được ở chế độ thủ công: Studio đưa prompt, bạn dán sang Gemini rồi dán câu trả lời về.</p>}
+            <p>Giao một mục tiêu{isTranscript ? ' ở khung nhập bên dưới' : ''}: Gemini sẽ tự đọc code, lập kế hoạch, {state.policy.autoEdits ? <b>tự tạo/sửa file</b> : 'đề xuất sửa file'} và chạy kiểm tra qua Studio. Mọi thay đổi đều kèm diff và <b>hoàn tác được</b>; lệnh terminal luôn hỏi bạn trước.</p>
+            {!connected && <p className="agent-warn">Extension chưa kết nối. Vẫn dùng được 100% ở chế độ thủ công: Studio tạo prompt cho từng lượt, bạn dán sang Gemini rồi dán câu trả lời về.</p>}
           </div>
         )}
 
-        {stepList.map(step => <StepRow key={step.id} step={step} />)}
+        {stepList.map(step => <StepRow key={step.id} step={step} onOpenFile={onOpenFileInStudio} />)}
 
         {state.pending.map(item => <ApprovalCard key={item.id} item={item} busy={busy} onDecide={decide} />)}
 
         {waitingForGemini && (
-          <div className="agent-live">
-            <LoaderCircle size={13} className="agent-spin" />
-            {state.liveText ? `Gemini đang viết… (${state.liveText.length} ký tự)` : connected ? 'Đang chờ Gemini…' : 'Đang chờ bạn đưa prompt sang Gemini'}
+          <div className="agent-live-box">
+            <div className="agent-live">
+              <LoaderCircle size={13} className="agent-spin" />
+              <span>
+                {state.liveText ? `Gemini đang viết… (${state.liveText.length.toLocaleString('vi-VN')} ký tự)` : connected ? 'Đang chờ Gemini suy luận & phản hồi…' : 'Đang chờ bạn đưa prompt sang Gemini'}
+              </span>
+              {state.liveText && (
+                <button type="button" className="agent-link" onClick={() => setShowLiveStream(v => !v)}>
+                  {showLiveStream ? 'Thu gọn' : 'Xem trực tiếp'}
+                </button>
+              )}
+              {connected && (
+                <button type="button" className="agent-link" onClick={() => setForceManual(v => !v)} title="Dùng khi tab Gemini bị kẹt không tự gửi/nhận được">
+                  {forceManual ? 'Ẩn thủ công' : 'Thủ công (copy/dán)'}
+                </button>
+              )}
+            </div>
+            {showLiveStream && liveSummary && (liveSummary.prose || liveSummary.tools.length > 0) && (
+              <div className="agent-live-preview">
+                {liveSummary.prose && <div className="agent-live-prose">{liveSummary.prose.slice(-900)}</div>}
+                {liveSummary.tools.length > 0 && (
+                  <div className="agent-live-tools">
+                    {liveSummary.tools.map((t, idx) => (
+                      <span key={idx} className="agent-live-tool-chip">⚡ {t}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {waitingForGemini && !connected && (
+        {waitingForGemini && (!connected || forceManual) && (
           <div className="agent-manual">
-            <button className="agent-btn" disabled={busy} onClick={copyPrompt}><ClipboardCopy size={14} /> Sao chép prompt cho Gemini</button>
-            <textarea placeholder="Dán nguyên câu trả lời của Gemini vào đây…" value={manual} onChange={e => setManual(e.target.value)} rows={4} />
-            <button className="agent-btn primary" disabled={busy || !manual.trim()} onClick={importManual}>Dùng câu trả lời này</button>
+            <div className="agent-row">
+              <button className="agent-btn" disabled={busy} onClick={copyPrompt}><ClipboardCopy size={14} /> 1. Sao chép prompt lượt này</button>
+              <button className="agent-btn ghost" disabled={busy} onClick={pasteManualClipboard}>⚡ Dán từ Clipboard</button>
+            </div>
+            <textarea
+              placeholder="2. Dán nguyên văn câu trả lời của Gemini (gồm cả khối ```gps-tool) vào đây…"
+              value={manual}
+              onChange={e => setManual(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && manual.trim() && !busy) { e.preventDefault(); void importManual(); } }}
+              rows={4}
+            />
+            <button className="agent-btn primary" disabled={busy || !manual.trim()} onClick={importManual}>3. Áp dụng câu trả lời (Ctrl+Enter)</button>
           </div>
         )}
 
         {status === 'waiting_user' && state.question && <div className="agent-question">{state.question}</div>}
-        {status === 'error' && <div className="agent-step error">{state.error}</div>}
+        {status === 'error' && state.error && <div className="agent-step error">{state.error}</div>}
         {error && <div className="agent-step error">{error}</div>}
+        {isTranscript && (status === 'error' || awaitingReply) && (
+          <div className="agent-row agent-transcript-actions">
+            {status === 'error' && <button className="agent-btn primary" disabled={busy} onClick={() => run(() => api.retry())}><RotateCcw size={14} /> Thử lại lượt vừa lỗi</button>}
+            <button className="agent-btn ghost" disabled={busy} onClick={resetSession} title="Đặt lại để bắt đầu mục tiêu mới">Phiên mới</button>
+          </div>
+        )}
+        {isTranscript && (canStart || awaitingReply) && (
+          <AttachBar items={state.attachments} disabled={busy} onPick={addFiles} onRemove={removeAttachment} />
+        )}
         <div ref={bottomRef} />
       </div>
 
-      <div className="agent-composer">
-        {canStart && !awaitingReply && (
-          <>
-            <textarea placeholder="Mục tiêu cho agent. Ví dụ: tìm và sửa lỗi đăng nhập, rồi chạy test" value={goal} onChange={e => setGoal(e.target.value)} onPaste={onPasteFiles} rows={3} />
-            <AttachBar items={state.attachments} disabled={busy} onPick={addFiles} onRemove={removeAttachment} />
-            <button className="agent-btn primary" disabled={busy || !goal.trim()} onClick={start}><Play size={14} /> Bắt đầu</button>
-          </>
-        )}
-        {awaitingReply && hasRun && (
+      {!isTranscript && <div className="agent-composer">
+        {canStart && (
           <>
             <textarea
-              placeholder={status === 'waiting_user' ? 'Trả lời agent…' : 'Giao thêm việc cho agent (cùng cuộc trò chuyện)…'}
+              placeholder="Mục tiêu cho Agent (Enter để bắt đầu, Shift+Enter xuống dòng). Ví dụ: tìm và sửa lỗi đăng nhập, rồi chạy test"
+              value={goal}
+              onChange={e => setGoal(e.target.value)}
+              onPaste={onPasteFiles}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (goal.trim() && !busy) void start(); } }}
+              rows={3}
+            />
+            <AttachBar items={state.attachments} disabled={busy} onPick={addFiles} onRemove={removeAttachment} />
+            <button className="agent-btn primary" disabled={busy || !goal.trim()} onClick={start}><Play size={14} /> Bắt đầu (Enter)</button>
+          </>
+        )}
+        {awaitingReply && (
+          <>
+            {status === 'error' && (
+              <div className="agent-row">
+                <button className="agent-btn primary" disabled={busy} onClick={() => run(() => api.retry())}><RotateCcw size={14} /> Thử lại lượt vừa lỗi</button>
+                <button className="agent-btn" disabled={busy} onClick={resetSession}>Phiên mới</button>
+              </div>
+            )}
+            <textarea
+              placeholder={status === 'waiting_user' ? 'Trả lời câu hỏi của Agent…' : status === 'error' ? 'Hoặc nhập chỉ dẫn mới để tiếp tục…' : 'Giao thêm việc cho Agent (cùng cuộc trò chuyện)…'}
               value={reply} onChange={e => setReply(e.target.value)} onPaste={onPasteFiles} rows={2}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (reply.trim() && !busy) void send(); } }}
             />
             <AttachBar items={state.attachments} disabled={busy} onPick={addFiles} onRemove={removeAttachment} />
             <div className="agent-row">
-              <button className="agent-btn primary" disabled={busy || !reply.trim()} onClick={send}>Gửi</button>
-              <button className="agent-btn" disabled={busy} onClick={() => { void api.cancel().then(() => setState(s => ({ ...s, id: null, steps: [], plan: null, attachments: [], status: 'idle' }))); }} title="Bắt đầu lại với mục tiêu mới">Phiên mới</button>
+              <button className="agent-btn primary" disabled={busy || !reply.trim()} onClick={send}>Gửi tiếp (Enter)</button>
+              {status !== 'error' && (
+                <button className="agent-btn" disabled={busy} onClick={resetSession} title="Đặt lại để bắt đầu mục tiêu mới">Phiên mới</button>
+              )}
             </div>
           </>
-        )}
-        {status === 'error' && (
-          <div className="agent-row">
-            <button className="agent-btn primary" disabled={busy} onClick={() => run(() => api.retry())}><RotateCcw size={14} /> Thử lại</button>
-            <button className="agent-btn" disabled={busy} onClick={() => run(() => api.cancel())}>Dừng</button>
-          </div>
         )}
         {working && (
           <button className="agent-btn danger" onClick={() => run(() => api.cancel())}><Square size={13} /> Dừng agent</button>
         )}
-      </div>
+      </div>}
 
-      <div className="agent-checkpoints">
-        <button className="agent-cp-toggle" onClick={() => setShowCheckpoints(v => !v)}>
-          {showCheckpoints ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          <History size={13} /> Lịch sử thay đổi & hoàn tác
-        </button>
-        {showCheckpoints && (
-          <div className="agent-cp-list">
-            {checkpoints.length === 0 && <div className="agent-cp-empty">Chưa có thay đổi nào.</div>}
-            {checkpoints.map(cp => (
-              <div key={cp.id} className={`agent-cp ${cp.undone ? 'undone' : ''}`}>
-                <div className="agent-cp-info">
-                  <code title={cp.path}>{cp.path}</code>
-                  <span>{cp.created ? 'tạo mới' : 'sửa'} · {cp.source} · {new Date(cp.at).toLocaleTimeString('vi-VN')}{cp.undone ? ' · đã hoàn tác' : ''}</span>
-                </div>
-                {!cp.undone && <button className="agent-btn small" disabled={busy} onClick={() => undo(cp)}><Undo2 size={12} /> Hoàn tác</button>}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      <PreviewPanel sessionId={sessionId} onToast={onToast} />
-      <TerminalPanel />
-      <GitPanel onToast={onToast} />
-      <RulesPanel onToast={onToast} />
+      {!isTranscript && renderDock(false)}
     </div>
     </DiffPrefsContext.Provider>
   );
+
+  function renderDock(alwaysOpen: boolean) {
+    const current = dock || (alwaysOpen ? 'changes' : null);
+    return (
+      <div className={`agent-dock ${alwaysOpen ? 'agent-dock-open' : ''}`}>
+        <div className="agent-dock-tabs" role="tablist" aria-label="Công cụ">
+          {DOCK_TABS.map(t => {
+            const count = t.id === 'changes' ? activeCheckpointCount : t.id === 'terminal' ? runningProcs : 0;
+            return (
+              <button key={t.id} role="tab" aria-selected={current === t.id} className={current === t.id ? 'on' : ''} onClick={() => setDock(cur => (cur === t.id && !alwaysOpen ? null : t.id))} title={t.title}>
+                {t.icon}
+                <span>{t.label}</span>
+                {count > 0 && <span className="agent-dock-badge">{count}</span>}
+              </button>
+            );
+          })}
+        </div>
+        {current && (
+          <div className="agent-dock-body">
+            {current === 'changes' && (
+              <div className="agent-cp-list">
+                {checkpoints.length === 0 && <div className="agent-cp-empty">Chưa có thay đổi nào trong dự án này.</div>}
+                {checkpoints.map(cp => (
+                  <div key={cp.id} className={`agent-cp ${cp.undone ? 'undone' : ''}`}>
+                    <div className="agent-cp-info">
+                      <code
+                        title={cp.path}
+                        onClick={() => onOpenFileInStudio?.(cp.path)}
+                        style={onOpenFileInStudio ? { cursor: 'pointer' } : undefined}
+                      >
+                        {cp.path}
+                      </code>
+                      <span>{cp.created ? 'tạo mới' : 'sửa'} · {cp.source} · {new Date(cp.at).toLocaleTimeString('vi-VN')}{cp.undone ? ' · đã hoàn tác' : ''}</span>
+                    </div>
+                    {!cp.undone && <button className="agent-btn small" disabled={busy} onClick={() => undo(cp)}><Undo2 size={12} /> Hoàn tác</button>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {current === 'git' && <GitPanel onToast={onToast} defaultOpen />}
+            {current === 'terminal' && <TerminalPanel defaultOpen />}
+            {current === 'preview' && <PreviewPanel sessionId={sessionId} onToast={onToast} defaultOpen />}
+            {current === 'rules' && <RulesPanel onToast={onToast} defaultOpen />}
+          </div>
+        )}
+      </div>
+    );
+  }
 }

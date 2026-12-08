@@ -1,7 +1,8 @@
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, dialog, ipcMain, shell, clipboard } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, clipboard, Notification } = require('electron');
+const { Notifier } = require('./notify.cjs');
 const workspace = require('./workspace.cjs');
 const tools = require('./tools.cjs');
 const { Bridge, loadOrCreateState, saveState } = require('./bridge.cjs');
@@ -16,6 +17,10 @@ const { RulesStore } = require('./project-rules.cjs');
 const git = require('./git.cjs');
 const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
+const { CliProfileStore } = require('./cli-profiles.cjs');
+const { CliService } = require('./cli-runner.cjs');
+let cliProfiles = null;
+let cli = null;
 let bridge = null;
 let runner = null;            // phiên chính ('main')
 let sessionStore = null;
@@ -31,7 +36,10 @@ let mainWindow = null;
 let currentRoot = null;
 let lastChatUrl = null;          // cuộc trò chuyện Gemini đang dùng cho chế độ chat
 let chatActive = false;          // đã có ít nhất 1 lượt chat hoàn tất trong chuỗi hội thoại này (lần chạy app này)
-const chatJobs = new Map();       // jobId -> { question, activePath, retried }
+let lastChatSessionId = null;    // phiên chat UI đang nối với cuộc trò chuyện Gemini hiện tại
+const chatJobs = new Map();       // jobId -> { question, activePath, priorMessages, retried }
+// Thông báo hệ thống khi cửa sổ không được focus (Gemini trả lời xong, Agent cần duyệt/hỏi/xong).
+const notifier = new Notifier({ Notification, getWindow: () => mainWindow });
 const CONV_RE = /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[A-Za-z0-9_-]+/;
 
 function publicBridgeInfo() {
@@ -59,7 +67,11 @@ function listSessions() {
 /** Cài đặt áp dụng ngay (không cần mở lại ứng dụng). */
 function applyLiveSettings(s) {
   workspace.configureContext({ files: s.contextFiles, chars: s.contextChars });
-  for (const r of runners.values()) r.setLimits({ maxTurns: s.maxTurns, contextBudgetChars: s.contextBudgetChars });
+  for (const r of runners.values()) {
+    r.setLimits({ maxTurns: s.maxTurns, contextBudgetChars: s.contextBudgetChars });
+    if (typeof s.autoApplyEdits === 'boolean' && r.defaultAutoEdits !== s.autoApplyEdits) r.setDefaultAutoEdits(s.autoApplyEdits);
+    if (typeof s.autoRunCommands === 'boolean' && r.defaultAutoExec !== s.autoRunCommands) r.setDefaultAutoExec(s.autoRunCommands);
+  }
 }
 function settingsPayload(extra = {}) {
   return { settings: settingsStore.get(), defaults: SETTING_DEFAULTS, ranges: SETTING_RANGES, labels: SETTING_LABELS, restartKeys: RESTART_KEYS, version: APP_VERSION, checkpointDirInUse: checkpoints ? checkpoints.dir : '', ...extra };
@@ -67,10 +79,30 @@ function settingsPayload(extra = {}) {
 function makeRunner(slot) {
   const sid = slot || 'main';
   const cfg = settingsStore ? settingsStore.get() : SETTING_DEFAULTS;
-  const r = new AgentRunner({ maxTurns: cfg.maxTurns, contextBudgetChars: cfg.contextBudgetChars, bridge, workspace, tools, checkpoints, getRoot: () => currentRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
-  r.on('state', snapshot => { send('studio:agent', { ...snapshot, sessionId: sid }); if (runners.size > 1) send('studio:sessions', listSessions()); });
+  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: cfg.contextBudgetChars, bridge, workspace, tools, checkpoints, getRoot: () => currentRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
+  let lastStatus = '';
+  let lastPendingIds = '';
+  r.on('state', snapshot => {
+    send('studio:agent', { ...snapshot, sessionId: sid }); send('studio:sessions', listSessions());
+    // Báo khi Agent chuyển sang trạng thái cần người dùng (chỉ khi cửa sổ không được focus — Notifier tự kiểm tra).
+    const label = runners.size > 1 ? (sid === 'main' ? 'Phiên 1' : `Phiên ${sid.slice(1)}`) : '';
+    const agentPending = (snapshot.pending || []).filter(p => p.source === 'agent');
+    const pendingIds = agentPending.map(p => p.id).join(',');
+    if (snapshot.status === 'waiting_approval' && pendingIds && pendingIds !== lastPendingIds) {
+      notifier.agentAttention({ kind: 'proposal', id: pendingIds, path: agentPending[0].label }, label);
+    } else if (snapshot.status !== lastStatus && lastStatus === 'running') {
+      if (snapshot.status === 'waiting_user') notifier.agentAttention({ kind: 'question', id: `${snapshot.id || ''}:${snapshot.turn || 0}`, text: snapshot.question || '' }, label);
+      else if (snapshot.status === 'done') notifier.agentAttention({ kind: 'done', id: `${snapshot.id || ''}:${snapshot.turn || 0}`, text: snapshot.goal || '' }, label);
+    }
+    lastStatus = snapshot.status;
+    lastPendingIds = pendingIds;
+  });
   r.on('file-written', data => { workspace.clearScanCache(); send('studio:file-written', data); });
-  r.on('attention', () => { if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) mainWindow.flashFrame(true); });
+  r.on('attention', info => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+    if (info && info.kind === 'proposal') notifier.agentAttention(info, '');
+    send('studio:attention', { ...(info && typeof info === 'object' ? info : {}), sessionId: sid });
+  });
   runners.set(sid, r);
   return r;
 }
@@ -101,7 +133,7 @@ function createWindow() {
   });
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
-    if (/^https:\/\//.test(url)) shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action:'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -141,6 +173,17 @@ app.whenReady().then(async () => {
   terminal = new TerminalManager();
   terminal.on('update', list => send('studio:terminal', list));
   sessionStore = new SessionStore(path.join(userData, 'sessions'));
+  // CLI (Codex / Antigravity): profile lưu ở userData; mỗi profile một thư mục đăng nhập riêng trong thư mục người dùng.
+  cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
+  cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot });
+  cli.emitNew = s => {
+    s.on('state', st => send('studio:cli', st));
+    s.on('finished', info => {
+      cli.invalidateQuota(info.profileId);
+      if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, info.kind === 'codex' ? 'Codex' : 'Antigravity');
+      else if (info.status === 'error') notifier.agentAttention({ kind: 'cli-error', id: `cli:${info.sessionId}:${Date.now()}` }, info.kind === 'codex' ? 'Codex' : 'Antigravity');
+    });
+  };
   runner = makeRunner('');
   workspace.configureContext({ files: settings.contextFiles, chars: settings.contextChars });
   bridge.on('job', job => {
@@ -153,32 +196,47 @@ app.whenReady().then(async () => {
       if (job.status === 'error' && job.code === 'conversation_mismatch' && meta && !meta.retried && currentRoot) {
         meta.retried = true;
         try {
-          const ctx = workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, isFollowUp: false });
+          const ctx = workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, isFollowUp: false, priorMessages: meta.priorMessages });
           lastChatUrl = null; chatActive = false;
           bridge.requeue(job.id, { prompt: ctx.prompt, newChat: true });
           return;
         } catch { /* rơi xuống: báo lỗi như bình thường */ }
       }
+      if ((job.status === 'final' || job.status === 'error') && meta && !meta.notified) { meta.notified = true; notifier.chatDone(job, String(meta.question).split('\n\n').pop()); }  // phần cuối = câu hỏi gốc (bỏ chỉ dẫn chế độ)
       if (['final', 'error', 'cancelled'].includes(job.status)) setTimeout(() => chatJobs.delete(job.id), 60_000).unref();
     }
     notifyJob(job);
   });
   bridge.on('heartbeat', notifyStatus);
+  bridge.on('model', state => send('studio:model', state));
   // Trình duyệt chỉ được ĐỀ XUẤT ghi file; người dùng duyệt (kèm diff) trong Studio.
   bridge.onProposeWrite = (relPath, content) => runner.proposeExternalWrite(relPath, content);
   bridge.onGetWorkspace = async () => currentIndex();
   ipcMain.handle('studio:init', () => ({ workspace: currentIndex(), connection: publicBridgeInfo() }));
+  ipcMain.handle('model:get', () => bridge.modelState());
+  ipcMain.handle('model:select', (_event, target) => bridge.requestModelSwitch(String(target == null ? '' : target)));
+  ipcMain.handle('model:scan', () => bridge.requestModelScan());
+  ipcMain.handle('model:thinking', (_event, level) => bridge.requestThinking(String(level == null ? '' : level)));
   ipcMain.handle('studio:choose-folder', async () => {
     const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'], title:'Select project folder' });
     if (result.canceled || !result.filePaths[0]) return null;
-    for (const r of runners.values()) r.cancel();
+    for (const [id, r] of runners.entries()) {
+      if (id === 'main') r.resetForWorkspaceChange();
+      else { try { r.cancel(); } catch { /* ignore */ } }
+    }
     dropExtraSessions();   // phiên song song thuộc project cũ
+    lastChatUrl = null;
+    chatActive = false;
+    lastChatSessionId = null;
+    chatJobs.clear();
     if (terminal) terminal.stopAll();   // tiến trình nền thuộc project cũ không được mồ côi
+    if (cli) cli.resetAll();            // phiên CLI chạy trong thư mục project cũ
     if (preview) preview.close();
     // Bất biến: checkpoint nằm NGOÀI project. Nếu thư mục checkpoint tuỳ chọn trùng/nằm trong project mới → quay về mặc định.
     try { if (checkpoints && checkpoints.dir !== defaultCheckpointDir) validateCheckpointDir(checkpoints.dir, result.filePaths[0]); } catch { checkpoints.dir = defaultCheckpointDir; }
     currentRoot = result.filePaths[0];
     workspace.clearScanCache();
+    send('studio:sessions', listSessions());
     return currentIndex();
   });
   ipcMain.handle('studio:read-file', (_event, relative) => workspace.readProjectFile(requireWorkspace(), relative));
@@ -189,16 +247,36 @@ app.whenReady().then(async () => {
     return { path: res.path, size: res.size, backup: null, checkpoint: cp.id };
   });
   ipcMain.handle('studio:search', (_event, query) => workspace.grepProject(requireWorkspace(), String(query).slice(0,200)));
-  ipcMain.handle('studio:prepare', (_event, question, activePath='', isFollowUp=false) => workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp }));
-  ipcMain.handle('studio:send', (_event, question, activePath='', isFollowUp=false) => {
-    // Chỉ coi là follow-up khi lần chạy app này THỰC SỰ có một cuộc chat Gemini đang diễn ra.
+  ipcMain.handle('studio:prepare', (_event, question, activePath='', isFollowUp=false, opts=null) => {
+    const priorMessages = opts && Array.isArray(opts.priorMessages) ? opts.priorMessages : undefined;
+    return workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp, priorMessages });
+  });
+  ipcMain.handle('studio:send', (_event, question, activePath='', isFollowUp=false, opts=null) => {
+    const sessionId = opts && typeof opts.sessionId === 'string' ? opts.sessionId : null;
+    const priorMessages = opts && Array.isArray(opts.priorMessages) ? opts.priorMessages : undefined;
+    if (sessionId && lastChatSessionId && sessionId !== lastChatSessionId) {
+      lastChatUrl = null;
+      chatActive = false;
+    }
+    if (sessionId) lastChatSessionId = sessionId;
+    // Chỉ coi là follow-up khi lần chạy app này THỰC SỰ có một cuộc chat Gemini đang diễn ra cho đúng phiên này.
     // Mở lại lịch sử cũ sau khi khởi động lại app → Gemini chưa có snapshot → gửi lại đầy đủ trong chat mới.
     const followUp = !!isFollowUp && chatActive;
     if (!followUp) { lastChatUrl = null; chatActive = false; }
-    const context = workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp: followUp });
+    const context = workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp: followUp, priorMessages: followUp ? undefined : priorMessages });
     const queued = bridge.enqueue(String(question), context.prompt, context.included, { kind: 'chat', newChat: !followUp, expectConversation: followUp ? lastChatUrl : null });
-    chatJobs.set(queued.id, { question: String(question), activePath, retried: false });
+    chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, retried: false });
     return { ...queued, characters: context.characters };
+  });
+  ipcMain.handle('studio:cancel', (_event, id) => {
+    chatJobs.delete(String(id || ''));
+    return bridge.cancel(String(id || ''));
+  });
+  ipcMain.handle('studio:reset-chat', () => {
+    lastChatUrl = null;
+    chatActive = false;
+    lastChatSessionId = null;
+    return true;
   });
   ipcMain.handle('studio:connection',() => publicBridgeInfo());
   ipcMain.handle('studio:pair-info',() => JSON.stringify({ url:bridge.info().url, token:bridge.token }, null, 2));
@@ -313,8 +391,23 @@ app.whenReady().then(async () => {
   ipcMain.handle('agent:attach', (_event, name, base64, sid) => R(sid).attach(String(name || ''), String(base64 || '')));
   ipcMain.handle('agent:detach', (_event, id, sid) => R(sid).detach(String(id)));
   ipcMain.handle('agent:cancel', (_event, sid) => R(sid).cancel());
+  ipcMain.handle('agent:reset', (_event, sid) => R(sid).reset({ clearSaved: true }));
+  ipcMain.handle('agent:propose-write', async (_event, relPath, content, sid) => ({
+    pending: true,
+    ...(await R(sid).proposeExternalWrite(String(relPath || ''), String(content == null ? '' : content)))
+  }));
   ipcMain.handle('agent:approve', (_event, id, decision, reason, sid) => R(sid).approve(String(id), String(decision), String(reason || '')));
-  ipcMain.handle('agent:set-policy', (_event, policy, sid) => R(sid).setPolicy(policy));
+  ipcMain.handle('agent:set-policy', (_event, policy, sid) => {
+    const out = R(sid).setPolicy(policy);
+    // Công tắc "Tự ghi file" trong khung nhập được nhớ qua các lần mở app (lưu vào Cài đặt, áp dụng cho mọi phiên).
+    if (policy && typeof policy.autoEdits === 'boolean' && settingsStore && settingsStore.get().autoApplyEdits !== policy.autoEdits) {
+      try { applyLiveSettings(settingsStore.set({ autoApplyEdits: policy.autoEdits }).settings); } catch { /* bỏ qua: vẫn áp dụng cho phiên hiện tại */ }
+    }
+    if (policy && typeof policy.autoExec === 'boolean' && settingsStore && settingsStore.get().autoRunCommands !== policy.autoExec) {
+      try { applyLiveSettings(settingsStore.set({ autoRunCommands: policy.autoExec }).settings); } catch { /* bỏ qua */ }
+    }
+    return out;
+  });
   ipcMain.handle('agent:job-prompt', (_event, id) => runner.getJobPrompt(id));   // job id là toàn cục (chung một bridge)
   ipcMain.handle('agent:checkpoints', () => runner.listCheckpoints());
   ipcMain.handle('agent:undo', (_event, id, force, sid) => R(sid).undo(String(id), !!force));
@@ -324,7 +417,7 @@ app.whenReady().then(async () => {
     requireWorkspace();
     const slot = EXTRA_SLOTS.find(x => !runners.has(x));
     if (!slot) throw new Error('Tối đa 3 phiên song song. Hãy đóng bớt một phiên.');
-    runners.set(slot, makeRunner(slot));
+    makeRunner(slot);
     send('studio:sessions', listSessions());
     return slot;
   });
@@ -335,8 +428,27 @@ app.whenReady().then(async () => {
     send('studio:sessions', listSessions());
     return listSessions();
   });
+  // ----- CLI: Codex CLI / Antigravity CLI -----
+  ipcMain.handle('cli:profiles', () => cliProfiles.list());
+  ipcMain.handle('cli:add-profile', (_event, kind, name) => cliProfiles.add(String(kind || ''), String(name || '')));
+  ipcMain.handle('cli:remove-profile', (_event, id) => {
+    for (const s of cli.sessions.values()) if (s.isRunning() && s.state.profileId === String(id)) throw new Error('Profile đang chạy trong một phiên CLI.');
+    return cliProfiles.remove(String(id || ''));
+  });
+  ipcMain.handle('cli:login', (_event, id) => cli.login(String(id || '')));
+  ipcMain.handle('cli:models', (_event, id, refresh) => cli.models(String(id || ''), { refresh: refresh === true }));
+  ipcMain.handle('cli:quota', (_event, id, refresh) => cli.quota(String(id || ''), { refresh: refresh === true }));
+  ipcMain.handle('cli:state', (_event, sid) => cli.session(sid).snapshot());
+  ipcMain.handle('cli:send', (_event, sid, prompt, opts) => {
+    requireWorkspace();
+    const o = opts && typeof opts === 'object' ? opts : {};
+    return cli.session(sid).send(String(prompt == null ? '' : prompt), { profileId: String(o.profileId || ''), model: String(o.model || ''), effort: String(o.effort || ''), speed: o.speed === true, newThread: o.newThread === true });
+  });
+  ipcMain.handle('cli:cancel', (_event, sid) => cli.session(sid).cancel());
+  ipcMain.handle('cli:reset', (_event, sid) => cli.session(sid).reset());
+  ipcMain.handle('cli:close', (_event, sid) => cli.closeSession(String(sid || '')));
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 });
 app.on('window-all-closed', () => { if(process.platform!=='darwin') app.quit(); });
-app.on('before-quit', () => { if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });
+app.on('before-quit', () => { if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });

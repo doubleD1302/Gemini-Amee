@@ -9,7 +9,7 @@ import {
 
 export type TabType = 'quickstart' | 'extension' | 'modes-models' | 'manual' | 'prompts' | 'safety';
 export type BrowserType = 'edge' | 'chrome';
-export type ModelOption = 'gemini-pro' | 'gemini-flash' | 'gemini-thinking' | 'auto';
+export type ModelOption = 'gemini-pro' | 'gemini-flash' | 'gemini-thinking' | 'auto' | (string & {});
 export type ModeOption = 'general' | 'bug-audit' | 'refactor' | 'docs' | 'vibe-code';
 
 interface OnboardingModalProps {
@@ -21,6 +21,7 @@ interface OnboardingModalProps {
   onOpenGemini: (browser?: 'default' | 'edge' | 'chrome') => void;
   onSelectPrompt: (prompt: string) => void;
   isConnected: boolean;
+  bridgeUrl?: string;
   hasWorkspace?: boolean;
   workspaceName?: string;
   initialTab?: TabType;
@@ -52,6 +53,7 @@ export function OnboardingModal({
   onOpenGemini,
   onSelectPrompt,
   isConnected,
+  bridgeUrl = 'http://127.0.0.1:47821',
   hasWorkspace = false,
   workspaceName = '',
   initialTab = 'quickstart',
@@ -60,6 +62,7 @@ export function OnboardingModal({
   selectedMode = 'general',
   onSelectMode
 }: OnboardingModalProps) {
+  const effectiveBridgeUrl = bridgeUrl || 'http://127.0.0.1:47821';
   const [activeTab, setActiveTab] = useState<TabType>(initialTab);
   const [browser, setBrowser] = useState<BrowserType>('edge');
   const [activeSpot, setActiveSpot] = useState<number | null>(null);
@@ -220,6 +223,174 @@ export function OnboardingModal({
     ? prompts
     : prompts.filter(p => p.category === promptCategory);
 
+  const renderBrowserStage = () => (
+    <div className="guide-stage">
+      {/* Browser Mockup Window */}
+      <div className="browser-mockup">
+        {/* Browser Chrome Header */}
+        <div className="mockup-topbar">
+          <div className="window-dots">
+            <span className="wdot red" />
+            <span className="wdot yellow" />
+            <span className="wdot green" />
+          </div>
+          <div className="mockup-tabs">
+            <div className="mockup-tab active">
+              <span>Tiện ích mở rộng ({browser === 'edge' ? 'Edge' : 'Chrome'})</span>
+            </div>
+            <div className="mockup-tab">
+              <span>✦ Gemini Web</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Mockup Navigation Bar */}
+        <div className="mockup-nav">
+          <div className="nav-controls">
+            <span>‹</span>
+            <span>›</span>
+            <span className="reload-glyph">↻</span>
+          </div>
+          <div className={`mockup-address-bar ${activeSpot === 1 ? 'is-highlighted' : ''}`}>
+            <Globe2 size={12} />
+            <span className="address-text">
+              {browser === 'edge' ? 'edge://extensions' : 'chrome://extensions'}
+            </span>
+            <button
+              className="mockup-copy-chip"
+              onClick={() => copyUrl(browser === 'edge' ? 'edge://extensions' : 'chrome://extensions')}
+              title="Sao chép địa chỉ"
+            >
+              <Copy size={11} />
+            </button>
+          </div>
+          <div className="nav-extension-icon">
+            <span className="ext-icon-dot">✦</span>
+          </div>
+        </div>
+
+        {/* Mockup Canvas */}
+        <div className="mockup-viewport">
+          {browser === 'edge' ? (
+            /* Microsoft Edge Mockup Layout */
+            <div className="edge-layout">
+              <div className="edge-sidebar">
+                <div className="edge-side-item active">Quản lý phần mở rộng</div>
+                <div className="edge-side-item">Cửa hàng Edge Add-ons</div>
+                <div className={`edge-dev-switch ${activeSpot === 2 ? 'is-highlighted' : ''}`}>
+                  <span>Chế độ nhà phát triển</span>
+                  <div className="toggle-switch on"><span className="toggle-thumb" /></div>
+                </div>
+              </div>
+              <div className="edge-content">
+                <div className="edge-action-bar">
+                  <button className={`edge-btn-load ${activeSpot === 3 ? 'is-highlighted' : ''}`}>
+                    Tải phần mở rộng chưa giải nén
+                  </button>
+                </div>
+                <div className="mockup-card-list">
+                  <div className="mockup-ext-card">
+                    <div className="card-icon">✦</div>
+                    <div className="card-details">
+                      <strong>Gemini Project Studio Bridge</strong>
+                      <span>Phiên bản v0.5 · Cầu nối cục bộ 127.0.0.1</span>
+                    </div>
+                    <div className="card-toggle on" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Google Chrome Mockup Layout */
+            <div className="chrome-layout">
+              <div className="chrome-header">
+                <div className="chrome-title">Tiện ích mở rộng</div>
+                <div className={`chrome-dev-switch ${activeSpot === 2 ? 'is-highlighted' : ''}`}>
+                  <span>Developer mode</span>
+                  <div className="toggle-switch on"><span className="toggle-thumb" /></div>
+                </div>
+              </div>
+              <div className="chrome-actions">
+                <button className={`chrome-btn-load ${activeSpot === 3 ? 'is-highlighted' : ''}`}>
+                  Load unpacked
+                </button>
+                <button className="chrome-btn-quiet">Pack extension</button>
+                <button className="chrome-btn-quiet">Update</button>
+              </div>
+              <div className="mockup-card-list">
+                <div className="mockup-ext-card">
+                  <div className="card-icon">✦</div>
+                  <div className="card-details">
+                    <strong>Gemini Project Studio Bridge</strong>
+                    <span>Phiên bản v0.5 · Cầu nối cục bộ 127.0.0.1</span>
+                  </div>
+                  <div className="card-toggle on" />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Popup Mockup for Move 4 */}
+          <div className={`mockup-popup-card ${activeSpot === 4 ? 'is-highlighted' : ''}`}>
+            <div className="popup-head">
+              <div className="popup-title">
+                <span>✦</span>
+                <strong>Gemini Studio Bridge</strong>
+              </div>
+              <span className="popup-status-dot online" />
+            </div>
+            <div className="popup-body">
+              <div className="popup-input-field">
+                <span className="field-label">Server Bridge URL:</span>
+                <div className="field-val">{effectiveBridgeUrl}</div>
+              </div>
+              <div className="popup-input-field">
+                <span className="field-label">Auth Token:</span>
+                <div className="field-val">••••••••••••••••</div>
+              </div>
+              <div className="popup-btns">
+                <button className="popup-btn-autopaste is-pulsing" onClick={handleCopyPair}>
+                  ⚡ Tự động dán
+                </button>
+                <button className="popup-btn-save">
+                  Lưu &amp; Kết nối
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Hotspot Pins */}
+          {extensionMoves.map((m) => {
+            const box = browser === 'edge' ? m.pinBoxEdge : m.pinBoxChrome;
+            const isLit = activeSpot === m.id;
+            return (
+              <div
+                key={m.id}
+                className={`guide-spot ${isLit ? 'is-lit' : ''}`}
+                style={{
+                  left: `${box.left}%`,
+                  top: `${box.top}%`,
+                  width: `${box.width}%`,
+                  height: `${box.height}%`
+                }}
+                onClick={() => setActiveSpot(m.id)}
+                onMouseEnter={() => setActiveSpot(m.id)}
+                onMouseLeave={() => setActiveSpot(null)}
+              >
+                <span className="spot-pin">{m.id}</span>
+                {isLit && (
+                  <div className="spot-tooltip">
+                    <strong>{m.title}</strong>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="modal-backdrop" onClick={onClose} role="presentation">
       <div
@@ -354,7 +525,7 @@ export function OnboardingModal({
                   <div>
                     <strong>Trạng thái kết nối: Chờ kết nối từ Extension</strong>
                     <span>
-                      Sau khi hoàn thành Bước 2 (Cài Extension), Extension sẽ tự động ghép nối với Studio tại cổng <code>localhost:3000</code>.
+                      Sau khi hoàn thành Bước 2 (Cài Extension), Extension sẽ tự động ghép nối với Studio tại <code>{effectiveBridgeUrl}</code>.
                     </span>
                   </div>
                 </div>
@@ -375,7 +546,7 @@ export function OnboardingModal({
                       )}
                     </div>
                     <p className="step-desc">
-                      Bấm nút bên dưới để mở thư mục chứa mã nguồn hoặc website/ứng dụng bạn muốn tìm hiểu. Studio sẽ quét các file và chỉ lập chỉ mục (Read-Only) an toàn.
+                      Bấm nút bên dưới để mở thư mục chứa mã nguồn hoặc website/ứng dụng bạn muốn làm việc. Studio sẽ quét và lập chỉ mục cục bộ an toàn (tự động bỏ qua <code>.env</code> và khóa riêng tư).
                     </p>
                     <div className="step-actions">
                       <button className="primary-button compact" onClick={() => { onOpenFolder(); }}>
@@ -386,18 +557,18 @@ export function OnboardingModal({
                   </div>
                 </li>
 
-                {/* Step 2: Read-Only Safety */}
+                {/* Step 2: Safety */}
                 <li className="cos-step done">
                   <div className="step-pin">
                     <ShieldCheck size={14} />
                   </div>
                   <div className="step-main">
                     <div className="step-title-row">
-                      <h4>Cam kết an toàn mã nguồn 100%</h4>
-                      <span className="status-tag success">Read-Only Enforced</span>
+                      <h4>Kiểm soát an toàn mã nguồn đa lớp</h4>
+                      <span className="status-tag success">Approval + Checkpoint</span>
                     </div>
                     <p className="step-desc">
-                      Gemini Project Studio hoạt động ở chế độ <b>Chỉ Đọc (Read-Only)</b>. Ứng dụng tuyệt đối không có tính năng xóa, ghi đè hay sửa đổi bất kỳ file nào trên máy của bạn.
+                      Chế độ <b>Chat</b> mặc định <b>Chỉ Đọc (Read-Only)</b>. Khi dùng <b>Agent</b> hoặc đề xuất code, mọi thay đổi file và lệnh chạy đều phải qua <b>bước duyệt kèm Diff</b> của bạn và có <b>Checkpoint</b> hoàn tác ngoài thư mục dự án.
                     </p>
                   </div>
                 </li>
@@ -566,171 +737,7 @@ export function OnboardingModal({
                     <span className="stage-hint">Rê chuột vào từng bước để sáng đèn vị trí</span>
                   </div>
 
-                  <div className="guide-stage">
-                    {/* Browser Mockup Window */}
-                    <div className="browser-mockup">
-                      {/* Browser Chrome Header */}
-                      <div className="mockup-topbar">
-                        <div className="window-dots">
-                          <span className="wdot red" />
-                          <span className="wdot yellow" />
-                          <span className="wdot green" />
-                        </div>
-                        <div className="mockup-tabs">
-                          <div className="mockup-tab active">
-                            <span>Tiện ích mở rộng ({browser === 'edge' ? 'Edge' : 'Chrome'})</span>
-                          </div>
-                          <div className="mockup-tab">
-                            <span>✦ Gemini Web</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Mockup Navigation Bar */}
-                      <div className="mockup-nav">
-                        <div className="nav-controls">
-                          <span>‹</span>
-                          <span>›</span>
-                          <span className="reload-glyph">↻</span>
-                        </div>
-                        <div className={`mockup-address-bar ${activeSpot === 1 ? 'is-highlighted' : ''}`}>
-                          <Globe2 size={12} />
-                          <span className="address-text">
-                            {browser === 'edge' ? 'edge://extensions' : 'chrome://extensions'}
-                          </span>
-                          <button
-                            className="mockup-copy-chip"
-                            onClick={() => copyUrl(browser === 'edge' ? 'edge://extensions' : 'chrome://extensions')}
-                            title="Sao chép địa chỉ"
-                          >
-                            <Copy size={11} />
-                          </button>
-                        </div>
-                        <div className="nav-extension-icon">
-                          <span className="ext-icon-dot">✦</span>
-                        </div>
-                      </div>
-
-                      {/* Mockup Canvas */}
-                      <div className="mockup-viewport">
-                        {browser === 'edge' ? (
-                          /* Microsoft Edge Mockup Layout */
-                          <div className="edge-layout">
-                            <div className="edge-sidebar">
-                              <div className="edge-side-item active">Quản lý phần mở rộng</div>
-                              <div className="edge-side-item">Cửa hàng Edge Add-ons</div>
-                              <div className={`edge-dev-switch ${activeSpot === 2 ? 'is-highlighted' : ''}`}>
-                                <span>Chế độ nhà phát triển</span>
-                                <div className="toggle-switch on"><span className="toggle-thumb" /></div>
-                              </div>
-                            </div>
-                            <div className="edge-content">
-                              <div className="edge-action-bar">
-                                <button className={`edge-btn-load ${activeSpot === 3 ? 'is-highlighted' : ''}`}>
-                                  Tải phần mở rộng chưa giải nén
-                                </button>
-                              </div>
-                              <div className="mockup-card-list">
-                                <div className="mockup-ext-card">
-                                  <div className="card-icon">✦</div>
-                                  <div className="card-details">
-                                    <strong>Gemini Project Studio Bridge</strong>
-                                    <span>Phiên bản v0.2 · Chế độ an toàn Read-Only</span>
-                                  </div>
-                                  <div className="card-toggle on" />
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          /* Google Chrome Mockup Layout */
-                          <div className="chrome-layout">
-                            <div className="chrome-header">
-                              <div className="chrome-title">Tiện ích mở rộng</div>
-                              <div className={`chrome-dev-switch ${activeSpot === 2 ? 'is-highlighted' : ''}`}>
-                                <span>Developer mode</span>
-                                <div className="toggle-switch on"><span className="toggle-thumb" /></div>
-                              </div>
-                            </div>
-                            <div className="chrome-actions">
-                              <button className={`chrome-btn-load ${activeSpot === 3 ? 'is-highlighted' : ''}`}>
-                                Load unpacked
-                              </button>
-                              <button className="chrome-btn-quiet">Pack extension</button>
-                              <button className="chrome-btn-quiet">Update</button>
-                            </div>
-                            <div className="mockup-card-list">
-                              <div className="mockup-ext-card">
-                                <div className="card-icon">✦</div>
-                                <div className="card-details">
-                                  <strong>Gemini Project Studio Bridge</strong>
-                                  <span>ID: jffh... · Read-Only local bridge</span>
-                                </div>
-                                <div className="card-toggle on" />
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Floating Popup Mockup for Move 4 */}
-                        <div className={`mockup-popup-card ${activeSpot === 4 ? 'is-highlighted' : ''}`}>
-                          <div className="popup-head">
-                            <div className="popup-title">
-                              <span>✦</span>
-                              <strong>Gemini Studio Bridge</strong>
-                            </div>
-                            <span className="popup-status-dot online" />
-                          </div>
-                          <div className="popup-body">
-                            <div className="popup-input-field">
-                              <span className="field-label">Server Bridge URL:</span>
-                              <div className="field-val">http://localhost:3000</div>
-                            </div>
-                            <div className="popup-input-field">
-                              <span className="field-label">Auth Token:</span>
-                              <div className="field-val">••••••••••••••••</div>
-                            </div>
-                            <div className="popup-btns">
-                              <button className="popup-btn-autopaste is-pulsing" onClick={handleCopyPair}>
-                                ⚡ Tự động dán
-                              </button>
-                              <button className="popup-btn-save">
-                                Lưu &amp; Kết nối
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Interactive Hotspot Pins */}
-                        {extensionMoves.map((m) => {
-                          const box = browser === 'edge' ? m.pinBoxEdge : m.pinBoxChrome;
-                          const isLit = activeSpot === m.id;
-                          return (
-                            <div
-                              key={m.id}
-                              className={`guide-spot ${isLit ? 'is-lit' : ''}`}
-                              style={{
-                                left: `${box.left}%`,
-                                top: `${box.top}%`,
-                                width: `${box.width}%`,
-                                height: `${box.height}%`
-                              }}
-                              onClick={() => setActiveSpot(m.id)}
-                              onMouseEnter={() => setActiveSpot(m.id)}
-                              onMouseLeave={() => setActiveSpot(null)}
-                            >
-                              <span className="spot-pin">{m.id}</span>
-                              {isLit && (
-                                <div className="spot-tooltip">
-                                  <strong>{m.title}</strong>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
+                  {renderBrowserStage()}
                 </div>
               </div>
             </div>
@@ -760,7 +767,7 @@ export function OnboardingModal({
                     <span className="subhead-text">Mô hình AI xử lý mã nguồn của bạn:</span>
                   </div>
                   <span className="active-badge">
-                    Đang chọn: <b>{selectedModel === 'gemini-pro' ? 'Gemini 2.5 Pro' : selectedModel === 'gemini-flash' ? 'Gemini 2.5 Flash' : selectedModel === 'gemini-thinking' ? 'Gemini Thinking' : 'Tự động'}</b>
+                    Đang chọn: <b>{selectedModel === 'gemini-pro' ? 'Gemini Pro' : selectedModel === 'gemini-flash' ? 'Gemini Flash' : selectedModel === 'gemini-thinking' ? 'Gemini Thinking' : (!selectedModel || selectedModel === 'auto') ? 'Theo Gemini Web' : selectedModel}</b>
                   </span>
                 </div>
 
@@ -850,16 +857,16 @@ export function OnboardingModal({
                   </div>
                 </div>
 
-                {/* Guide to change model on Gemini Web */}
+                {/* Guide to 2-way sync model on Gemini Web */}
                 <div className="gemini-web-model-tip">
                   <div className="tip-header">
                     <Globe2 size={15} />
-                    <strong>Cách chuyển đổi Model trực tiếp trên trang Gemini Web:</strong>
+                    <strong>Cơ chế Đồng bộ Model 2 chiều tự động với Gemini Web:</strong>
                   </div>
                   <ol className="tip-steps">
-                    <li>Mở tab <b>gemini.google.com</b> trên Edge hoặc Chrome.</li>
-                    <li>Nhìn lên góc trên bên trái khung chat, bấm vào menu chọn model: <code>[ Gemini 2.5 Flash ▾ ]</code> hoặc <code>[ Gemini Advanced ▾ ]</code>.</li>
-                    <li>Chọn model bạn muốn sử dụng (ví dụ <b>Gemini 2.5 Pro</b>). Toàn bộ câu hỏi gửi từ Studio sẽ được xử lý bằng model đó ngay lập tức!</li>
+                    <li>Khi Extension đã kết nối, bạn chọn bất kỳ model nào trên thanh trên cùng của Studio — Extension sẽ <b>tự động mở menu chọn chế độ trên tab gemini.google.com và chuyển model thật</b> ngay lập tức!</li>
+                    <li>Bấm nút <b>Quét từ Web</b> trong menu chọn Model để lấy đúng danh sách các mô hình mà tài khoản Google của bạn đang có (ví dụ: 2.5 Pro, 2.5 Flash, Thinking, Deep Think…).</li>
+                    <li>Nếu bạn đổi model trực tiếp trên trình duyệt, Studio cũng tự động nhận biết và cập nhật hiển thị đồng bộ theo thời gian thực.</li>
                   </ol>
                 </div>
               </div>
@@ -872,7 +879,7 @@ export function OnboardingModal({
                     <span className="subhead-text">Tự động định hướng phong cách và góc nhìn phân tích của Gemini:</span>
                   </div>
                   <span className="active-badge">
-                    Đang chọn: <b>{selectedMode === 'vibe-code' ? '⚡ Vibe Coding (Ghi file trực tiếp)' : selectedMode === 'general' ? 'Tổng quan & Kiến trúc' : selectedMode === 'bug-audit' ? 'Rà soát Bug & Bảo mật' : selectedMode === 'refactor' ? 'Tối ưu & Tái cấu trúc' : 'Soạn thảo Tài liệu'}</b>
+                    Đang chọn: <b>{selectedMode === 'vibe-code' ? '⚡ Vibe Coding (Đề xuất code kèm Diff)' : selectedMode === 'general' ? 'Tổng quan & Kiến trúc' : selectedMode === 'bug-audit' ? 'Rà soát Bug & Bảo mật' : selectedMode === 'refactor' ? 'Tối ưu & Tái cấu trúc' : 'Soạn thảo Tài liệu'}</b>
                   </span>
                 </div>
 
@@ -883,13 +890,13 @@ export function OnboardingModal({
                   >
                     <div className="mode-card-header">
                       <Zap size={18} className="mode-ico vibe" />
-                      <strong>⚡ 1. Vibe Coding (Ghi file trực tiếp)</strong>
+                      <strong>⚡ 1. Vibe Coding (Đề xuất code kèm Diff)</strong>
                       {selectedMode === 'vibe-code' && <Check size={14} className="mode-check" />}
                     </div>
                     <p>
-                      Đóng vai Lập trình viên Vibe Coding. Xuất code hoàn chỉnh có gắn thẻ file (<code>// FILE: path</code>) kèm nút 1-click Áp dụng trực tiếp vào dự án.
+                      Đóng vai Lập trình viên Vibe Coding. Xuất code hoàn chỉnh gắn thẻ file (<code>// FILE: path</code>) kèm nút đề xuất xem Diff và duyệt ghi vào dự án.
                     </p>
-                    <span className="mode-usecase">Dành cho: Hiện thực tính năng mới, sửa code tự động</span>
+                    <span className="mode-usecase">Dành cho: Hiện thực tính năng mới, sửa code có kiểm soát</span>
                   </div>
 
                   <div
@@ -979,7 +986,7 @@ export function OnboardingModal({
                     </div>
                     <strong>Nhập câu hỏi trong Studio</strong>
                     <p>
-                      Gõ câu hỏi bạn thắc mắc về mã nguồn. Studio sẽ tự động quét dự án và gom <b>tối đa 18 file quan trọng nhất</b> liên quan vào bộ nhớ tạm.
+                      Gõ câu hỏi bạn thắc mắc về mã nguồn. Studio sẽ tự động quét dự án và gom <b>12 file quan trọng nhất</b> (tùy chỉnh tối đa 40 file trong Cài đặt) vào bộ nhớ tạm.
                     </p>
                     <span className="manual-tag">Tự động gom code</span>
                   </div>
@@ -1049,8 +1056,8 @@ export function OnboardingModal({
                   </div>
                   <div className="comp-row">
                     <div>Độ an toàn</div>
-                    <div className="good">100% Read-Only trên máy</div>
-                    <div className="good">100% Read-Only trên máy</div>
+                    <div className="good">Duyệt Diff &amp; lệnh 100% có Checkpoint</div>
+                    <div className="good">100% Read-Only (hoặc dán phản hồi Agent)</div>
                   </div>
                 </div>
               </div>
@@ -1149,18 +1156,18 @@ export function OnboardingModal({
                 <div className="pillar-card">
                   <div className="pillar-num">01</div>
                   <div className="pillar-icon"><Shield size={20} /></div>
-                  <h4>Chế độ Read-Only Tuyệt đối</h4>
+                  <h4>Kiểm soát Duyệt 100% &amp; Checkpoint</h4>
                   <p>
-                    Ứng dụng chỉ đọc file (fs.readFile) để phân tích cú pháp. Không chứa bất kỳ API ghi đè, tạo mới hay xóa file nào trên ổ cứng máy bạn.
+                    Chế độ Chat mặc định chỉ đọc. Mọi đề xuất sửa file hay lệnh chạy trong Agent luôn yêu cầu bạn duyệt kèm bản xem trước Diff và lưu Checkpoint hoàn tác ngoài thư mục dự án.
                   </p>
                 </div>
 
                 <div className="pillar-card">
                   <div className="pillar-num">02</div>
                   <div className="pillar-icon"><Laptop size={20} /></div>
-                  <h4>Xử lý Local 100%</h4>
+                  <h4>Xử lý Local &amp; Chặn File Nhạy cảm</h4>
                   <p>
-                    Bộ quét mã nguồn, lập chỉ mục (indexer) và tìm kiếm từ khóa diễn ra hoàn toàn offline trong máy bạn. Không lưu trữ mã nguồn trên cloud trung gian.
+                    Bộ quét chỉ mục chạy hoàn toàn cục bộ trên <code>127.0.0.1</code> và tự động chặn cứng các tệp nhạy cảm (<code>.env</code>, khóa riêng tư <code>.pem</code>/<code>.key</code>, credentials) cũng như chống thoát thư mục qua symlink.
                   </p>
                 </div>
 
@@ -1169,16 +1176,16 @@ export function OnboardingModal({
                   <div className="pillar-icon"><KeyRound size={20} /></div>
                   <h4>Không cần API Key / Thẻ Visa</h4>
                   <p>
-                    Tận dụng trực tiếp tài khoản Google Gemini Web cá nhân miễn phí của bạn. Không phát sinh chi phí hàng tháng hay rủi ro lộ API Key.
+                    Tận dụng trực tiếp tài khoản Google Gemini Web cá nhân của bạn qua cầu nối cục bộ có mã ghép đôi (Bearer Token). Không phát sinh chi phí API hay lộ khóa.
                   </p>
                 </div>
 
                 <div className="pillar-card">
                   <div className="pillar-num">04</div>
                   <div className="pillar-icon"><Eye size={20} /></div>
-                  <h4>Minh bạch Dữ liệu</h4>
+                  <h4>Minh bạch Ngữ cảnh &amp; Chống Prompt Injection</h4>
                   <p>
-                    Bạn luôn có thể xem trước chính xác những file nào và nội dung gì được gom làm ngữ cảnh (Context) trước khi gửi sang Gemini.
+                    Bạn luôn kiểm tra được danh sách file ngữ cảnh trước khi gửi. Toàn bộ nội dung file, log và kết quả công cụ đều được đóng khung dữ liệu chưa tin cậy rõ ràng.
                   </p>
                 </div>
               </div>
@@ -1191,7 +1198,7 @@ export function OnboardingModal({
           <div className="footer-left">
             <span className="footer-status-indicator">
               <span className={`dot ${isConnected ? 'online' : 'offline'}`} />
-              {isConnected ? 'Bridge đang hoạt động: Đã kết nối' : 'Bridge: Sẵn sàng kết nối tại localhost:3000'}
+              {isConnected ? `Bridge đang hoạt động: Đã kết nối (${effectiveBridgeUrl})` : `Bridge: Sẵn sàng kết nối tại ${effectiveBridgeUrl}`}
             </span>
           </div>
 
@@ -1251,6 +1258,9 @@ export function OnboardingModal({
             </div>
             <div className="enlarge-body">
               <div className="enlarge-stage-wrapper">
+                <div className="enlarge-stage-canvas">
+                  {renderBrowserStage()}
+                </div>
                 <div className="enlarge-legend">
                   <h4>Danh sách vị trí cần bấm:</h4>
                   <ol>

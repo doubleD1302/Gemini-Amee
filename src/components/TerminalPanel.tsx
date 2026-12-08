@@ -13,8 +13,8 @@ const STATUS: Record<TermProc['status'], string> = { running: 'đang chạy', ex
  * Terminal tiến trình nền (Giai đoạn 3, mục 6). Bạn tự bấm "Chạy" = bạn chính là bên duyệt; tiến trình do agent đề xuất
  * chỉ chạy sau khi bạn duyệt thẻ "Chạy lệnh" ở timeline. Log và tên lệnh hiển thị dạng text thuần.
  */
-export function TerminalPanel() {
-  const [open, setOpen] = useState(false);
+export function TerminalPanel({ defaultOpen = false }: { defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [procs, setProcs] = useState<TermProc[]>([]);
   const [sel, setSel] = useState<string | null>(null);
   const [log, setLog] = useState('');

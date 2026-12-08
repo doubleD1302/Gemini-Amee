@@ -1,17 +1,81 @@
-import type { ChatSession } from '../types';
+import type { ChatMessage, ChatSession } from '../types';
 
 const STORAGE_KEY_SESSIONS = 'gps_chat_sessions_v1';
 const STORAGE_KEY_ACTIVE_ID = 'gps_active_session_id_v1';
+
+const IN_FLIGHT_STATUSES = new Set(['queued', 'dispatched', 'sent', 'streaming']);
+const TERMINAL_STATUSES = new Set(['final', 'error', 'cancelled', 'manual']);
+
+/** Thời gian (ms) hợp lệ: số hữu hạn, 0 … 1 giờ; còn lại bỏ qua. */
+function finiteMs(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 3_600_000 ? Math.round(v) : undefined;
+}
+
+/** Hiển thị thời gian trả lời: "850ms", "8,4s", "1ph 05s". */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1).replace('.', ',')}s`;
+  const m = Math.floor(ms / 60_000);
+  const sec = Math.round((ms % 60_000) / 1000);
+  return `${m}ph ${String(sec).padStart(2, '0')}s`;
+}
+
+export function sanitizeSessions(rawList: unknown): ChatSession[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: ChatSession[] = [];
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Partial<ChatSession>;
+    if (typeof s.id !== 'string' || !s.id.trim() || !Array.isArray(s.messages)) continue;
+    const now = Date.now();
+    const createdAt = typeof s.createdAt === 'number' && Number.isFinite(s.createdAt) ? s.createdAt : now;
+    const updatedAt = typeof s.updatedAt === 'number' && Number.isFinite(s.updatedAt) ? s.updatedAt : createdAt;
+    const messages: ChatMessage[] = [];
+    for (const rawMsg of s.messages) {
+      if (!rawMsg || typeof rawMsg !== 'object') continue;
+      const m = rawMsg as Partial<ChatMessage>;
+      if (typeof m.id !== 'string' || (m.role !== 'user' && m.role !== 'assistant')) continue;
+      const rawStatus = typeof m.status === 'string' ? m.status : undefined;
+      const wasInFlight = rawStatus ? IN_FLIGHT_STATUSES.has(rawStatus) : false;
+      const rawText = typeof m.text === 'string' ? m.text : '';
+      const status: ChatMessage['status'] = wasInFlight
+        ? 'cancelled'
+        : (rawStatus && TERMINAL_STATUSES.has(rawStatus) ? (rawStatus as ChatMessage['status']) : undefined);
+      messages.push({
+        id: m.id,
+        role: m.role,
+        text: wasInFlight && !rawText.trim() ? 'Đã dừng khi đóng ứng dụng trước đó.' : rawText,
+        timestamp: typeof m.timestamp === 'number' && Number.isFinite(m.timestamp) ? m.timestamp : undefined,
+        included: Array.isArray(m.included) ? m.included.filter((p): p is string => typeof p === 'string') : undefined,
+        status,
+        preparedPrompt: typeof m.preparedPrompt === 'string' ? m.preparedPrompt : undefined,
+        jobId: typeof m.jobId === 'string' ? m.jobId : undefined,
+        firstTokenMs: finiteMs(m.firstTokenMs),
+        durationMs: finiteMs(m.durationMs)
+      });
+    }
+    out.push({
+      id: s.id,
+      title: typeof s.title === 'string' && s.title.trim() ? s.title.trim() : 'Cuộc trò chuyện',
+      createdAt,
+      updatedAt,
+      workspaceRoot: typeof s.workspaceRoot === 'string' ? s.workspaceRoot : undefined,
+      workspaceName: typeof s.workspaceName === 'string' ? s.workspaceName : undefined,
+      model: typeof s.model === 'string' ? s.model : undefined,
+      mode: typeof s.mode === 'string' ? s.mode : undefined,
+      messages
+    });
+  }
+  return out.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+}
 
 export function loadChatSessions(): ChatSession[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SESSIONS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((s): s is ChatSession => s && typeof s.id === 'string' && Array.isArray(s.messages))
-      .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    return sanitizeSessions(parsed);
   } catch (err) {
     console.error('Failed to load chat history from localStorage', err);
     return [];
@@ -235,7 +299,7 @@ export function exportSessionsAsJSON(sessions: ChatSession[]): string {
   return JSON.stringify(
     {
       app: 'Gemini Project Studio',
-      version: '0.2.0',
+      version: '0.3.0',
       exportedAt: new Date().toISOString(),
       totalSessions: sessions.length,
       sessions

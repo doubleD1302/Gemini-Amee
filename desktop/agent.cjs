@@ -47,7 +47,12 @@ class AgentRunner extends EventEmitter {
     this._persistTimer = null;
     this._disposed = false;
     this._rotateReason = '';
-    this.policy = { autoEdits: false };
+    // Mặc định theo cài đặt "Agent tự ghi/tạo file" (chỉ thao tác sửa/tạo file; tool exec luôn cần duyệt).
+    this.defaultAutoEdits = deps.defaultAutoEdits === true;
+    // Chế độ toàn quyền (cài đặt autoRunCommands): run_command/process_start/process_send chạy KHÔNG cần duyệt,
+    // trừ lệnh nguy hiểm (tools.dangerousCommand). preview_*, git_commit vẫn luôn cần duyệt.
+    this.defaultAutoExec = deps.defaultAutoExec === true;
+    this.policy = { autoEdits: this.defaultAutoEdits, autoExec: this.defaultAutoExec };
     this.meter = new ContextMeter(deps.contextBudgetChars || undefined);
     this.ledger = new Ledger();
     this.steps = [];
@@ -113,8 +118,18 @@ class AgentRunner extends EventEmitter {
     this.emitState();
     return s;
   }
+  /** Đổi mặc định (từ Cài đặt) và áp dụng ngay cho phiên này. */
+  setDefaultAutoEdits(on) {
+    this.defaultAutoEdits = on === true;
+    this.setPolicy({ autoEdits: this.defaultAutoEdits });
+  }
+  setDefaultAutoExec(on) {
+    this.defaultAutoExec = on === true;
+    this.setPolicy({ autoExec: this.defaultAutoExec });
+  }
   setPolicy(p) {
     if (p && typeof p.autoEdits === 'boolean') this.policy.autoEdits = p.autoEdits;
+    if (p && typeof p.autoExec === 'boolean') this.policy.autoExec = p.autoExec;
     this.emitState();
     return { ...this.policy };
   }
@@ -382,6 +397,52 @@ class AgentRunner extends EventEmitter {
     }
     return this.snapshot();
   }
+  /** Đặt lại phiên về trạng thái sẵn sàng cho mục tiêu mới (giữ đề xuất vibe chưa duyệt). */
+  reset({ clearSaved = false } = {}) {
+    const oldRoot = this._runRoot || this.getRoot();
+    if (!clearSaved) this.flushSession();
+    clearTimeout(this._persistTimer);
+    this._persistTimer = null;
+    this._cancelled = true;
+    if (this._abort) this._abort.abort();
+    if (this.run.jobId) this.bridge.cancel(this.run.jobId);
+    for (const p of [...this.pending]) if (p.source === 'agent') this._settle(p, 'reject', 'Đã đặt lại phiên.');
+    if (this._waiter) { const w = this._waiter; this._waiter = null; w.resolve({ id: w.id, status: 'cancelled', answer: '' }); }
+    const keepPending = this.pending.filter(p => p.source !== 'agent');
+    this.steps = [];
+    this.pending = keepPending;
+    this._digest = [];
+    this.attachments = [];
+    this.ledger.clear();
+    this.meter.resetAll();
+    this._runRoot = null;
+    this._rotateReason = '';
+    this._resetRun();
+    if (clearSaved && oldRoot && this.sessions) this.sessions.clear(oldRoot, this.slot);
+    this.emitState();
+    return this.snapshot();
+  }
+  /** Dọn sạch toàn bộ trạng thái khi chuyển sang project khác: lưu phiên project cũ, xoá mọi pending/autoEdits để không rò rỉ sang project mới. */
+  resetForWorkspaceChange() {
+    this.flushSession();
+    this._cancelled = true;
+    if (this._abort) this._abort.abort();
+    if (this.run.jobId) this.bridge.cancel(this.run.jobId);
+    for (const p of [...this.pending]) this._settle(p, 'reject', 'Đã chuyển sang dự án khác.');
+    if (this._waiter) { const w = this._waiter; this._waiter = null; w.resolve({ id: w.id, status: 'cancelled', answer: '' }); }
+    this.policy = { autoEdits: this.defaultAutoEdits, autoExec: this.defaultAutoExec };
+    this.steps = [];
+    this.pending = [];
+    this._digest = [];
+    this.attachments = [];
+    this.ledger.clear();
+    this.meter.resetAll();
+    this._runRoot = null;
+    this._rotateReason = '';
+    this._resetRun();
+    this.emitState();
+    return this.snapshot();
+  }
   getJobPrompt(id) { return this.bridge.getPrompt(id); }
 
   /* ---------- vòng lặp ---------- */
@@ -392,8 +453,7 @@ class AgentRunner extends EventEmitter {
       while (!this._cancelled) {
         if (this.run.turn >= this.maxTurns) {
           this.pushStep({ type: 'error', text: `Đã đạt giới hạn ${this.maxTurns} lượt. Hãy kiểm tra kết quả hoặc gửi tin nhắn để tiếp tục.` });
-          this.setStatus('waiting_user', { question: 'Đã đạt giới hạn số lượt. Bạn muốn agent tiếp tục không?' });
-          this.run.turn = 0;
+          this.setStatus('waiting_user', { turn: 0, question: 'Đã đạt giới hạn số lượt. Bạn muốn agent tiếp tục không?' });
           return;
         }
         // Hội thoại Gemini quá dài (hoặc người dùng yêu cầu): chuyển sang chat mới kèm bản tóm tắt TRƯỚC khi gửi.
@@ -520,7 +580,13 @@ class AgentRunner extends EventEmitter {
       let go = true;
       const preApproved = tool.kind === 'edit' && groupApproved.has(item.label);
       if (preApproved) updateStep({ summary: `${prep.summary || ''} · đã duyệt theo nhóm` });
-      if (tool.kind === 'exec' || (tool.kind === 'edit' && !this.policy.autoEdits && !preApproved)) {
+      let autoExec = false;
+      if (tool.kind === 'exec' && tool.autoExec === true && this.policy.autoExec) {
+        const why = this.tools.dangerousCommand ? this.tools.dangerousCommand(String(call.args.command || call.args.body || '')) : 'không kiểm tra được';
+        if (why) updateStep({ summary: `${prep.summary || ''} · lệnh nguy hiểm (${why}), cần duyệt` });
+        else { autoExec = true; updateStep({ summary: `${prep.summary || ''} · toàn quyền` }); }
+      }
+      if ((tool.kind === 'exec' && !autoExec) || (tool.kind === 'edit' && !this.policy.autoEdits && !preApproved)) {
         updateStep({ status: 'waiting_approval' });
         const decision = await this._requestApproval({ tool: call.tool, label: item.label, summary: prep.summary || '', diff: prep.diff || '', view: prep.view, line: prep.line, group: groups.get(ci) || null, kind: tool.kind, source: 'agent', args: call.args, stepId: step.id });
         if (this._cancelled) break;
@@ -644,7 +710,7 @@ class AgentRunner extends EventEmitter {
     if (decision !== 'approve') { this.pushStep({ type: 'tool', tool: entry.tool, label: entry.label, status: 'rejected', summary: 'Đề xuất từ trang Gemini bị từ chối' }); return { ok: true }; }
     const root = this.getRoot();
     const ctx = { root, checkpoints: this.checkpoints, source: 'vibe' };
-    const step = this.pushStep({ type: 'tool', tool: entry.tool, label: entry.label, summary: entry.summary, diff: entry.diff, status: 'running' });
+    const step = this.pushStep({ type: 'tool', tool: entry.tool, label: entry.label, summary: entry.summary, diff: entry.diff, view: entry.view, line: entry.line, status: 'running' });
     try {
       const res = await this.tools.TOOLS.write_file.run(ctx, entry.args);
       Object.assign(step, { status: 'done', output: res.output, checkpoint: res.checkpoint || undefined });
@@ -665,7 +731,7 @@ class AgentRunner extends EventEmitter {
     const entry = { id: uid('act'), createdAt: Date.now(), tool: 'write_file', label: prep.label, summary: `Từ trang Gemini · ${prep.summary}`, diff: prep.diff, view: prep.view, line: prep.line, kind: 'edit', source: 'vibe', args, resolve: null };
     this.pending.push(entry);
     this.emitState();
-    this.emit('attention', { id: entry.id, path: prep.label });
+    this.emit('attention', { kind: 'proposal', id: entry.id, path: prep.label });
     return { id: entry.id, path: prep.label };
   }
 

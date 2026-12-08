@@ -253,3 +253,35 @@ test('start() validates input and refuses overlapping runs',async()=>{
   assert.throws(()=>env.runner.reply('x'),/đang xử lý/);
   env.runner.cancel();
 });
+
+test('vibe proposal step records diff view + line, and reset/resetForWorkspaceChange scrub state cleanly',async()=>{
+  const env=setup(async()=>call('tool: finish\n---\nxong'));
+  env.runner.start('chạy xong');
+  await until(env.runner,s=>s.status==='done');
+  env.runner.setPolicy({autoEdits:true});
+
+  const prop=await env.runner.proposeExternalWrite('src/a.ts','export const a = 42;\n');
+  await env.runner.approve(prop.id,'approve');
+  const snapAfterApprove=env.runner.snapshot();
+  const vibeStep=snapAfterApprove.steps.find(st=>st.tool==='write_file'&&st.status==='done');
+  assert(vibeStep&&Array.isArray(vibeStep.view)&&vibeStep.view.length>0,'vibe step must retain side-by-side diff view');
+  assert.equal(typeof vibeStep.line,'number');
+
+  const prop2=await env.runner.proposeExternalWrite('src/a.ts','export const a = 99;\n');
+  assert(env.runner.snapshot().pending.some(p=>p.id===prop2.id));
+
+  // resetForWorkspaceChange clears vibe proposals AND disables autoEdits
+  const afterWs=env.runner.resetForWorkspaceChange();
+  assert.equal(afterWs.status,'idle');
+  assert.equal(afterWs.pending.length,0);
+  assert.equal(afterWs.steps.length,0);
+  assert.equal(afterWs.policy.autoEdits,false);
+
+  // reset() also clears finished run back to idle cleanly
+  env.runner.start('lần 2');
+  await until(env.runner,s=>s.status==='done');
+  const resetSnap=env.runner.reset({clearSaved:true});
+  assert.equal(resetSnap.status,'idle');
+  assert.equal(resetSnap.goal,'');
+  assert.equal(resetSnap.steps.length,0);
+});

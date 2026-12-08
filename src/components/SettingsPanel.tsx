@@ -25,6 +25,8 @@ export function SettingsPanel() {
   const [data, setData] = useState<SettingsPayload | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [cpDir, setCpDir] = useState('');
+  const [autoEdits, setAutoEdits] = useState(true);
+  const [autoRun, setAutoRun] = useState(true);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [update, setUpdate] = useState<UpdateResult | null>(null);
@@ -34,6 +36,8 @@ export function SettingsPanel() {
     setData(p);
     setDraft(Object.fromEntries(NUM_KEYS.map(k => [k.key, String(p.settings[k.key])])));
     setCpDir(p.settings.checkpointDir);
+    setAutoEdits(p.settings.autoApplyEdits !== false);
+    setAutoRun(p.settings.autoRunCommands !== false);
     setMsg(note);
   }, []);
   useEffect(() => { window.studio.settings.get().then(p => apply(p)).catch(e => setErr(errText(e))); }, [apply]);
@@ -47,6 +51,8 @@ export function SettingsPanel() {
       if (draft[key] !== String(data.settings[key])) patch[key] = n;
     }
     if (cpDir.trim() !== data.settings.checkpointDir) patch.checkpointDir = cpDir.trim();
+    if (autoEdits !== (data.settings.autoApplyEdits !== false)) patch.autoApplyEdits = autoEdits;
+    if (autoRun !== (data.settings.autoRunCommands !== false)) patch.autoRunCommands = autoRun;
     if (!Object.keys(patch).length) { setMsg('Không có thay đổi.'); return; }
     const p = await window.studio.settings.set(patch);
     apply(p, p.restartRequired && p.restartRequired.length ? `Đã lưu. Cần mở lại ứng dụng để áp dụng: ${p.restartRequired.map(k => p.labels[k] || k).join(', ')}.` : 'Đã lưu và áp dụng ngay.');
@@ -59,7 +65,17 @@ export function SettingsPanel() {
   return (
     <div className="settings-panel">
       <h4>Cài đặt</h4>
-      <p className="agent-rules-note">Phiên bản Studio {data.version}. Cài đặt lưu ngoài dự án; không có tuỳ chọn nào tắt việc duyệt lệnh.</p>
+      <p className="agent-rules-note">Phiên bản Studio {data.version}. Cài đặt lưu ngoài dự án.</p>
+      <label className="settings-row settings-toggle" title="Khi bật, Agent tự tạo/sửa/xoá file theo câu trả lời của Gemini (mỗi thay đổi đều có checkpoint để Hoàn tác).">
+        <span>{data.labels.autoApplyEdits || 'Agent tự ghi/tạo/xoá file'}</span>
+        <input type="checkbox" checked={autoEdits} onChange={e => setAutoEdits(e.target.checked)} />
+        <small>Mỗi thay đổi có checkpoint để hoàn tác</small>
+      </label>
+      <label className="settings-row settings-toggle" title="Khi bật, Agent tự chạy lệnh terminal và tiến trình nền theo câu trả lời của Gemini, không hỏi. Lệnh phá huỷ (xoá ngoài dự án, format, ép push, tải-và-chạy script…) vẫn luôn hỏi. Commit git và xem trước web vẫn cần duyệt.">
+        <span>{data.labels.autoRunCommands || 'Toàn quyền: tự chạy lệnh terminal'}</span>
+        <input type="checkbox" checked={autoRun} onChange={e => setAutoRun(e.target.checked)} />
+        <small>Lệnh chạy trong thư mục dự án với quyền của bạn · lệnh nguy hiểm vẫn hỏi</small>
+      </label>
       {NUM_KEYS.map(({ key, hint, restart }) => (
         <label key={key} className="settings-row" title={hint}>
           <span>{data.labels[key]}{restart ? ' *' : ''}</span>

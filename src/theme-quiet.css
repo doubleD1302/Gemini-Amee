@@ -1,0 +1,176 @@
+/* ==========================================================================
+   Lớp giao diện "quiet" (v0.5) — nạp SAU CÙNG. Mục tiêu: công cụ làm việc, không phải trang quảng cáo.
+   - Một bảng màu trung tính (graphite) + MỘT màu nhấn dùng tiết kiệm (hành động chính, trạng thái đang chạy).
+   - Không gradient, không glow, không bóng đổ trang trí; viền mảnh 1px; bo góc nhỏ.
+   - Chữ mono cho dữ liệu kỹ thuật (đường dẫn, lệnh, số liệu); chữ sans cho nội dung.
+   ========================================================================== */
+:root {
+  --font-sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+
+  --bg-app: #161617;
+  --bg-surface: #1c1c1e;
+  --bg-surface-elevated: #222225;
+  --bg-surface-hover: #2a2a2d;
+  --bg-input: #1f1f22;
+
+  --border-subtle: #2b2b2f;
+  --border-medium: #38383d;
+  --border-active: #c9a46a;
+
+  --text-main: #e8e6e3;
+  --text-muted: #a9a7a3;
+  --text-dim: #74726e;
+
+  --accent: #c9a46a;            /* đồng thau dịu */
+  --accent-strong: #d8b77f;
+  --accent-soft: rgba(201, 164, 106, 0.12);
+  --accent-cyan: #c9a46a;
+  --primary-gradient: #c9a46a;  /* biến cũ: giữ tên, bỏ gradient */
+
+  --success: #7fae7a;
+  --warning: #d2a65a;
+  --danger: #d4736a;
+
+  --radius-s: 5px;
+  --radius-m: 8px;
+  --radius-l: 10px;
+  --ring: 0 0 0 1px var(--text-dim);
+  --shadow-card: none;
+  --shadow-pop: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-medium);
+}
+
+body { background: var(--bg-app); color: var(--text-main); font-family: var(--font-sans); }
+::selection { background: rgba(201, 164, 106, 0.28); }
+
+/* ---- Gỡ gradient / glow còn sót trong styles.css + refresh.css ---- */
+body, .topbar, .ms-trigger, .readiness-card.ok, .agent-composer,
+.hero-glyph, .hero-glyph-sm, .cos-brand-badge, .cos-ready-hero, .safety-hero-card, .modes-lead-card,
+.new-chat-btn, .new-chat-btn:hover { background: var(--bg-surface); background-image: none; }
+body, .agent-composer { background: var(--bg-app); }
+.new-chat-btn, .new-chat-btn:hover { background: transparent; }
+.primary-button, .primary-button.highlight, .send-button, .btn-glow, .card-icon, .new-chat-action-btn,
+.history-active-indicator, .send-button-pill, .send-button-pill.agent, .agent-btn.primary {
+  background: var(--accent); background-image: none; color: #17140f; border-color: transparent; box-shadow: none; text-shadow: none;
+}
+.primary-button:hover:not(:disabled), .send-button-pill:hover:not(:disabled), .agent-btn.primary:hover:not(:disabled) { background: var(--accent-strong); }
+.welcome h2 em { background: none; -webkit-text-fill-color: currentColor; color: var(--text-main); }
+.status-pill .status-light, .status-pill.connected .status-light, .status-light { box-shadow: none; }
+.btn-glow::before, .btn-glow::after { display: none; }
+
+/* ---- Thanh trên ---- */
+.topbar { height: 42px; border-bottom: 1px solid var(--border-subtle); box-shadow: none; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand-mono {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 4px;
+  border: 1px solid var(--border-medium); font: 600 9.5px/1 var(--font-mono); letter-spacing: .02em; color: var(--text-muted);
+}
+.brand-text { font-size: 13px; font-weight: 600; color: var(--text-main); }
+.topbar-project-pill { border-radius: var(--radius-s); background: transparent; border: 1px solid transparent; }
+.topbar-project-pill:hover { border-color: var(--border-medium); }
+.topbar-project-count { font-family: var(--font-mono); font-size: 11px; color: var(--text-dim); background: none; padding: 0; }
+.topbar-context { font-size: 12.5px; color: var(--text-dim); }
+.status-pill, .status-pill.connected, .status-pill.disconnected {
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius-s); color: var(--text-muted); font-size: 12px;
+}
+.status-pill:hover { border-color: var(--border-medium); }
+.status-pill.connected .status-light { background: var(--success); }
+.status-pill.disconnected .status-light { background: var(--text-dim); animation: none; }
+.help-button, .ghost-button.compact { border-radius: var(--radius-s); background: transparent; }
+.help-button span { display: none; }
+.pane-toggle-btn { border-radius: var(--radius-s); }
+.pane-toggle-btn.on { background: var(--bg-surface-hover); }
+.pane-toggle-badge, .sv-badge, .session-item-badge, .history-badge {
+  background: transparent !important; color: var(--accent) !important; border: 0 !important; box-shadow: none !important;
+  font: 600 11px/1 var(--font-mono); min-width: 0; padding: 0 2px;
+}
+
+/* ---- Thanh trái ---- */
+.sidebar { background: var(--bg-surface); border-right: 1px solid var(--border-subtle); }
+.project-logo { background: transparent; border: 1px solid var(--border-medium); color: var(--text-muted); border-radius: var(--radius-s); }
+.project-meta span { font-size: 11.5px; color: var(--text-dim); }
+.sidebar-view-tabs { border-radius: var(--radius-s); background: transparent; border: 1px solid var(--border-subtle); }
+.sidebar-view-tabs button { border-radius: 4px; }
+.sidebar-view-tabs button.on { background: var(--bg-surface-hover); box-shadow: none; }
+.session-new { border-radius: var(--radius-s); color: var(--text-muted); font-size: 13px; }
+.session-new svg, .session-new.agent svg { color: var(--text-dim); }
+.session-new:hover:not(:disabled) { color: var(--text-main); }
+.session-group-label { font-size: 10.5px; letter-spacing: .08em; color: var(--text-dim); }
+.session-item { border-radius: var(--radius-s); }
+.session-item.on { background: var(--bg-surface-hover); box-shadow: inset 2px 0 0 var(--accent); }
+.session-item-time { font-family: var(--font-mono); font-size: 10.5px; }
+.session-dot { color: var(--text-dim); }
+.session-dot.running, .session-dot.waiting_approval { color: var(--accent); }
+.session-dot.waiting_user { color: var(--warning); }
+.session-dot.done { color: var(--success); }
+.session-dot.error { color: var(--danger); }
+.file-row { border-radius: 4px; }
+.file-row.active { background: var(--bg-surface-hover); box-shadow: inset 2px 0 0 var(--accent); }
+.file-size-hint { font-family: var(--font-mono); }
+.file-filter-tabs button { border-radius: 4px; }
+.file-filter-tabs button.active { background: var(--bg-surface-hover); color: var(--text-main); box-shadow: none; }
+
+/* ---- Khung giữa ---- */
+.chat-panel { background: var(--bg-app); }
+.chat-header { border-bottom: 1px solid var(--border-subtle); background: transparent; }
+.active-session-chip, .active-session-chip.agent { background: transparent; border: 0; padding-left: 0; }
+.session-chip-ico { color: var(--text-dim); }
+.session-msg-count { background: transparent; border: 0; font-family: var(--font-mono); color: var(--text-dim); }
+.new-chat-btn, .history-toggle-btn { border-radius: var(--radius-s); border: 1px solid transparent; color: var(--text-muted); }
+.new-chat-btn:hover, .history-toggle-btn:hover { border-color: var(--border-medium); color: var(--text-main); }
+
+/* Màn hình chào: chỉ thông tin cần thiết */
+.welcome.welcome-plain { width: min(720px, calc(100% - 48px)); margin: 0 auto; padding: 56px 0 24px; display: block; }
+.wp-title { margin: 0 0 18px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; color: var(--text-main); }
+.wp-status { margin: 0 0 28px; border-top: 1px solid var(--border-subtle); }
+.wp-status > div { display: grid; grid-template-columns: 110px 1fr; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border-subtle); font-size: 13px; }
+.wp-status dt { color: var(--text-dim); }
+.wp-status dd { margin: 0; color: var(--text-muted); display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.wp-path { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-dim); overflow-wrap: anywhere; }
+.wp-link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12.5px; cursor: pointer; }
+.wp-link:hover:not(:disabled) { text-decoration: underline; }
+.wp-link:disabled { color: var(--text-dim); cursor: default; }
+.wp-prompts { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.wp-label { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); margin-bottom: 6px; }
+.wp-prompts button { border: 0; background: none; padding: 5px 0; color: var(--text-muted); font-size: 14px; cursor: pointer; text-align: left; }
+.wp-prompts button:hover { color: var(--text-main); }
+.wp-prompts button::before { content: '→ '; color: var(--text-dim); font-family: var(--font-mono); }
+.recent-sessions-block { width: min(720px, calc(100% - 48px)); margin: 28px auto 0; background: transparent; border: 0; padding: 0; }
+
+/* Tin nhắn */
+.message.user .message-bubble, .msg-user .bubble, .user-bubble { background: var(--bg-surface-elevated); border: 0; border-radius: var(--radius-m); box-shadow: none; }
+
+/* Khung nhập */
+.composer-area { background: var(--bg-app); }
+.composer, .composer.is-agent-mode { border-radius: var(--radius-m); border: 1px solid var(--border-medium); background: var(--bg-surface-elevated); box-shadow: none; }
+.composer:focus-within, .composer.is-agent-mode:focus-within { border-color: var(--text-dim); box-shadow: none; }
+.composer-context-strip { border-radius: var(--radius-m) var(--radius-m) 0 0; }
+.mode-seg { background: transparent; border: 1px solid var(--border-subtle); border-radius: var(--radius-s); padding: 1px; }
+.mode-seg button { border-radius: 4px; }
+.mode-seg button.on, .mode-seg button.on.agent { background: var(--bg-surface-hover); color: var(--text-main); box-shadow: none; }
+.lens-chip-btn { border-radius: var(--radius-s); background: transparent; border: 1px solid var(--border-subtle); }
+.auto-edit { border-radius: var(--radius-s); border: 1px solid var(--border-subtle); padding: 2px 8px; background: transparent; }
+.auto-edit input { accent-color: var(--accent); }
+.auto-edit.is-danger { border-color: rgba(212, 115, 106, 0.55); color: var(--text-main); }
+.send-button-pill, .send-button-pill.agent { border-radius: var(--radius-s); width: 30px; height: 30px; }
+.send-button-pill:disabled { background: var(--border-medium); color: var(--text-dim); }
+.toolbar-action { border-radius: var(--radius-s); }
+.toolbar-action.danger { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
+.composer-note { font-size: 11px; color: var(--text-dim); }
+.composer-model-hint b { font-weight: 500; color: var(--text-muted); }
+
+/* Menu / thẻ chung */
+.chip-dropdown-menu, .cmp-menu, .ms-menu, .dropdown-menu { border-radius: var(--radius-m); box-shadow: var(--shadow-pop); border: 0; background: var(--bg-surface-elevated); }
+.dropdown-menu-item.active, .dropdown-menu-item:hover { background: var(--bg-surface-hover); }
+
+/* Inspector bên phải */
+.inspector { background: var(--bg-surface); border-left: 1px solid var(--border-subtle); }
+.inspector-tabs button { border-radius: 4px; }
+.inspector-tabs button.selected { background: var(--bg-surface-hover); box-shadow: none; color: var(--text-main); }
+
+/* Agent */
+.agent-btn { border-radius: var(--radius-s); box-shadow: none; }
+.agent-step, .agent-card, .agent-plan { border-radius: var(--radius-m); box-shadow: none; }
+
+/* Thanh cuộn mảnh */
+* { scrollbar-width: thin; scrollbar-color: #3a3a3f transparent; }

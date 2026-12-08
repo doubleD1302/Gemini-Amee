@@ -13,8 +13,8 @@ function errText(err: unknown): string {
  * Không có push/pull/reset. Mỗi commit chỉ gồm các file bạn tick, và còn một hộp thoại xác nhận của hệ thống trước khi chạy.
  * Mọi văn bản (tên file, diff, thông điệp) hiển thị dạng text thuần.
  */
-export function GitPanel({ onToast }: { onToast: (message: string) => void }) {
-  const [open, setOpen] = useState(false);
+export function GitPanel({ onToast, defaultOpen = false }: { onToast: (message: string) => void; defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
   const [st, setSt] = useState<GitStatus | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [message, setMessage] = useState('');

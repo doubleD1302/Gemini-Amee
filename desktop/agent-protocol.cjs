@@ -51,19 +51,22 @@ function topLevelFences(markdown) {
 function parseBlockBody(bodyLines) {
   const args = {};
   let k = 0;
+  let sawSeparator = false;
   while (k < bodyLines.length && bodyLines[k].trim() === '') k++;
   // header
   for (; k < bodyLines.length; k++) {
     const line = bodyLines[k];
-    if (line.trim() === '---') { k++; break; }
+    if (line.trim() === '---') { sawSeparator = true; k++; break; }
     if (/^<{7} SEARCH\s*$/.test(line)) break;
     const h = HEADER_RE.exec(line);
     if (!h) { if (line.trim() === '') continue; break; }
     args[h[1]] = h[2].trim();
   }
   const rest = bodyLines.slice(k);
-  // SEARCH/REPLACE hunks
-  if (rest.some(l => /^<{7} SEARCH\s*$/.test(l))) {
+  const toolName = String(args.tool || '').toLowerCase();
+  const isSearchReplace = (toolName === 'edit_file' || !sawSeparator) && rest.some(l => /^<{7} SEARCH\s*$/.test(l));
+  // SEARCH/REPLACE hunks (chỉ cho edit_file hoặc khối không dùng dòng ngăn cách ---)
+  if (isSearchReplace) {
     const edits = [];
     let state = 'idle', search = [], replace = [];
     for (const line of rest) {
@@ -151,7 +154,7 @@ function describeTools(specs) {
 /** Phần gợi ý chạy kiểm tra sau khi sửa. checks: [{command, kind, source}] */
 function describeChecks(checks) {
   const list = (checks || []).filter(c => c && c.command);
-  const head = 'Sau khi sửa code, hãy chạy kiểm tra bằng `run_command`, đọc kết quả rồi sửa tiếp nếu còn lỗi. Mỗi lệnh đều cần người dùng duyệt nên chỉ chạy lệnh thật sự cần.';
+  const head = 'Sau khi sửa code, hãy chạy kiểm tra bằng `run_command`, đọc kết quả rồi sửa tiếp nếu còn lỗi. Chỉ chạy lệnh thật sự cần; tránh lệnh phá huỷ (xoá ngoài dự án, format, ép push...) vì chúng luôn phải chờ người dùng duyệt.';
   if (!list.length) return head + '\nỨng dụng không phát hiện lệnh kiểm tra nào; nếu cần, hỏi người dùng bằng `ask_user`.';
   return [
     head,
