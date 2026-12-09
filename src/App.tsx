@@ -15,6 +15,7 @@ import type {
   BridgeConnection, ChatMessage, ChatSession, GeminiModelState,
   GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
+import type { LocalProject, ProjectLibrary } from './types';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { OnboardingModal, type ModelOption, type ModeOption, type TabType } from './components/OnboardingModal';
 import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
@@ -30,6 +31,8 @@ import { CliWorkspace } from './components/CliWorkspace';
 import { GeminiToolsMenu, GeminiToolChip, MEDIA_TOOLS, GEMINI_TOOLS } from './components/GeminiTools';
 import { ReceivedFiles } from './components/ReceivedFiles';
 import { SettingsPanel } from './components/SettingsPanel';
+import { ProjectManager, ProjectSidebar } from './components/ProjectsPanel';
+import { preferredProjectChat, projectContains, rememberProjectChat, sameProjectFolder, sessionForFolder } from './utils/projects';
 import { ShortcutDialog } from './components/ShortcutSettings';
 import { getUiLanguage, setUiLanguage, t, type UiLanguage } from './i18n';
 import { comboFromEvent, combosFor, findShortcut, formatCombo, loadShortcuts, matchCombo, saveShortcuts, type ShortcutId, type ShortcutOverrides } from './utils/shortcuts';
@@ -184,6 +187,12 @@ function MainApp() {
   const changeLanguage = (value: UiLanguage) => { setUiLanguage(value); setLanguage(value); };
   const changeShortcuts = (overrides: ShortcutOverrides) => { saveShortcuts(overrides); setShortcuts(overrides); };
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [projectLibrary, setProjectLibrary] = useState<ProjectLibrary>({ projects: [], active: null });
+  const [projectManager, setProjectManager] = useState<{ id?: string } | null>(null);
+  const [projectDock, setProjectDock] = useState<{ tab: 'rules' | 'terminal'; revision: number } | null>(null);
+  const projectTransition = useRef(false);
+  const workspaceRootRef = useRef<string | undefined>(undefined);
   const [connection, setConnection] = useState<BridgeConnection>({ url: 'http://127.0.0.1:47821', connected: false });
   const [modelState, setModelState] = useState<GeminiModelState>(INITIAL_MODEL_STATE);
   const [selectedModel, setSelectedModelState] = useState<ModelOption>(() => {
@@ -242,10 +251,13 @@ function MainApp() {
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   // Thanh bên trái kiểu app Claude: danh sách phiên (Chat + Agent) hoặc cây file
-  const [sidebarView, setSidebarViewState] = useState<'sessions' | 'files'>(() => {
-    try { return window.localStorage.getItem('gps.sidebarView') === 'files' ? 'files' : 'sessions'; } catch { return 'sessions'; }
+  const [sidebarView, setSidebarViewState] = useState<'sessions' | 'files' | 'projects'>(() => {
+    try {
+      const value = window.localStorage.getItem('gps.sidebarView');
+      return value === 'files' || value === 'projects' ? value : 'sessions';
+    } catch { return 'sessions'; }
   });
-  const setSidebarView = useCallback((v: 'sessions' | 'files') => {
+  const setSidebarView = useCallback((v: 'sessions' | 'files' | 'projects') => {
     setSidebarViewState(v);
     try { window.localStorage.setItem('gps.sidebarView', v); } catch { /* bỏ qua */ }
   }, []);
@@ -317,7 +329,7 @@ function MainApp() {
       if (st.status === 'running') setCliIds(prev => (prev.includes(st.id) || prev.length >= 8 ? prev : [...prev, st.id]));
     });
     return () => { alive = false; off(); };
-  }, [cliIds]);
+  }, [cliIds, workspace?.root]);
   const addCliSession = useCallback(() => {
     setCliIds(prev => {
       if (prev.length >= 8) return prev;
@@ -462,10 +474,17 @@ function MainApp() {
   }, [agentSessions, activeAgentId]);
   const activeAgentWorking = !!activeAgent && (activeAgent.status === 'running' || activeAgent.status === 'waiting_approval');
 
-  const activeSession = useMemo(() => {
-    if (!activeSessionId) return sessions[0] || null;
-    return sessions.find(s => s.id === activeSessionId) || sessions[0] || null;
-  }, [sessions, activeSessionId]);
+  const activeProject = projectLibrary.projects.find(project => project.id === projectLibrary.active?.projectId);
+  const visibleSessions = useMemo(() => sessions.filter(session => !session.archived && (
+    activeProject ? projectContains(activeProject, session.workspaceRoot) : sameProjectFolder(session.workspaceRoot, workspace?.root)
+  )), [sessions, activeProject, workspace?.root]);
+  const activeSession = useMemo(
+    () => {
+      const selected = sessions.find(item => item.id === activeSessionId && !item.archived && sameProjectFolder(item.workspaceRoot, workspace?.root));
+      return selected ?? sessionForFolder(sessions, workspace?.root, preferredProjectChat(workspace?.root));
+    },
+    [sessions, activeSessionId, workspace?.root]
+  );
 
   const messages = useMemo(() => activeSession?.messages || [], [activeSession]);
 
@@ -475,13 +494,13 @@ function MainApp() {
   );
 
   const recentSessions = useMemo(
-    () => sessions.filter(s => s.messages.length > 0 && s.id !== activeSession?.id).slice(0, 4),
-    [sessions, activeSession]
+    () => visibleSessions.filter(s => s.messages.length > 0 && s.id !== activeSession?.id).slice(0, 4),
+    [visibleSessions, activeSession]
   );
 
   const updateActiveSessionMessages = useCallback((updater: (prev: Message[]) => Message[]) => {
     setSessions(prevSessions => {
-      let currentId = activeSessionId;
+      let currentId = sessionForFolder(prevSessions, workspace?.root, activeSessionId)?.id;
       const next = [...prevSessions];
       let idx = next.findIndex(s => s.id === currentId);
 
@@ -548,11 +567,35 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
+    if (!workspaceReady) return;
+    if (activeSession) {
+      if (activeSessionId !== activeSession.id) setActiveSessionId(activeSession.id);
+      saveActiveSessionId(activeSession.id);
+      rememberProjectChat(workspace?.root, activeSession.id);
+    } else if (workspace) {
+      const fresh = createNewSession(workspace.root, workspace.name, selectedModel, analysisMode);
+      setSessions(previous => {
+        if (sessionForFolder(previous, workspace.root)) return previous;
+        const next = [fresh, ...previous];
+        saveChatSessions(next);
+        return next;
+      });
+    }
+  }, [workspaceReady, workspace, activeSession, activeSessionId, selectedModel, analysisMode]);
+
+  useEffect(() => {
     let active = true;
     window.studio.init().then(data => {
       if (active) {
+        workspaceRootRef.current = data.workspace?.root;
         setWorkspace(data.workspace);
+        if (data.projects) setProjectLibrary(data.projects);
         setConnection(data.connection);
+        setWorkspaceReady(true);
+        if (data.restoreWarning) {
+          setError(data.restoreWarning);
+          setSidebarView('projects');
+        }
         if (data.workspace) {
           const folders = new Set<string>();
           data.workspace.files.forEach(f => {
@@ -560,7 +603,7 @@ function MainApp() {
             if (first.length > 1) folders.add(first[0]);
           });
           setExpandedDirs(folders);
-        } else {
+        } else if (!data.restoreWarning) {
           const hasSeen = localStorage.getItem('gps_seen_onboarding');
           if (!hasSeen) {
             setOnboardingOpen(true);
@@ -725,62 +768,77 @@ function MainApp() {
     return window.confirm(`File "${activeFile}" có thay đổi chưa lưu trong trình soạn thảo. Bỏ các thay đổi này?`);
   }, [hasUnsavedChanges, activeFile]);
 
-  const chooseWorkspace = useCallback(async () => {
-    if (!confirmDiscardUnsaved()) return;
-    try {
-      const result = await window.studio.chooseFolder();
-      if (!result) return;
-      setWorkspace(result);
-      setActiveFile('');
-      setFileContent('');
-      setEditorContent('');
-      setHighlightedLine(null);
-      setSearch('');
-      setSearchResults([]);
-      setPrepared(null);
+  const adoptWorkspace = useCallback((next: WorkspaceInfo | null, reset = false) => {
+    const changed = !sameProjectFolder(workspaceRootRef.current, next?.root);
+    workspaceRootRef.current = next?.root;
+    setWorkspace(next);
+    setWorkspaceReady(true);
+    setError('');
+    if (!changed && !reset) return;
+    setActiveFile('');
+    setFileContent('');
+    setEditorContent('');
+    setHighlightedLine(null);
+    setSearch('');
+    setSearchResults([]);
+    setPrepared(null);
+    setQuestion('');
+    setMention(null);
+    setEditingFromId(null);
+    setHeaderTitleDraft('');
+    setIsEditingHeaderTitle(false);
+    setManualOpen(false);
+    setManualReply('');
+    revokeAll(composerFilesRef.current);
+    setComposerFiles([]);
+    setGeminiTool('');
+    setActiveAgentId('main');
+    setCliStates({});
+    setAgentMode(false);
+    setProjectDock(null);
+    planAutoOpenedRef.current = '';
+    setExpandedDirs(new Set(next?.files.flatMap(file => file.path.includes('/') ? [file.path.split('/')[0]] : []) ?? []));
+  }, [setAgentMode]);
 
-      const matchingSession = sessions.find(s => s.workspaceRoot === result.root);
-      if (matchingSession) {
-        setActiveSessionId(matchingSession.id);
-        saveActiveSessionId(matchingSession.id);
-      } else if (activeSession && activeSession.messages.length === 0) {
-        setSessions(prev => {
-          const next = prev.map(s => s.id === activeSession.id ? {
-            ...s,
-            workspaceRoot: result.root,
-            workspaceName: result.name
-          } : s);
-          saveChatSessions(next);
-          return next;
-        });
-      } else {
-        const newSess = createNewSession(result.root, result.name, selectedModel, analysisMode);
-        setSessions(prev => {
-          const next = [newSess, ...prev];
-          saveChatSessions(next);
-          return next;
-        });
-        setActiveSessionId(newSess.id);
-        saveActiveSessionId(newSess.id);
-      }
-
-      const folders = new Set<string>();
-      result.files.forEach(f => {
-        const first = f.path.split('/');
-        if (first.length > 1) folders.add(first[0]);
-      });
-      setExpandedDirs(folders);
-      inform(`Đã mở dự án: ${result.name}`);
-    } catch (err) {
-      setError(normalizedError(err));
+  const runProjectTransition = useCallback(async (action: () => Promise<boolean>, changing: boolean) => {
+    if (projectTransition.current || busy || isSavingFile) {
+      inform(t('Hãy chờ thao tác hiện tại hoàn tất.'));
+      return false;
     }
-  }, [confirmDiscardUnsaved, sessions, activeSession, selectedModel, analysisMode, inform]);
+    if (changing && !confirmDiscardUnsaved()) return false;
+    projectTransition.current = true;
+    try {
+      if (changing) {
+        const running = inFlightChatMsg || agentSessions.some(item => item.status === 'running' || item.status === 'waiting_approval')
+          || Object.values(cliStates).some(item => item.status === 'running')
+          || (await window.studio.terminal.list()).some(process => process.status === 'running');
+        if (running && !window.confirm(t('Chuyển thư mục sẽ dừng các phiên đang chạy. Tiếp tục?'))) return false;
+      }
+      return await action();
+    } finally { projectTransition.current = false; }
+  }, [busy, isSavingFile, inFlightChatMsg, agentSessions, cliStates, confirmDiscardUnsaved, inform]);
 
-  const openFileAtLine = useCallback(async (p: string, line?: number) => {
+  const chooseWorkspace = useCallback(async () => {
+    try {
+      await runProjectTransition(async () => {
+        const result = await window.studio.chooseFolder();
+        if (!result) return false;
+        adoptWorkspace(result, true);
+        if (window.studio.projects) setProjectLibrary(await window.studio.projects.list());
+        setProjectManager(null);
+        inform(t('Đã mở thư mục {name}', { name: result.name }));
+        return true;
+      }, true);
+    } catch (error) { setError(normalizedError(error)); }
+  }, [adoptWorkspace, runProjectTransition, inform]);
+
+  const openFileAtLine = useCallback(async (p: string, line?: number, approved = false) => {
     if (!p) return;
-    if (p !== activeFile && !confirmDiscardUnsaved()) return;
+    if (!approved && (projectTransition.current || (p !== activeFile && !confirmDiscardUnsaved()))) return;
+    const root = workspaceRootRef.current;
     try {
       const f = await window.studio.readFile(p);
+      if (!sameProjectFolder(root, workspaceRootRef.current)) return;
       setActiveFile(p);
       setFileContent(f.content);
       setEditorContent(f.content);
@@ -791,6 +849,57 @@ function MainApp() {
       setError(normalizedError(err));
     }
   }, [activeFile, confirmDiscardUnsaved, openInspectorTab]);
+
+  const openRegisteredProject = useCallback(async (id: string, root?: string, fresh = false, file?: Pick<SearchMatch, 'path' | 'line'>, chatId?: string) => {
+    const api = window.studio.projects;
+    const project = projectLibrary.projects.find(item => item.id === id);
+    if (!api || !project) throw new Error(t('Dự án không còn trong danh sách.'));
+    const changing = !sameProjectFolder(root ?? project.folders[0], workspaceRootRef.current);
+    if (file && !changing && file.path !== activeFile && !confirmDiscardUnsaved()) return false;
+    return runProjectTransition(async () => {
+      const result = await api.open(id, root);
+      setProjectLibrary(result.projects);
+      adoptWorkspace(result.workspace);
+      if (fresh) {
+        await window.studio.resetChat();
+        const session = createNewSession(result.workspace.root, result.workspace.name, selectedModel, analysisMode);
+        setSessions(prev => {
+          const next = [session, ...prev];
+          saveChatSessions(next);
+          return next;
+        });
+        setActiveSessionId(session.id);
+        setAgentMode(false);
+        setPrepared(null);
+      } else if (chatId) {
+        setActiveSessionId(chatId);
+        setAgentMode(false);
+        setPrepared(null);
+      }
+      setProjectManager(null);
+      if (file) await openFileAtLine(file.path, file.line, true);
+      return true;
+    }, changing);
+  }, [projectLibrary.projects, activeFile, confirmDiscardUnsaved, runProjectTransition, adoptWorkspace, selectedModel, analysisMode, setAgentMode, openFileAtLine]);
+
+  const removeProject = useCallback(async (id: string) => {
+    const project = projectLibrary.projects.find(item => item.id === id);
+    const api = window.studio.projects;
+    if (!api || !project) return false;
+    if (!window.confirm(t('Gỡ {name} khỏi danh sách dự án? File và chat vẫn được lưu.', { name: project.name }))) return false;
+    const active = projectLibrary.active?.projectId === id;
+    return runProjectTransition(async () => {
+      setProjectLibrary(await api.remove(id));
+      if (active) adoptWorkspace(null);
+      return true;
+    }, active);
+  }, [projectLibrary, adoptWorkspace, runProjectTransition]);
+
+  const openProjectDock = useCallback((tab: 'rules' | 'terminal') => {
+    setProjectManager(null);
+    setProjectDock(current => ({ tab, revision: (current?.revision ?? 0) + 1 }));
+    openInspectorTab('agent');
+  }, [openInspectorTab]);
 
   const selectFile = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     const p = event.currentTarget.dataset.path;
@@ -951,6 +1060,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   };
 
   const sendMessage = useCallback(async (customPrompt?: string, opts?: { replaceFromId?: string | null }) => {
+    if (projectTransition.current || !sameProjectFolder(workspace?.root, workspaceRootRef.current)) return;
     // Tệp đính kèm chỉ đi cùng tin nhắn gõ tay (không áp dụng cho Tạo lại / câu hỏi mẫu).
     const files = customPrompt ? [] : composerFilesRef.current;
     const rawText = (customPrompt || question).trim() || (files.length ? 'Hãy xem các tệp đính kèm.' : '');
@@ -1212,17 +1322,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   }, [manualReply, messages, updateActiveSessionMessages, inform]);
 
   const handleNewChat = useCallback(() => {
-    if (agentMode) {
-      // Chế độ Agent: việc giao cho Agent không tạo tin nhắn trong khung chat, nên "cuộc trò chuyện trống" KHÔNG có nghĩa là đã ở trạng thái mới.
-      // Đặt lại phiên Agent chính (dừng việc đang chạy, xoá timeline/kế hoạch/đính kèm) để bắt đầu từ đầu.
-      void window.studio.resetChat?.();
-      window.studio.agent.reset()
-        .then(() => inform('Đã đặt lại Agent · bắt đầu lại từ đầu'))
-        .catch(err => setError(normalizedError(err)));
-      setPrepared(null);
-      setTimeout(() => textAreaRef.current?.focus(), 100);
-      return;
-    }
+    if (projectTransition.current) return;
+    setAgentMode(false);
     if (activeSession && activeSession.messages.length === 0) {
       inform('Đang ở trong cuộc trò chuyện mới');
       textAreaRef.current?.focus();
@@ -1247,23 +1348,69 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     setPrepared(null);
     inform('Đã tạo cuộc trò chuyện mới');
     setTimeout(() => textAreaRef.current?.focus(), 100);
-  }, [agentMode, activeSession, workspace, selectedModel, analysisMode, inform]);
+  }, [setAgentMode, activeSession, workspace, selectedModel, analysisMode, inform]);
 
-  const handleSelectSession = useCallback((id: string) => {
-    setActiveSessionId(id);
-    saveActiveSessionId(id);
-    setPrepared(null);
+  const handleSelectSession = useCallback(async (id: string) => {
     const selected = sessions.find(s => s.id === id);
-    if (selected) inform(`Đã mở: ${selected.title}`);
-  }, [sessions, inform]);
+    if (!selected || selected.archived || projectTransition.current) return false;
+    try {
+      if (!sameProjectFolder(selected.workspaceRoot, workspaceRootRef.current)) {
+        const project = projectLibrary.projects.find(item => projectContains(item, selected.workspaceRoot));
+        if (!project || !selected.workspaceRoot) throw new Error(t('Hãy mở thư mục gốc của cuộc trò chuyện hoặc chuyển chat sang một dự án đã lưu.'));
+        return await openRegisteredProject(project.id, selected.workspaceRoot, false, undefined, selected.id);
+      }
+      setActiveSessionId(id);
+      saveActiveSessionId(id);
+      setPrepared(null);
+      setAgentMode(false);
+      setProjectManager(null);
+      inform(t('Đã mở {name}', { name: selected.title }));
+      return true;
+    } catch (error) {
+      setError(normalizedError(error));
+      return false;
+    }
+  }, [sessions, projectLibrary.projects, openRegisteredProject, setAgentMode, inform]);
 
   const handleRenameSession = useCallback((id: string, newTitle: string) => {
+    if (!newTitle.trim()) return;
     setSessions(prev => {
       const next = prev.map(s => s.id === id ? { ...s, title: newTitle, updatedAt: Date.now() } : s);
       saveChatSessions(next);
       return next;
     });
   }, []);
+
+  const changeChatFlags = useCallback((ids: string[], patch: { pinned?: boolean; archived?: boolean }) => {
+    const selected = new Set(ids);
+    if (patch.archived && sessions.some(chat => selected.has(chat.id) && chat.messages.some(message => message.jobId && isInFlightStatus(message.status)))) {
+      setError(t('Hãy đợi các cuộc trò chuyện hoàn tất trước khi lưu trữ.'));
+      return;
+    }
+    setSessions(prev => {
+      const next = prev.map(chat => selected.has(chat.id) ? { ...chat, ...patch } : chat);
+      saveChatSessions(next);
+      return next;
+    });
+  }, [sessions]);
+
+  const moveProjectChat = useCallback((id: string, project: LocalProject) => {
+    const selected = sessions.find(chat => chat.id === id);
+    if (!selected || selected.messages.some(message => message.jobId && isInFlightStatus(message.status))) {
+      setError(t('Hãy đợi cuộc trò chuyện hoàn tất trước khi chuyển.'));
+      return;
+    }
+    if (!window.confirm(t('Chuyển chat này sang {name} và dùng ngữ cảnh dự án đó cho các lượt sau?', { name: project.name }))) return;
+    setSessions(prev => {
+      const next = prev.map(chat => chat.id === id ? {
+        ...chat, workspaceRoot: project.folders[0], workspaceName: project.name,
+        messages: chat.messages.map(message => ({ ...message, preparedPrompt: undefined, included: undefined }))
+      } : chat);
+      saveChatSessions(next);
+      return next;
+    });
+    if (activeSessionId === id) void window.studio.resetChat();
+  }, [sessions, activeSessionId]);
 
   const handleDeleteSession = useCallback((id: string) => {
     setSessions(prev => {
@@ -1272,15 +1419,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
       if (activeSessionId === id) {
         void window.studio.resetChat?.();
-        if (next.length > 0) {
-          setActiveSessionId(next[0].id);
-          saveActiveSessionId(next[0].id);
+        const fallback = sessionForFolder(next, workspace?.root);
+        if (fallback) {
+          setActiveSessionId(fallback.id);
+          saveActiveSessionId(fallback.id);
         } else {
           const fresh = createNewSession(workspace?.root, workspace?.name, selectedModel, analysisMode);
-          saveChatSessions([fresh]);
+          saveChatSessions([fresh, ...next]);
           setActiveSessionId(fresh.id);
           saveActiveSessionId(fresh.id);
-          return [fresh];
+          return [fresh, ...next];
         }
       }
       return next;
@@ -1302,9 +1450,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       const newItems = imported.filter(s => !existingIds.has(s.id));
       const merged = [...newItems, ...prev].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       saveChatSessions(merged);
-      if (newItems.length > 0) {
-        setActiveSessionId(newItems[0].id);
-        saveActiveSessionId(newItems[0].id);
+      const importedHere = sessionForFolder(newItems, workspaceRootRef.current);
+      if (importedHere) {
+        setActiveSessionId(importedHere.id);
+        saveActiveSessionId(importedHere.id);
       }
       return merged;
     });
@@ -1324,7 +1473,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   // Phím lưu file chỉ có hiệu lực trong trình sửa mã. Các phím còn lại dùng toàn cửa sổ.
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || onboardingOpen || manualOpen) return;
+      if (e.defaultPrevented || onboardingOpen || manualOpen || projectManager) return;
       const combo = comboFromEvent(e);
       const id = combo ? findShortcut(combo, shortcuts)?.id : undefined;
       if (!id || id === 'save' || (shortcutsOpen && id !== 'shortcuts')) return;
@@ -1353,7 +1502,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [shortcuts, shortcutsOpen, onboardingOpen, manualOpen, handleNewChat, leftSidebarOpen, setSidebarView, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, inform, openInspectorTab]);
+  }, [shortcuts, shortcutsOpen, onboardingOpen, manualOpen, projectManager, handleNewChat, leftSidebarOpen, setSidebarView, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, inform, openInspectorTab]);
 
   const pasteFromClipboard = useCallback(async () => {
     try {
@@ -1373,9 +1522,14 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   const closeManual = useCallback(() => setManualOpen(false), []);
   const clearError = useCallback(() => setError(''), []);
   const refreshWorkspace = useCallback(() => {
-    void window.studio.init().then(d => { if (d.workspace) setWorkspace(d.workspace); }).catch(() => {});
+    if (projectTransition.current) return;
+    const root = workspaceRootRef.current;
+    void window.studio.init().then(d => {
+      if (d.workspace && sameProjectFolder(root, workspaceRootRef.current) && sameProjectFolder(root, d.workspace.root)) setWorkspace(d.workspace);
+    }).catch(() => {});
     if (activeFile) {
       void window.studio.readFile(activeFile).then(res => {
+        if (!sameProjectFolder(root, workspaceRootRef.current)) return;
         setFileContent(res.content);
         if (!hasUnsavedChanges) setEditorContent(res.content);
       }).catch(() => {});
@@ -1445,11 +1599,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           <button
             type="button"
             className={`topbar-project-pill ${workspace ? 'has-ws' : 'empty'}`}
-            onClick={chooseWorkspace}
+            onClick={() => window.studio.projects && projectLibrary.projects.length ? setProjectManager({ id: activeProject?.id }) : void chooseWorkspace()}
             title={workspace ? t('{path} · Bấm để đổi dự án', { path: workspace.root }) : t('Chọn thư mục mã nguồn dự án')}
           >
             <FolderOpen size={14} />
-            <span className="topbar-project-name">{workspace ? workspace.name : t("Mở thư mục dự án…")}</span>
+            <span className="topbar-project-name">{activeProject?.name || workspace?.name || t("Mở thư mục dự án…")}</span>
             {workspace && <span className="topbar-project-count">{files.length}</span>}
           </button>
         </div>
@@ -1515,13 +1669,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         {leftSidebarOpen && (
           <aside className="sidebar" aria-label={t("Cây thư mục dự án")}>
             <div className="sidebar-project-head">
-              <button className="project-selector" onClick={chooseWorkspace} title={workspace?.root || t("Bấm để chọn thư mục dự án")}>
+              <button className="project-selector" onClick={() => window.studio.projects ? setProjectManager({ id: activeProject?.id }) : void chooseWorkspace()} title={workspace?.root || t("Bấm để chọn thư mục dự án")}>
                 <div className="project-logo">
                   <Folder size={16} />
                 </div>
                 <div className="project-meta">
-                  <strong>{workspace?.name || t("Chưa mở dự án")}</strong>
-                  <span>{workspace ? t('{stats} · chỉ mục BM25', { stats: projectStats }) : t('Nhấp để chọn thư mục code')}</span>
+                  <strong>{activeProject?.name || workspace?.name || t("Chưa mở dự án")}</strong>
+                  <span>{workspace ? (activeProject && activeProject.folders.length > 1 ? workspace.name + ' · ' + projectStats : t('{stats} · chỉ mục BM25', { stats: projectStats })) : t('Nhấp để chọn thư mục code')}</span>
                 </div>
                 <ChevronDown size={14} />
               </button>
@@ -1539,6 +1693,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             </div>
 
             <div className="sidebar-view-tabs" role="tablist" aria-label={t("Nội dung thanh bên")}>
+              {window.studio.projects && (
+                <button role="tab" aria-selected={sidebarView === 'projects'} className={sidebarView === 'projects' ? 'on' : ''} onClick={() => setSidebarView('projects')}>
+                  <Layers3 size={13} /> {t('Dự án')}
+                </button>
+              )}
               <button role="tab" aria-selected={sidebarView === 'sessions'} className={sidebarView === 'sessions' ? 'on' : ''} onClick={() => setSidebarView('sessions')}>
                 <MessageSquare size={13} /> {t("Phiên")}
                 {agentPendingCount > 0 && <span className="sv-badge">{agentPendingCount}</span>}
@@ -1548,7 +1707,14 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </button>
             </div>
 
-            {sidebarView === 'sessions' ? (
+            {sidebarView === 'projects' && window.studio.projects ? (
+              <ProjectSidebar
+                library={projectLibrary}
+                onAdd={chooseWorkspace}
+                onDetails={id => setProjectManager({ id })}
+                onOpen={id => void openRegisteredProject(id).catch(error => setError(normalizedError(error)))}
+              />
+            ) : sidebarView !== 'files' ? (
               <div className="session-nav">
                 <button type="button" className="session-new" onClick={() => { setAgentMode(false); handleNewChat(); }} title={`${t('Cuộc trò chuyện mới')} (${shortcutHint('newChat')})`}>
                   <Plus size={15} /> <span>{t("Cuộc trò chuyện mới")}</span>
@@ -1656,19 +1822,20 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 })}
 
                 <div className="session-group-label"><span>{t("Trò chuyện")}</span></div>
-                {sessions.filter(se => se.messages.length > 0 || se.id === activeSession?.id).length === 0 && (
+                {visibleSessions.filter(se => se.messages.length > 0 || se.id === activeSession?.id).length === 0 && (
                   <div className="session-empty">{t("Chưa có cuộc trò chuyện nào.")}</div>
                 )}
-                {sessions
+                {visibleSessions
                   .filter(se => se.messages.length > 0 || se.id === activeSession?.id)
                   .slice()
-                  .sort((x, y) => y.updatedAt - x.updatedAt)
+                  .sort((x, y) => Number(!!y.pinned) - Number(!!x.pinned) || y.updatedAt - x.updatedAt)
                   .slice(0, 40)
                   .map(se => {
                     const on = !cliMode && !agentMode && se.id === activeSession?.id;
                     return (
                       <div key={se.id} className={`session-item ${on ? 'on' : ''}`}>
-                        <button type="button" className="session-item-main" onClick={() => { setAgentMode(false); handleSelectSession(se.id); }} title={se.title}>
+                        <button type="button" className="session-item-main" onClick={() => void handleSelectSession(se.id)} title={se.title}>
+                          {se.pinned && <Pin size={12} />}
                           <span className="session-item-title">{se.title}</span>
                           <span className="session-item-time">{formatRelativeTime(se.updatedAt)}</span>
                         </button>
@@ -1878,7 +2045,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             {agentMode ? (
               <div className="transcript-col">
                 <AgentPanel
-                  key={`transcript-${activeAgentId}`}
+                  key={`transcript-${workspace?.root}-${activeAgentId}`}
                   layout="transcript"
                   hidePlan={rightInspectorOpen && inspectorTab === 'agent'}
                   sessionId={activeAgentId}
@@ -1892,7 +2059,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             ) : messages.length === 0 ? (
               <div className="welcome welcome-plain">
                 <div className="wp-hello"><AmeeLogo size={36} className="wp-logo" /><span>{greeting()}</span></div>
-                <h2 className="wp-title">{workspace ? workspace.name : t("Chưa mở dự án")}</h2>
+                <h2 className="wp-title">{activeProject?.name || workspace?.name || t("Chưa mở dự án")}</h2>
                 <dl className="wp-status">
                   <div>
                     <dt>{t("Dự án")}</dt>
@@ -2637,8 +2804,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </div>
             ) : inspectorTab === 'agent' ? (
               <AgentPanel
-                key={`tools-${activeAgentId}`}
+                key={`tools-${workspace?.root}-${activeAgentId}`}
                 layout="tools"
+                dockRequest={projectDock}
                 sessionId={activeAgentId}
                 connected={connected}
                 workspaceOpen={!!workspace}
@@ -2785,15 +2953,44 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         sessions={sessions}
         activeSessionId={activeSessionId}
         currentWorkspaceRoot={workspace?.root}
-        currentWorkspaceName={workspace?.name}
+        currentWorkspaceName={activeProject?.name || workspace?.name}
+        currentProjectFolders={activeProject?.folders}
         onSelectSession={handleSelectSession}
         onNewChat={handleNewChat}
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         onClearAllSessions={handleClearAllSessions}
         onImportSessions={handleImportSessions}
+        onArchive={(id, archived) => changeChatFlags([id], { archived })}
         onToast={inform}
       />
+
+      {window.studio.projects && <ProjectManager
+        open={projectManager !== null}
+        selectedId={projectManager?.id}
+        library={projectLibrary}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        api={window.studio.projects}
+        onClose={() => setProjectManager(null)}
+        onLibrary={setProjectLibrary}
+        onAdd={chooseWorkspace}
+        onOpen={openRegisteredProject}
+        onOpenChat={handleSelectSession}
+        onRenameChat={handleRenameSession}
+        onChatFlags={changeChatFlags}
+        onMoveChat={moveProjectChat}
+        onRemove={removeProject}
+        onRun={async (id, index) => {
+          await window.studio.projects?.runAction(id, index);
+          openProjectDock('terminal');
+        }}
+        onRules={async id => {
+          const opened = await openRegisteredProject(id);
+          if (opened) openProjectDock('rules');
+          return opened;
+        }}
+      />}
 
       {/* Onboarding / Guided Walkthrough Modal */}
       <OnboardingModal

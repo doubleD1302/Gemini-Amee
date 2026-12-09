@@ -26,6 +26,8 @@ Choose **Vietnamese or English** for the main desktop interface and set Geminiâ€
 
 Change a key binding under **Settings â†’ Shortcuts** or press **Ctrl+/** to see your current bindings. The default keys include **Ctrl+K** for file search, **Ctrl+N** for a new chat and **Ctrl+Shift+A** to switch between Chat and Agent.
 
+Open **Project** in the sidebar to group local folders and chats, choose a primary folder, search across folders, and manage pinned or archived chats. You can pin projects, assign them to named groups, and reorder them within a group. Commands saved in a project run from its primary folder when you choose **Run**. Amee reopens the last folder you used when you launch it again.
+
 ## Run it
 
 The download button opens GitHub Releases. If the page is empty, use the source ZIP or clone the repository. Install Node.js 22 or later.

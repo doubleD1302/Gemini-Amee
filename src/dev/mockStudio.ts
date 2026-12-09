@@ -2,7 +2,7 @@
  * Mock `window.studio` CHỈ để xem giao diện trong trình duyệt thường khi phát triển (vite dev, không có Electron/preload).
  * Không được nạp trong bản build (main.tsx chỉ import khi import.meta.env.DEV và thiếu window.studio). Dữ liệu hoàn toàn giả.
  */
-import type { AgentState, AppSettings, SettingsPayload, StudioApi } from '../types';
+import type { AgentState, AppSettings, LocalProject, ProjectLibrary, ProjectsApi, SettingsPayload, StudioApi } from '../types';
 
 const files = [
   { path: 'README.md', name: 'README.md', size: 1800 },
@@ -19,6 +19,86 @@ const content: Record<string, string> = {
 };
 
 const noop = () => undefined;
+const projectDemoKey = 'gps.mockProjects';
+const demoProject: LocalProject = { id: 'demo', name: 'Demo app', folders: ['C:/demo-app'], pinned: true, section: '', order: null, lastOpened: 1, actions: [{ name: 'Test', command: 'npm test' }] };
+let projectDemo: ProjectLibrary = { projects: [demoProject], active: { projectId: demoProject.id, root: demoProject.folders[0] } };
+try {
+  const saved: ProjectLibrary | null = JSON.parse(localStorage.getItem(projectDemoKey) || 'null');
+  if (saved) projectDemo = { ...saved, projects: saved.projects.map(project => ({ ...project, section: project.section ?? '', order: project.order ?? null })) };
+} catch { /* dùng dữ liệu giả mặc định */ }
+function demoLibrary() { return structuredClone(projectDemo); }
+function saveDemoLibrary() {
+  try { localStorage.setItem(projectDemoKey, JSON.stringify(projectDemo)); } catch { /* dùng bộ nhớ */ }
+  return demoLibrary();
+}
+function demoProjectById(id: string) {
+  const project = projectDemo.projects.find(p => p.id === id);
+  if (!project) throw new Error('Dự án không còn trong danh sách.');
+  return project;
+}
+function demoWorkspace() {
+  const root = projectDemo.active?.root;
+  return root ? { name: root.split('/').pop() || root, root, files, skipped: 3, truncated: false } : null;
+}
+const demoProjectApi: ProjectsApi = {
+  list: async () => demoLibrary(),
+  open: async (id, root) => {
+    const project = demoProjectById(id);
+    const folder = root ?? project.folders[0];
+    if (!project.folders.includes(folder)) throw new Error('Thư mục chưa được thêm vào dự án.');
+    project.lastOpened = Date.now();
+    projectDemo.active = { projectId: id, root: folder };
+    return { workspace: demoWorkspace()!, projects: saveDemoLibrary() };
+  },
+  addFolders: async id => {
+    const project = demoProjectById(id);
+    project.folders.push('C:/demo-folder-' + crypto.randomUUID().slice(0, 4));
+    return saveDemoLibrary();
+  },
+  edit: async (id, patch) => {
+    const project = demoProjectById(id);
+    if (patch.name) project.name = patch.name;
+    const pinned = patch.pinned ?? project.pinned;
+    const section = patch.section?.trim() ?? project.section;
+    if (pinned !== project.pinned || section !== project.section) project.order = null;
+    project.pinned = pinned;
+    project.section = section;
+    if (patch.primary && project.folders.includes(patch.primary)) {
+      project.folders = [patch.primary, ...project.folders.filter(folder => folder !== patch.primary)];
+    }
+    if (patch.actions) project.actions = patch.actions;
+    return saveDemoLibrary();
+  },
+  reorder: async (id, direction) => {
+    const project = demoProjectById(id);
+    const peers = projectDemo.projects.filter(item => item.pinned === project.pinned && (project.pinned || item.section === project.section))
+      .sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || b.lastOpened - a.lastOpened || a.name.localeCompare(b.name));
+    const from = peers.indexOf(project);
+    const to = from + direction;
+    if (to < 0 || to >= peers.length) return demoLibrary();
+    [peers[from], peers[to]] = [peers[to], peers[from]];
+    peers.forEach((item, index) => { item.order = index; });
+    return saveDemoLibrary();
+  },
+  removeFolder: async (id, root) => {
+    const project = demoProjectById(id);
+    if (project.folders.length < 2 || projectDemo.active?.root === root) throw new Error('Không thể gỡ thư mục này.');
+    project.folders = project.folders.filter(folder => folder !== root);
+    return saveDemoLibrary();
+  },
+  remove: async id => {
+    projectDemo.projects = projectDemo.projects.filter(project => project.id !== id);
+    if (projectDemo.active?.projectId === id) projectDemo.active = null;
+    return saveDemoLibrary();
+  },
+  reveal: async () => true,
+  search: async (id, query) => ({
+    hits: demoProjectById(id).folders.flatMap(root => files.filter(file => file.path.toLowerCase().includes(query.toLowerCase()))
+      .map(file => ({ root, path: file.path, line: 1, snippet: file.name }))),
+    unavailable: []
+  }),
+  runAction: async () => true,
+};
 const agentState: AgentState = {
   id: 'run_demo', goal: 'Sửa lỗi đăng nhập khi mật khẩu rỗng rồi chạy test', status: 'waiting_approval', turn: 3, maxTurns: 25,
   conversationUrl: 'https://gemini.google.com/app/demo', jobId: null, liveText: '', error: '', question: '',
@@ -194,8 +274,14 @@ const handlers: Record<string, unknown> = {
     open: async () => true, reveal: async () => true, save: async () => 'C:/Users/demo/Downloads/gemini-image.svg'
   },
   uploadSource: async () => ({ ok: true, id: 'ua_1' }),
-  init: async () => ({ workspace: { name: 'demo-app', root: 'C:/demo-app', files, skipped: 3, truncated: false }, connection: { url: 'http://127.0.0.1:47821', connected: true, appVersion: '0.3.0', protocol: 2, extension: { status: 'ok', version: '0.5.0', protocol: 2 } } }),
-  chooseFolder: async () => null,
+  init: async () => ({ workspace: demoWorkspace(), projects: demoLibrary(), connection: { url: 'http://127.0.0.1:47821', connected: true, appVersion: '0.3.0', protocol: 2, extension: { status: 'ok', version: '0.5.0', protocol: 2 } } }),
+  chooseFolder: async () => {
+    const id = crypto.randomUUID().slice(0, 6);
+    const root = 'C:/demo-' + id;
+    projectDemo.projects.push({ id, name: 'Demo ' + id, folders: [root], pinned: false, section: '', order: null, lastOpened: Date.now(), actions: [] });
+    return (await demoProjectApi.open(id)).workspace;
+  },
+  projects: demoProjectApi,
   readFile: async (p: string) => ({ path: p, content: content[p] || `// ${p}\nexport {};\n`, size: 200 }),
   search: async () => [],
   connection: async () => ({ url: 'http://127.0.0.1:47821', connected: true, appVersion: '0.3.0', protocol: 2, extension: { status: 'ok', version: '0.5.0', protocol: 2 } }),

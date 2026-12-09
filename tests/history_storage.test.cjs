@@ -52,3 +52,16 @@ test('saveChatSessions survives a small quota by pruning instead of losing every
   assert(loaded.length > 0, 'history must still be saved');
   assert.equal(loaded[0].id, 's39', 'most recent session first');
 });
+
+test('archived and pinned project chats survive a history reload', () => {
+  const storage = fakeStorage();
+  loadModule(storage).saveChatSessions([
+    { ...session('archived', 2, [msg(1, 0)]), workspaceRoot: 'C:/demo', pinned: true, archived: true },
+    { ...session('active', 1, [msg(0, 0)]), workspaceRoot: 'C:/demo' }
+  ]);
+  const [archived, active] = loadModule(storage).loadChatSessions();
+  assert.equal(archived.archived, true);
+  assert.equal(archived.pinned, true);
+  assert.equal(active.archived, undefined);
+  assert.equal(active.workspaceRoot, 'C:/demo');
+});

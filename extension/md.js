@@ -55,8 +55,7 @@
   function renderCodeBlock(block) {
     const pre = tag(block) === 'PRE' ? block : (findFirst(block, n => tag(n) === 'PRE') || block);
     const codeEl = findFirst(pre, n => tag(n) === 'CODE') || pre;
-    let code = String(codeEl.textContent || '').replace(/\r\n/g, '\n');
-    code = code.replace(/^\n+/, '').replace(/\s+$/, '');
+    const code = String(codeEl.textContent || '').replace(/\r\n?/g, '\n').replace(/\n$/, '');
     const f = fenceFor(code);
     return `\n\n${f}${codeLanguage(block)}\n${code}\n${f}\n\n`;
   }
@@ -68,12 +67,41 @@
   function inline(node, ctx) {
     return kids(node).map(c => render(c, ctx)).join('');
   }
-  function renderList(node, ordered, depth) {
+  function compactBlocks(markdown) {
+    const lines = [];
+    let fenceSize = 0;
+    for (const line of markdown.split('\n')) {
+      const fence = /^[ \t]*(?:>[ \t]*)*(`{3,})(.*)$/.exec(line);
+      if (fenceSize) {
+        lines.push(line);
+        if (fence && fence[1].length >= fenceSize && !fence[2].trim()) fenceSize = 0;
+      } else if (line.trim()) {
+        lines.push(line);
+        if (fence) fenceSize = fence[1].length;
+      } else if (lines.length && lines[lines.length - 1] !== '') {
+        lines.push('');
+      }
+    }
+    return lines.join('\n').trim();
+  }
+  function renderList(node, ordered, ctx) {
     const items = kids(node).filter(c => tag(c) === 'LI');
+    if (!items.length) return '';
+    const start = attr(node, 'start').trim();
+    const first = ordered && /^\d{1,9}$/.test(start) && Number(start) + items.length <= 1e9 ? Number(start) : 1;
     const lines = [];
     items.forEach((li, i) => {
-      const prefix = ordered ? `${i + 1}. ` : '- ';
-      const body = inline(li, { depth: depth + 1 }).replace(/\n{3,}/g, '\n\n').replace(/\n\n(?=\s*(?:[-*]|\d+\.) )/g, '\n').trim();
+      const prefix = ordered ? `${first + i}. ` : '- ';
+      const body = compactBlocks(kids(li).reduce((text, child) => {
+        const kind = tag(child);
+        const markdown = render(child, ctx);
+        if ((kind === 'UL' || kind === 'OL') && markdown) {
+          const nested = markdown.trim();
+          const separator = kind === 'OL' && !nested.startsWith('1. ') ? '\n\n' : '\n';
+          return text.trimEnd() + separator + nested + '\n';
+        }
+        return text + markdown;
+      }, ''));
       const pad = ' '.repeat(prefix.length);
       const bodyLines = body.split('\n');
       lines.push(prefix + bodyLines[0]);
@@ -81,19 +109,55 @@
     });
     return `\n\n${lines.join('\n')}\n\n`;
   }
+  const isRow = n => tag(n) === 'TR' || attr(n, 'role') === 'row';
+  const isCell = n => ['TH', 'TD'].includes(tag(n)) || /^(?:columnheader|rowheader|cell|gridcell)$/.test(attr(n, 'role'));
+
+  function tableAlignment(cell) {
+    return /^(left|right|center)$/i.exec(attr(cell, 'align').trim())?.[1].toLowerCase()
+      || /(?:^|;)\s*text-align\s*:\s*(left|right|center)\b/i.exec(attr(cell, 'style'))?.[1].toLowerCase()
+      || '';
+  }
   function renderTable(node) {
-    const rows = [];
-    (function collect(n) {
-      for (const c of kids(n)) {
-        if (tag(c) === 'TR') rows.push(kids(c).filter(x => tag(x) === 'TH' || tag(x) === 'TD').map(x => inline(x, {}).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim()));
-        else if (c.nodeType === 1) collect(c);
-      }
-    })(node);
+    const rows = kids(node).flatMap(child => (
+      ['THEAD', 'TBODY', 'TFOOT'].includes(tag(child)) || attr(child, 'role') === 'rowgroup' ? kids(child) : [child]
+    )).filter(isRow).map(row => kids(row).filter(isCell)).filter(row => row.length);
     if (!rows.length) return '';
-    const width = Math.max(...rows.map(r => r.length));
-    const norm = rows.map(r => { const x = r.slice(); while (x.length < width) x.push(''); return `| ${x.join(' | ')} |`; });
-    norm.splice(1, 0, `| ${new Array(width).fill('---').join(' | ')} |`);
-    return `\n\n${norm.join('\n')}\n\n`;
+    const alignments = [];
+    const spanEnds = [];
+    const table = rows.map((row, rowIndex) => {
+      const cells = [];
+      let col = 0;
+      for (const cell of row) {
+        while (spanEnds[col] > rowIndex) col++;
+        const across = Math.max(1, Math.min(100, Number.parseInt(attr(cell, 'colspan') || attr(cell, 'aria-colspan'), 10) || 1));
+        const down = Math.max(1, Math.min(rows.length, Number.parseInt(attr(cell, 'rowspan') || attr(cell, 'aria-rowspan'), 10) || 1));
+        cells[col] = inline(cell, { inTable: true }).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim();
+        const align = tableAlignment(cell);
+        for (let offset = 0; offset < across; offset++) {
+          if (align && !alignments[col]) alignments[col] = align;
+          spanEnds[col++] = rowIndex + down;
+        }
+      }
+      return cells;
+    });
+    const separators = { left: ':---', center: ':---:', right: '---:' };
+    const width = spanEnds.length;
+    const rule = Array.from({ length: width }, (_, i) => separators[alignments[i]] || '---');
+    table.splice(1, 0, rule);
+    return '\n\n' + table.map(row => `| ${Array.from({ length: width }, (_, i) => row[i] ?? '').join(' | ')} |`).join('\n') + '\n\n';
+  }
+  function renderMath(node, ctx) {
+    const data = attr(node, 'data-math');
+    const classes = cls(node).split(/\s+/);
+    const display = classes.includes('katex-display') || attr(node, 'display') === 'block' || (data && tag(node) === 'DIV');
+    if (!data && !display && !classes.includes('katex') && tag(node) !== 'MATH') return null;
+    const annotation = findFirst(node, n => tag(n) === 'ANNOTATION' && attr(n, 'encoding') === 'application/x-tex');
+    const latex = (annotation?.textContent || data).trim();
+    if (!latex) return null;
+    const multiline = display && !ctx.inTable;
+    const runs = latex.match(/[$]+/g) || [];
+    const marker = '$'.repeat(Math.max(multiline ? 2 : 1, ...runs.map(run => run.length + 1)));
+    return multiline ? `\n\n${marker}\n${latex}\n${marker}\n\n` : `${marker}${latex.replace(/\s*\n\s*/g, ' ')}${marker}`;
   }
 
   function render(node, ctx) {
@@ -103,17 +167,21 @@
     const t = tag(node);
     if (hidden(node)) return '';
     if (t === 'CODE-BLOCK' || t === 'PRE') return renderCodeBlock(node);
+    const math = renderMath(node, ctx);
+    if (math !== null) return math;
+    if (attr(node, 'role') === 'table') return renderTable(node);
     if (/^H[1-6]$/.test(t)) return `\n\n${'#'.repeat(Number(t[1]))} ${inline(node, ctx).trim()}\n\n`;
     switch (t) {
       case 'P': return `\n\n${inline(node, ctx).trim()}\n\n`;
-      case 'BR': return '\n';
+      case 'BR': return ctx.inTable ? '<br>' : '  \n';
       case 'HR': return '\n\n---\n\n';
-      case 'UL': return renderList(node, false, (ctx && ctx.depth) || 0);
-      case 'OL': return renderList(node, true, (ctx && ctx.depth) || 0);
+      case 'UL': return renderList(node, false, ctx);
+      case 'OL': return renderList(node, true, ctx);
       case 'BLOCKQUOTE': return `\n\n${inline(node, ctx).trim().split('\n').map(l => '> ' + l).join('\n')}\n\n`;
       case 'TABLE': return renderTable(node);
       case 'STRONG': case 'B': { const s = inline(node, ctx).trim(); return s ? `**${s}**` : ''; }
       case 'EM': case 'I': { const s = inline(node, ctx).trim(); return s ? `*${s}*` : ''; }
+      case 'DEL': case 'S': case 'STRIKE': { const s = inline(node, ctx).trim(); return s ? `~~${s}~~` : ''; }
       case 'CODE': return inlineCode(node.textContent || '');
       case 'A': {
         const href = attr(node, 'href');
@@ -122,19 +190,13 @@
       }
       case 'DIV': case 'SECTION': case 'ARTICLE': case 'MESSAGE-CONTENT': case 'LI':
         return inline(node, ctx) + '\n';
-      default: {
-        const math = attr(node, 'data-math');
-        if (math) return `$${math}$`;
-        return inline(node, ctx);
-      }
+      default: return inline(node, ctx);
     }
   }
 
   function htmlToMarkdown(el) {
     if (!el) return '';
-    let out = render(el, { depth: 0 });
-    out = out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-    return out;
+    return compactBlocks(render(el, {}));
   }
 
   root.__gpsHtmlToMarkdown = htmlToMarkdown;

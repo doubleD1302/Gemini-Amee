@@ -467,6 +467,7 @@ class AgentRunner extends EventEmitter {
     this._runRoot = null;
     this._rotateReason = '';
     this._resetRun();
+    this._cancelled = true;
     this.emitState();
     return this.snapshot();
   }

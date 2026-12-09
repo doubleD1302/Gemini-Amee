@@ -1,6 +1,8 @@
 import { useMemo, useState, useRef, useEffect, type ChangeEvent, type FormEvent, type MouseEvent } from 'react';
 import {
   AlertCircle,
+  Archive,
+  ArchiveRestore,
   Calendar,
   Check,
   Clock,
@@ -26,6 +28,8 @@ import {
   downloadTextFile,
   sanitizeSessions
 } from '../utils/historyStorage';
+import { sameProjectFolder } from '../utils/projects';
+import { t } from '../i18n';
 
 interface ChatHistoryDrawerProps {
   isOpen: boolean;
@@ -34,12 +38,14 @@ interface ChatHistoryDrawerProps {
   activeSessionId: string | null;
   currentWorkspaceRoot?: string;
   currentWorkspaceName?: string;
-  onSelectSession: (id: string) => void;
+  currentProjectFolders?: string[];
+  onSelectSession: (id: string) => Promise<boolean>;
   onNewChat: () => void;
   onRenameSession: (id: string, newTitle: string) => void;
   onDeleteSession: (id: string) => void;
   onClearAllSessions: () => void;
   onImportSessions: (imported: ChatSession[]) => void;
+  onArchive: (id: string, archived: boolean) => void;
   onToast: (message: string) => void;
 }
 
@@ -50,16 +56,18 @@ export function ChatHistoryDrawer({
   activeSessionId,
   currentWorkspaceRoot,
   currentWorkspaceName,
+  currentProjectFolders,
   onSelectSession,
   onNewChat,
   onRenameSession,
   onDeleteSession,
   onClearAllSessions,
   onImportSessions,
+  onArchive,
   onToast
 }: ChatHistoryDrawerProps) {
   const [search, setSearch] = useState('');
-  const [filterScope, setFilterScope] = useState<'current' | 'all'>('current');
+  const [filterScope, setFilterScope] = useState<'current' | 'all' | 'archive'>('current');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitleDraft, setEditingTitleDraft] = useState('');
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -110,11 +118,12 @@ export function ChatHistoryDrawer({
 
   // Filtered sessions
   const filteredSessions = useMemo(() => {
-    let list = sessions;
+    let list = sessions.filter(session => Boolean(session.archived) === (filterScope === 'archive'));
 
     // Filter by workspace if selected and available
     if (filterScope === 'current' && currentWorkspaceRoot) {
-      list = list.filter(s => s.workspaceRoot === currentWorkspaceRoot);
+      const roots = currentProjectFolders ?? [currentWorkspaceRoot];
+      list = list.filter(s => roots.some(root => sameProjectFolder(s.workspaceRoot, root)));
     }
 
     // Filter by search query
@@ -129,7 +138,7 @@ export function ChatHistoryDrawer({
     }
 
     return list;
-  }, [sessions, filterScope, currentWorkspaceRoot, search]);
+  }, [sessions, filterScope, currentWorkspaceRoot, currentProjectFolders, search]);
 
   // Grouped by date
   const groupedList = useMemo(() => {
@@ -138,8 +147,9 @@ export function ChatHistoryDrawer({
 
   const currentWorkspaceCount = useMemo(() => {
     if (!currentWorkspaceRoot) return 0;
-    return sessions.filter(s => s.workspaceRoot === currentWorkspaceRoot).length;
-  }, [sessions, currentWorkspaceRoot]);
+    const roots = currentProjectFolders ?? [currentWorkspaceRoot];
+    return sessions.filter(s => !s.archived && roots.some(root => sameProjectFolder(s.workspaceRoot, root))).length;
+  }, [sessions, currentWorkspaceRoot, currentProjectFolders]);
 
   // Actions
   const handleStartRename = (e: MouseEvent, session: ChatSession) => {
@@ -269,8 +279,8 @@ export function ChatHistoryDrawer({
         </div>
 
         {/* Filter Scope Tabs */}
-        {currentWorkspaceRoot && (
           <div className="history-scope-tabs">
+            {currentWorkspaceRoot && (
             <button
               className={`scope-tab ${filterScope === 'current' ? 'active' : ''}`}
               onClick={() => setFilterScope('current')}
@@ -279,16 +289,19 @@ export function ChatHistoryDrawer({
               <Folder size={12} />
               <span>Dự án này ({currentWorkspaceCount})</span>
             </button>
+            )}
             <button
               className={`scope-tab ${filterScope === 'all' ? 'active' : ''}`}
               onClick={() => setFilterScope('all')}
               title="Xem tất cả cuộc trò chuyện từ mọi dự án"
             >
               <Layers3 size={12} />
-              <span>Tất cả ({sessions.length})</span>
+              <span>Tất cả ({sessions.filter(s => !s.archived).length})</span>
+            </button>
+            <button className={`scope-tab ${filterScope === 'archive' ? 'active' : ''}`} onClick={() => setFilterScope('archive')}>
+              <Archive size={12} /><span>{t('Đã lưu trữ')} ({sessions.filter(s => s.archived).length})</span>
             </button>
           </div>
-        )}
 
         {/* Sessions List */}
         <div className="history-sessions-container">
@@ -341,9 +354,8 @@ export function ChatHistoryDrawer({
                         key={session.id}
                         className={`history-item-card ${isActive ? 'active' : ''}`}
                         onClick={() => {
-                          if (isEditing) return;
-                          onSelectSession(session.id);
-                          onClose();
+                          if (isEditing || session.archived) return;
+                          void onSelectSession(session.id).then(opened => { if (opened) onClose(); });
                         }}
                         title={isActive ? 'Cuộc trò chuyện đang mở' : 'Bấm để mở cuộc trò chuyện này'}
                       >
@@ -415,6 +427,15 @@ export function ChatHistoryDrawer({
                         {/* Hover Actions */}
                         {!isEditing && (
                           <div className="history-item-actions" onClick={e => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              className="item-action-btn"
+                              onClick={() => onArchive(session.id, !session.archived)}
+                              title={t(session.archived ? 'Khôi phục chat' : 'Lưu trữ chat')}
+                              aria-label={t(session.archived ? 'Khôi phục chat' : 'Lưu trữ chat')}
+                            >
+                              {session.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+                            </button>
                             <button
                               className="item-action-btn"
                               onClick={e => handleStartRename(e, session)}
