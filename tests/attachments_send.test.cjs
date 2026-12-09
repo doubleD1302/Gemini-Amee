@@ -51,6 +51,7 @@ function cliEnv(kind) {
   const home = tmp('gps-att-');
   const root = path.join(home, 'proj'); fs.mkdirSync(root);
   const exe = path.join(home, kind === 'codex' ? 'codex.exe' : 'agy.exe'); fs.writeFileSync(exe, '');
+  fs.mkdirSync(path.join(home, '.codex-dev'));
   const store = new CliProfileStore(path.join(home, 'ud', 'cli.json'), { home });
   return { home, root, store, attachDir: path.join(home, 'ud', 'cli-attachments'), env: { PATH: '', GPS_CODEX_EXE: exe, GPS_AGY_EXE: exe } };
 }

@@ -107,20 +107,22 @@ test('autoRunCommands setting defaults to ON and must be boolean', ()=>{
 });
 
 /* ---------- profile CLI ---------- */
-test('profiles: first run seeds Codex ultra/channel/honkai/dev and existing ~/.agy-* folders', ()=>{
+test('profiles: first run seeds the existing ~/.codex-* and ~/.agy-* folders (no hard-coded personal names)', ()=>{
   const home=tmp('gps-home-');
+  for(const n of ['main','work','dev'])fs.mkdirSync(path.join(home,`.codex-${n}`));
+  fs.mkdirSync(path.join(home,'.codex-Bad Name'));fs.writeFileSync(path.join(home,'.codex-file'),'');
   for(const n of ['account2','account10','account1'])fs.mkdirSync(path.join(home,`.agy-${n}`));
-  fs.mkdirSync(path.join(home,'.codex-ultra'));fs.writeFileSync(path.join(home,'.codex-ultra','auth.json'),'{"x":1}');
-  fs.writeFileSync(path.join(home,'.codex-ultra','config.toml'),'model = "gpt-x"\nservice_tier = "fast"\n[profiles.a]\nmodel = "other"\n');
+  fs.writeFileSync(path.join(home,'.codex-main','auth.json'),'{"x":1}');
+  fs.writeFileSync(path.join(home,'.codex-main','config.toml'),'model = "gpt-x"\nservice_tier = "fast"\n[profiles.a]\nmodel = "other"\n');
   const store=new CliProfileStore(path.join(home,'ud','cli.json'),{home});
   const list=store.list();
-  assert.deepEqual(list.filter(p=>p.kind==='codex').map(p=>p.name),['ultra','channel','honkai','dev']);
+  assert.deepEqual(list.filter(p=>p.kind==='codex').map(p=>p.name),['dev','main','work']);
   assert.deepEqual(list.filter(p=>p.kind==='agy').map(p=>p.name),['account1','account2','account10']);
-  const ultra=list.find(p=>p.id==='codex:ultra');
-  assert.equal(ultra.loggedIn,true);assert.equal(ultra.defaults.model,'gpt-x');assert.equal(ultra.defaults.speed,true);
+  const main=list.find(p=>p.id==='codex:main');
+  assert.equal(main.loggedIn,true);assert.equal(main.defaults.model,'gpt-x');assert.equal(main.defaults.speed,true);
   assert.equal(list.find(p=>p.id==='codex:dev').loggedIn,false);
   // nạp lại từ file
-  assert.equal(new CliProfileStore(path.join(home,'ud','cli.json'),{home}).list().length,7);
+  assert.equal(new CliProfileStore(path.join(home,'ud','cli.json'),{home}).list().length,6);
 });
 test('profiles: without existing agy folders, account1..3 are created ready for login', ()=>{
   const home=tmp('gps-home-');
@@ -251,6 +253,7 @@ function fakeSpawn(lines,{code=0,stderr=''}={}){
 function cliEnv(kind){
   const home=tmp('gps-home-');const root=path.join(home,'proj');fs.mkdirSync(root);
   const exe=path.join(home,kind==='codex'?'codex.exe':'agy.exe');fs.writeFileSync(exe,'');
+  for(const n of ['main','work','dev'])fs.mkdirSync(path.join(home,`.codex-${n}`));
   const store=new CliProfileStore(path.join(home,'ud','cli.json'),{home});
   return {home,root,store,env:{PATH:'',GPS_CODEX_EXE:exe,GPS_AGY_EXE:exe}};
 }
@@ -260,7 +263,7 @@ test('codex session: full-access exec in the project folder, prompt on stdin, sp
   const f=fakeSpawn([{type:'thread.started',thread_id:'01a256ef-e86e-7640-8c26-41251c1736f0'},{type:'item.completed',item:{id:'1',type:'agent_message',text:'ok'}},{type:'turn.completed',usage:{}}]);
   const s=new cliLib.CliSession({id:'c1',profiles:e.store,getRoot:()=>e.root,spawnImpl:f.impl,env:e.env});
   let done=finished(s);
-  s.send('Sửa bug',{profileId:'codex:ultra',model:'gpt-6.2-sol',effort:'high',speed:true});
+  s.send('Sửa bug',{profileId:'codex:main',model:'gpt-6.2-sol',effort:'high',speed:true});
   assert.equal((await done).status,'done');
   const c=f.calls[0];
   assert.deepEqual(c.args.slice(0,4),['exec','--json','--skip-git-repo-check','--dangerously-bypass-approvals-and-sandbox']);
@@ -268,10 +271,10 @@ test('codex session: full-access exec in the project folder, prompt on stdin, sp
   assert.ok(c.args.includes('model_reasoning_effort="high"'));assert.ok(c.args.includes('service_tier="fast"'));
   assert.equal(c.args[c.args.indexOf('-m')+1],'gpt-6.2-sol');
   assert.equal(c.args.at(-1),'-');assert.equal(c.stdin,'Sửa bug');
-  assert.equal(c.opts.env.CODEX_HOME,path.join(e.home,'.codex-ultra'));assert.equal(c.opts.cwd,e.root);
+  assert.equal(c.opts.env.CODEX_HOME,path.join(e.home,'.codex-main'));assert.equal(c.opts.cwd,e.root);
   assert.equal(s.snapshot().thread,'01a256ef-e86e-7640-8c26-41251c1736f0');
   done=finished(s);
-  s.send('Tiếp',{profileId:'codex:ultra',speed:false});
+  s.send('Tiếp',{profileId:'codex:main',speed:false});
   await done;
   const c2=f.calls[1];
   assert.deepEqual(c2.args.slice(0,2),['exec','resume']);
@@ -287,7 +290,7 @@ test('codex session rejects odd model/effort values instead of passing them to t
   const e=cliEnv('codex');const f=fakeSpawn([{type:'turn.completed'}]);
   const s=new cliLib.CliSession({id:'c1',profiles:e.store,getRoot:()=>e.root,spawnImpl:f.impl,env:e.env});
   const done=finished(s);
-  s.send('x',{profileId:'codex:ultra',model:'a" -c evil=1',effort:'high"; rm'});
+  s.send('x',{profileId:'codex:main',model:'a" -c evil=1',effort:'high"; rm'});
   await done;
   assert.ok(!f.calls[0].args.includes('-m'));
   assert.ok(!f.calls[0].args.some(a=>/evil|rm/.test(a)));
@@ -323,10 +326,10 @@ test('cli session reports a failing exit with the CLI stderr, and refuses a seco
 test('login opens a separate console with the profile environment (Windows)', {skip:process.platform!=='win32'}, ()=>{
   const e=cliEnv('codex');const calls=[];
   const svc=new cliLib.CliService({profiles:e.store,getRoot:()=>e.root,env:e.env,spawnImpl:(exe,args,opts)=>{calls.push({exe,args,opts});return {unref(){}};}});
-  svc.login('codex:honkai');
+  svc.login('codex:work');
   assert.equal(calls[0].exe,'cmd.exe');
-  assert.match(calls[0].args[0],/start "GPS Codex honkai" cmd \/k ""[^"]+codex\.exe" login"$/);
-  assert.equal(calls[0].opts.env.CODEX_HOME,path.join(e.home,'.codex-honkai'));
+  assert.match(calls[0].args[0],/start "GPS Codex work" cmd \/k ""[^"]+codex\.exe" login"$/);
+  assert.equal(calls[0].opts.env.CODEX_HOME,path.join(e.home,'.codex-work'));
   svc.login('agy:account2');
   assert.match(calls[1].args[0],/start "GPS Antigravity account2" cmd \/k ""[^"]+\.exe""$/);
   assert.equal(calls[1].opts.env.APPDATA,path.join(e.home,'.agy-account2','AppData','Roaming'));

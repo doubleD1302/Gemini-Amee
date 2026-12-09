@@ -158,7 +158,8 @@ test('checkForUpdate: update / latest / no releases / errors / hostile payloads 
   assert.equal(seen[0].url, `https://api.github.com/repos/${REPO}/releases/latest`);
   assert.equal(seen[0].opts.redirect, 'error');
   assert.equal(seen[0].opts.headers['User-Agent'], 'GeminiProjectStudio-UpdateCheck');
-  assert.ok(!JSON.stringify(seen[0].opts).match(/token|@|chann|doubleD/i), 'nothing about the user is sent');
+  const sent = JSON.stringify(seen[0].opts).toLowerCase();
+  assert.ok(!/token|@/.test(sent) && !sent.includes(os.userInfo().username.toLowerCase()), 'nothing about the user is sent');
   r = await checkForUpdate('0.3.0', { fetchFn: mk(200, { tag_name: 'v0.3.0', html_url: 'x' }) });
   assert.equal(r.status, 'latest');
   r = await checkForUpdate('0.4.0', { fetchFn: mk(200, { tag_name: 'v0.3.0' }) });

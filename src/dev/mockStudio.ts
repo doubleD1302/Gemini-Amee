@@ -107,9 +107,9 @@ function emitModel() { const st = mockModelState(); modelListeners.forEach(fn =>
 type MockCliItem = { id: string; at: number; role: string; text?: string; title?: string; detail?: string; status?: string; meta?: string; changes?: { path: string; kind: string }[] };
 const cliListeners = new Set<(st: unknown) => void>();
 const cliProfiles = [
-  { id: 'codex:ultra', kind: 'codex', kindLabel: 'Codex CLI', name: 'ultra', home: 'C:/Users/demo/.codex-ultra', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: true } },
-  { id: 'codex:channel', kind: 'codex', kindLabel: 'Codex CLI', name: 'channel', home: 'C:/Users/demo/.codex-channel', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: true } },
-  { id: 'codex:honkai', kind: 'codex', kindLabel: 'Codex CLI', name: 'honkai', home: 'C:/Users/demo/.codex-honkai', exists: true, loggedIn: true, defaults: { model: 'gpt-6.1-terra', effort: 'high', speed: true } },
+  { id: 'codex:main', kind: 'codex', kindLabel: 'Codex CLI', name: 'main', home: 'C:/Users/demo/.codex-main', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: true } },
+  { id: 'codex:personal', kind: 'codex', kindLabel: 'Codex CLI', name: 'personal', home: 'C:/Users/demo/.codex-personal', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: true } },
+  { id: 'codex:work', kind: 'codex', kindLabel: 'Codex CLI', name: 'work', home: 'C:/Users/demo/.codex-work', exists: true, loggedIn: true, defaults: { model: 'gpt-6.1-terra', effort: 'high', speed: true } },
   { id: 'codex:dev', kind: 'codex', kindLabel: 'Codex CLI', name: 'dev', home: 'C:/Users/demo/.codex-dev', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } },
   { id: 'agy:account1', kind: 'agy', kindLabel: 'Antigravity CLI', name: 'account1', home: 'C:/Users/demo/.agy-account1', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: false } },
   { id: 'agy:account2', kind: 'agy', kindLabel: 'Antigravity CLI', name: 'account2', home: 'C:/Users/demo/.agy-account2', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }

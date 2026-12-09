@@ -13,7 +13,7 @@ const os = require('node:os');
 
 const KINDS = Object.freeze(['codex', 'agy']);
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
-const DEFAULT_CODEX = Object.freeze(['ultra', 'channel', 'honkai', 'dev']);
+const DEFAULT_CODEX = Object.freeze(['default']);
 const DEFAULT_AGY_COUNT = 3;
 const MAX_PROFILES = 40;
 const LABEL = { codex: 'Codex CLI', agy: 'Antigravity CLI' };
@@ -100,19 +100,26 @@ class CliProfileStore {
     this._seed();
   }
 
-  /** Lần đầu: nạp sẵn Codex ultra/channel/honkai/dev; Antigravity dùng các ~/.agy-* có sẵn, nếu chưa có thì tạo account1..3. */
+  /** Các ~/.codex-* hoặc ~/.agy-* đã có trên máy (chỉ xem tên thư mục). */
+  _existing(prefix) {
+    try {
+      const lead = `.${prefix}-`;
+      return fs.readdirSync(this.home)
+        .filter(n => n.startsWith(lead) && NAME_RE.test(n.slice(lead.length)) && isDir(path.join(this.home, n)))
+        .map(n => n.slice(prefix.length + 2))
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    } catch { return []; }
+  }
+
+  /** Lần đầu: nạp các ~/.codex-* / ~/.agy-* có sẵn; nếu chưa có thì tạo Codex "default" và Antigravity account1..3. */
   _seed() {
     const now = Date.now();
-    for (const name of DEFAULT_CODEX) {
+    let codex = this._existing('codex');
+    if (!codex.length) codex = [...DEFAULT_CODEX];
+    for (const name of codex.slice(0, MAX_PROFILES)) {
       this.profiles.push({ id: `codex:${name}`, kind: 'codex', name, home: dirFor('codex', name, this.home), createdAt: now });
     }
-    let agy = [];
-    try {
-      agy = fs.readdirSync(this.home)
-        .filter(n => /^\.agy-[a-z0-9][a-z0-9-]{0,31}$/.test(n) && isDir(path.join(this.home, n)))
-        .map(n => n.slice(5))
-        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-    } catch { agy = []; }
+    let agy = this._existing('agy');
     if (!agy.length) agy = Array.from({ length: DEFAULT_AGY_COUNT }, (_, i) => `account${i + 1}`);
     for (const name of agy.slice(0, MAX_PROFILES - this.profiles.length)) {
       const home = dirFor('agy', name, this.home);

@@ -19,7 +19,7 @@ test('app version in the bridge equals package.json; extension manifest is a val
 
 test('update scripts no longer hard-code a machine path or an old installer version', () => {
   const ps = read('scripts/update-installed.ps1');
-  assert.ok(!/Users\chann|0\.1\.1/.test(ps), 'no per-machine path / stale installer name');
+  assert.ok(!/[A-Za-z]:[\\/]Users[\\/]|0\.1\.1/i.test(ps), 'no per-machine path / stale installer name');
   assert.match(ps, /package\.json/);
   assert.match(ps, /Setup \$version\.exe/);
   assert.equal(fs.readFileSync(path.join(root, 'scripts/update-installed.ps1')).slice(0, 3).toString('hex'), 'efbbbf', 'keeps the UTF-8 BOM so Windows PowerShell reads Vietnamese correctly');
