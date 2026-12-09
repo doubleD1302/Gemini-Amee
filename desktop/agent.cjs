@@ -476,7 +476,7 @@ class AgentRunner extends EventEmitter {
   /* ---------- vòng lặp ---------- */
   async _loop(firstPrompt, firstOpts) {
     let prompt = firstPrompt, opts = firstOpts;
-    let formatRetries = 0, mismatchRetries = 0, duplicateRetries = 0;
+    let formatRetries = 0, mismatchRetries = 0, duplicateRetries = 0, emptyRetries = 0;
     let prevAnswer = '';
     try {
       while (!this._cancelled) {
@@ -510,6 +510,12 @@ class AgentRunner extends EventEmitter {
         const job = await this._sendAndWait(prompt, opts);
         if (this._cancelled || job.status === 'cancelled') return;
         if (job.status === 'error') {
+          // Gemini Web đôi khi "suy nghĩ" xong rồi trả về khung trống: gửi lại đúng lượt đó một lần trước khi dừng chờ người dùng.
+          if (job.code === 'empty_response' && emptyRetries < 1) {
+            emptyRetries++;
+            this.pushStep({ type: 'info', text: 'Gemini trả về câu trả lời trống → tự gửi lại lượt này một lần.' });
+            continue;
+          }
           if (job.code === 'conversation_mismatch' && mismatchRetries < 1) {
             mismatchRetries++;
             this.pushStep({ type: 'info', text: 'Tab Gemini đang ở cuộc trò chuyện khác → mở chat mới và gửi lại bản tóm tắt tiến độ.' });
@@ -544,6 +550,7 @@ class AgentRunner extends EventEmitter {
         }
         prevAnswer = answerKey;
         duplicateRetries = 0;
+        emptyRetries = 0;
         const { calls, text } = protocol.parseToolCalls(job.answer || '');
         this.run.liveText = '';
         if (text) { this.pushStep({ type: 'assistant', text: clip(text, 6000) }); this.ledger.recordNote(text); }

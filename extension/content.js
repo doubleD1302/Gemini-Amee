@@ -23,7 +23,9 @@
     streamEvery: 400,       // gửi bản stream về Amee tối đa mỗi 400ms
     settleAfterStop: 600,   // đã thấy nút Dừng biến mất: chữ đứng yên 600ms là xong
     settleNoSignal: 2000,   // không bao giờ thấy nút Dừng (bộ chọn hỏng): giữ quy tắc cũ 2s
-    minRun: 1200            // tối thiểu kể từ lúc gửi trước khi chốt câu trả lời
+    minRun: 1200,           // tối thiểu kể từ lúc gửi trước khi chốt câu trả lời
+    emptyAfterBusy: 15000,  // nút Dừng đã tắt 15s mà vẫn không có chữ/tệp: Gemini trả về khung trống
+    giveUpNoText: 300000    // 5 phút không chữ, không "đang trả lời": bỏ job để tab nhận việc mới (Amee đã báo hết giờ)
   };
   let hudText;
   let hudDot;
@@ -169,18 +171,24 @@
     const hit = S.findNewChat(document, { isVisible: visible });
     return hit ? (hit.el.closest('a, button, [role="button"]') || hit.el) : null;
   }
+  /** Trang ở chat mới trống và GIỮ nguyên như vậy (lúc chuyển trang DOM có thể rỗng thoáng qua rồi vẽ lại hội thoại cũ). */
+  async function freshAndSettled() {
+    if (!isFreshChat()) return false;
+    await new Promise(r => setTimeout(r, 450));
+    return isFreshChat();
+  }
   async function ensureNewChat() {
-    if (isFreshChat()) return true;
+    if (await freshAndSettled()) return true;
     const btn = findNewChatButton();
     if (btn) {
       clickButton(btn);
       const start = Date.now();
-      while (Date.now() - start < 4000) {
+      while (Date.now() - start < 5000) {
         await new Promise(r => setTimeout(r, 150));
-        if (isFreshChat()) return true;
+        if (await freshAndSettled()) return true;
       }
     }
-    return isFreshChat();
+    return freshAndSettled();
   }
   function conversationUrlNow() {
     return /\/app\/[A-Za-z0-9_-]+/.test(location.pathname) ? location.href.split(/[?#]/)[0] : '';
@@ -649,7 +657,8 @@
   }
 
   async function processJob(job) {
-    active = { id: job.id, lease: typeof job.lease === 'string' ? job.lease : '', started: Date.now(), completed: false, lastReportedStreaming: 0, lastKeepAlive: Date.now(), sawBusy: false };
+    active = { id: job.id, lease: typeof job.lease === 'string' ? job.lease : '', started: Date.now(), completed: false, ready: false, lastReportedStreaming: 0, lastKeepAlive: Date.now(), sawBusy: false };
+    { const now = responses(); seenCount = now.length; preSendEls = new WeakSet(now); }
     try {
       // Long-poll có thể trả job đúng lúc người dùng đang tự chat trên Gemini: đợi lượt đó xong rồi mới điền prompt.
       if (busyGenerating()) {
@@ -710,6 +719,7 @@
       lastText = '';
       lastTextChangedAt = Date.now();
       active.started = Date.now();
+      active.ready = true;
       const composer = insertPrompt(job.prompt);
       const hasImages = Array.isArray(job.attachments) && job.attachments.length > 0;
       if (hasImages) {
@@ -755,7 +765,9 @@
   }
 
   async function capture(force = false) {
-    if (!active || active.completed || capturing) return;
+    // Chỉ đọc câu trả lời khi job này đã gửi prompt (active.ready). Trước đó trang còn câu trả lời của lượt TRƯỚC
+    // (nhất là lúc đang mở chat mới), đọc vào sẽ báo nhầm chữ cũ thành câu trả lời mới.
+    if (!active || !active.ready || active.completed || capturing) return;
     capturing = true;
     try { await captureOnce(force); } finally { capturing = false; }
   }
@@ -780,7 +792,7 @@
   }
 
   async function captureOnce(force) {
-    if (!active || active.completed) return;
+    if (!active || !active.ready || active.completed) return;
     const text = latestResponse();
     const isBusy = busyGenerating();
     if (isBusy) active.sawBusy = true;
@@ -788,6 +800,18 @@
     if (text && !active.firstTextAt) active.firstTextAt = Date.now();
     const mediaTool = MEDIA_WAIT_MS[active.tool] ? active.tool : '';
     if (!text && (isBusy || !S.findResponseMedia(lastResponseEl()).length)) {
+      if (isBusy) active.lastBusyAt = Date.now();
+      // Gemini đã thôi trả lời mà không có chữ/tệp nào (khung trống). Trước đây job bị giữ mãi: tab ngừng hỏi việc,
+      // Amee báo mất kết nối và mọi lần "Thử lại" đều treo. Báo lỗi rõ ràng rồi nhả job.
+      if (!isBusy && !mediaTool) {
+        const quietFor = Date.now() - (active.lastBusyAt || active.started);
+        if ((active.sawBusy && quietFor > T.emptyAfterBusy) || Date.now() - active.started > T.giveUpNoText) {
+          await report('error', 'Gemini trả về câu trả lời trống (không có chữ nào).', { code: 'empty_response' }).catch(() => {});
+          setBadge('Gemini trả về câu trả lời trống', 'error');
+          active = null;
+          return;
+        }
+      }
       // Gemini đang "suy nghĩ"/đang tạo media chưa có chữ: gửi ngay bước suy nghĩ mới, hoặc tín hiệu sống để Amee không coi là treo.
       if (newStep || ((isBusy || mediaTool) && Date.now() - (active.lastKeepAlive || 0) > 20000)) {
         active.lastKeepAlive = Date.now();

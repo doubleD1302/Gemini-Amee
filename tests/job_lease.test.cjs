@@ -101,6 +101,56 @@ test('REGRESSION: the connection indicator stays on while Gemini writes a long a
   } finally { await bridge.stop(); }
 });
 
+// Lỗi thấy khi chạy phiên nhiều chặng (2026-12-09): lúc extension đang mở chat mới cho job kế tiếp, vòng capture đọc câu trả lời
+// cuối của lượt TRƯỚC và báo "streaming"; job đổi trạng thái, claim sau đó thấy job không còn "dispatched" nên tab bỏ job,
+// prompt không được gửi và job treo 2 phút rồi lỗi với chữ cũ. Mỗi lần mở chat mới (chuyển chat do ngữ cảnh dài) đều dính.
+test('REGRESSION: the previous answer read while opening a new chat cannot hijack the job before the tab claims it', async () => {
+  const { bridge, call } = await harness();
+  try {
+    const j = bridge.enqueue('q', 'p', []);
+    const job = (await call('/v1/next')).data.job;
+    for (const status of ['streaming', 'sent', 'final']) {
+      const r = await call('/v1/result', 'POST', { id: j.id, lease: job.lease, status, text: 'previous turn answer' });
+      assert.equal(r.data.early, true, status);
+      assert.equal(r.data.stale, undefined, 'the tab must not be told to drop the job');
+    }
+    assert.equal(bridge.getJob(j.id).status, 'dispatched');
+    assert.equal(bridge.getJob(j.id).answer, '');
+    assert.equal((await call('/v1/result', 'POST', { id: j.id, lease: job.lease, status: 'claim', text: '' })).data.stale, undefined);
+    await call('/v1/result', 'POST', { id: j.id, lease: job.lease, status: 'streaming', text: 'real' });
+    assert.equal(bridge.getJob(j.id).status, 'streaming');
+    await call('/v1/result', 'POST', { id: j.id, lease: job.lease, status: 'final', text: 'real answer' });
+    assert.equal(bridge.getJob(j.id).answer, 'real answer');
+    // lỗi trước claim (không bật được công cụ, phải chuyển hội thoại…) vẫn đi qua như trước
+    const k = bridge.enqueue('q', 'p', []);
+    const kj = (await call('/v1/next')).data.job;
+    await call('/v1/result', 'POST', { id: k.id, lease: kj.lease, status: 'error', text: 'x', code: 'tool_failed' });
+    assert.equal(bridge.getJob(k.id).status, 'error');
+    // giao lại ⇒ phải claim lại
+    const m = bridge.enqueue('q', 'p', []);
+    const m1 = (await call('/v1/next')).data.job;
+    await call('/v1/result', 'POST', { id: m.id, lease: m1.lease, status: 'claim', text: '' });
+    bridge.setJob(bridge.getJob(m.id), { status: 'queued' });
+    const m2 = (await call('/v1/next')).data.job;
+    assert.equal((await call('/v1/result', 'POST', { id: m.id, lease: m2.lease, status: 'streaming', text: 'old' })).data.early, true);
+    assert(!('claimed' in bridge.publicJob(bridge.getJob(m.id))) || bridge.publicJob(bridge.getJob(m.id)).claimed === undefined);
+  } finally { await bridge.stop(); }
+});
+
+test('extension reads answers only after its own prompt is sent and waits for a settled empty chat', () => {
+  const content = read('extension/content.js');
+  const proc = content.slice(content.indexOf('async function processJob('), content.indexOf('async function capture('));
+  // mốc "khối trả lời đã có" đặt lại ngay khi nhận job (không dùng mốc của job trước)
+  assert.match(proc.slice(0, 600), /ready: false[\s\S]*seenCount = now\.length; preSendEls = new WeakSet\(now\)/);
+  const readyAt = proc.indexOf('active.ready = true'), baseAt = proc.indexOf('preSendEls = new WeakSet(before)'), typeAt = proc.indexOf('insertPrompt(job.prompt)');
+  assert(baseAt > 0 && readyAt > baseAt && typeAt > readyAt, 'ready only after the final baseline, right before typing');
+  assert.match(content, /async function capture\(force = false\) \{[\s\S]{0,400}if \(!active \|\| !active\.ready \|\| active\.completed \|\| capturing\) return;/);
+  assert.match(content, /async function captureOnce\(force\) \{\s*if \(!active \|\| !active\.ready \|\| active\.completed\) return;/);
+  const ens = content.slice(content.indexOf('async function ensureNewChat('), content.indexOf('function conversationUrlNow('));
+  assert(!/if \(isFreshChat\(\)\) return true;/.test(ens), 'a momentarily empty page is not enough');
+  assert.match(ens, /await freshAndSettled\(\)/);
+});
+
 test('extension sends the lease with every report and file, claims before typing the prompt and stops when told the job is stale', () => {
   const content = read('extension/content.js'), bg = read('extension/background.js');
   assert.match(content, /lease: typeof job\.lease === 'string' \? job\.lease : ''/);

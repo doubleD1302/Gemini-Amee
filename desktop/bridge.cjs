@@ -175,7 +175,7 @@ class Bridge extends EventEmitter {
       job.attempts++;
       job.dispatchedAt = Date.now();
       // Mã thuê của lượt giao này: mọi kết quả phải mang đúng mã, nên một tab cũ nhận job trước khi bị giao lại không ghi đè được.
-      this.setJob(job, { status: 'dispatched', lease: crypto.randomBytes(8).toString('hex') });
+      this.setJob(job, { status: 'dispatched', lease: crypto.randomBytes(8).toString('hex'), claimed: false });
       return {
         job: {
           id: job.id,
@@ -438,7 +438,7 @@ class Bridge extends EventEmitter {
   }
 
   // Không bao giờ phát dữ liệu ảnh (base64) ra ngoài bridge/giao diện: chỉ số lượng.
-  publicJob(job) { return { ...job, prompt: undefined, attachments: undefined, lease: undefined, attachmentCount: (job.attachments || []).length }; }
+  publicJob(job) { return { ...job, prompt: undefined, attachments: undefined, lease: undefined, claimed: undefined, attachmentCount: (job.attachments || []).length }; }
 
   enqueue(question, prompt, included, opts = {}) {
     const job = {
@@ -467,7 +467,7 @@ class Bridge extends EventEmitter {
 
   setJob(job, patch) {
     // Job quay lại hàng đợi ⇒ lượt giao cũ hết hiệu lực: tab đã nhận nó trước đó (có thể đang bị Chrome đóng băng) không được báo kết quả nữa.
-    if (patch.status === 'queued') patch = { ...patch, lease: '' };
+    if (patch.status === 'queued') patch = { ...patch, lease: '', claimed: false };
     Object.assign(job, patch, { updatedAt: Date.now() });
     this.emit('job', this.publicJob(job));
     if (patch.status === 'queued') this.wakeWaiters();
@@ -651,6 +651,7 @@ class Bridge extends EventEmitter {
           if (job.status === 'cancelled') return this.json(res, 200, { ok: true, cancelled: true });
           if (job.status !== 'dispatched') return this.json(res, 200, { ok: true, stale: true });
           job.dispatchedAt = Date.now();
+          job.claimed = true;
           return this.json(res, 200, { ok: true });
         }
         // Extension phải chuyển sang đúng cuộc trò chuyện của phiên này (nhiều phiên song song): xếp hàng lại, tối đa 3 lần.
@@ -662,6 +663,9 @@ class Bridge extends EventEmitter {
         if (job.status === 'cancelled') return this.json(res, 200, { ok: true, cancelled: true });
         // Cập nhật muộn/trùng không được ghi đè câu trả lời đã hoàn tất.
         if (job.status === 'final') return this.json(res, 200, { ok: true, duplicate: true });
+        // Tab có mã thuê luôn "claim" trước khi điền prompt, nên chữ/trạng thái gửi tới TRƯỚC claim chắc chắn là câu trả lời
+        // cũ còn trên trang (ví dụ lúc đang mở chat mới): bỏ qua, không để nó biến job thành "streaming" rồi treo.
+        if (typeof body.lease === 'string' && body.lease && !job.claimed && ['sent', 'streaming', 'final'].includes(body.status)) return this.json(res, 200, { ok: true, early: true });
         const patch = { status: body.status, answer: body.text.slice(0, 200_000), code: typeof body.code === 'string' ? body.code.slice(0, 40) : '' };
         if (Number.isInteger(body.fileErrors) && body.fileErrors > 0) patch.fileErrors = Math.min(body.fileErrors, this.maxFilesPerJob);
         const thoughts = cleanThoughts(body.thoughts);

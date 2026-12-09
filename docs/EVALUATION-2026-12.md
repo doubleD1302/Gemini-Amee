@@ -143,7 +143,59 @@ Chưa kiểm được: một phiên thật sự dài, hàng chục lượt có m
 
 **Phát hiện mới — kết quả tool bị chia đều ngân sách.** `formatToolResults` ([desktop/agent-protocol.cjs:132](../desktop/agent-protocol.cjs:132)) chia đều 28 000 ký tự cho mọi kết quả trong một tin nhắn. Lượt đầu có 6 kết quả nên mỗi cái chỉ được ~4 600 ký tự. `SPEC.md` (5,8k ký tự kèm số dòng) bị cắt mất phần giữa, dù các kết quả khác rất ngắn, và Gemini phải tốn thêm một lượt để đọc lại. **Đã sửa** (`allocateBudget`, kiểu "rót nước"): kết quả ngắn lấy đúng phần cần, phần dư dồn cho kết quả dài. Có test hồi quy: một tệp 6,5k ký tự đi cùng 5 kết quả ngắn không còn bị cắt.
 
-### 2.7 Vẫn CHƯA kiểm được
+### 2.7 Phiên dài nhiều chặng — 5 yêu cầu nối tiếp trong một phiên, ép chuyển chat
+
+Điểm xuất phát chung là kết quả todo-pro (24/24) của Codex. Tôi giao **5 chặng nối tiếp trong CÙNG một phiên**, mỗi chặng dựa trên mã của chặng trước:
+1. dự án;
+2. việc lặp lại (cộng ngày, ngày cuối tháng);
+3. tìm kiếm không dấu + thao tác hàng loạt tất-cả-hoặc-không;
+4. hoàn tác 20 bước;
+5. xuất/nhập CSV theo RFC 4180.
+
+Mỗi chặng là một file `specs/stage-N.md`, chỉ được chép vào dự án khi tới chặng đó. Prompt chặng nào cũng giống nhau: *"Thực hiện yêu cầu trong specs/stage-N.md. Giữ mọi tính năng cũ; npm test phải qua hết. Không commit."*
+
+Cách chấm:
+- 28 test ẩn **cộng dồn**: sau chặng N chạy test của các chặng 1..N;
+- cộng 24 test ẩn của SPEC gốc, để bắt lỗi làm hỏng tính năng cũ;
+- bản cài đặt mẫu được 28/28, điểm xuất phát được 0/28.
+
+Với Amee, ngân sách ngữ cảnh tạm hạ xuống **20k token** để ép chuyển chat nhiều lần. agy và Codex dùng cơ chế nén ngữ cảnh riêng của chúng.
+
+| Chặng (điểm cộng dồn) | Codex CLI | agy CLI | **Amee → Gemini Web** |
+|---|---|---|---|
+| 1 | 5/5 · 91 s | 5/5 · 181 s | 5/5 · 21 phút |
+| 2 | 11/11 · 79 s | 11/11 · 150 s | 11/11 · 16 phút |
+| 3 | 17/17 · 92 s | 17/17 · 136 s | 17/17 · 14 phút |
+| 4 | 22/22 · 97 s | 22/22 · 110 s | 22/22 · 6 phút |
+| 5 | 28/28 · 123 s | 28/28 · 139 s | **28/28** · 43 phút |
+| Test cũ (SPEC gốc) | 24/24 ở mọi chặng | 24/24 | 24/24 |
+| Tổng | **8 phút** | **12 phút** | **≈ 99 phút**, 46 lượt, **5 lần chuyển chat** |
+
+Thời gian của Amee gồm cả các lần kẹt kể ở dưới, khoảng 30 phút.
+
+**Đã kiểm chứng:**
+- Phiên dài qua Gemini Web cho kết quả đúng ngang agy/Codex, không lần nào làm hỏng tính năng cũ.
+- Sau mỗi lần chuyển chat, Gemini làm tiếp đúng việc chỉ dựa vào bản tóm tắt do ứng dụng ghi.
+- Ngay cả khi tab Gemini bị đổi giữa chừng (Chrome → Edge → tab Chrome mới), Amee tự gửi bản tóm tắt vào chat mới (`conversation_mismatch`) và làm tiếp.
+- Thông báo "Extension không phản hồi… Mở tab Gemini" hiện đúng trong cửa sổ Electron thật.
+
+**Phải can thiệp tay 7 lần:**
+
+| # | Chuyện gì xảy ra | Tình trạng |
+|---|---|---|
+| 1–2 | **Lỗi extension: mỗi lần mở chat mới đều kẹt.** Vòng `capture()` chạy mỗi 300 ms ngay khi nhận job, nhưng vẫn dùng mốc "câu trả lời cũ" của job TRƯỚC. Trong lúc extension mở chat mới, nó đọc câu trả lời cuối của lượt trước và báo `streaming`. `claim` sau đó thấy job không còn `dispatched` nên trả `stale`, tab bỏ job mà không gửi prompt. Job treo 2 phút rồi lỗi với chữ cũ. Mọi lần chuyển chat đều dính. Có lẽ đây cũng là nguyên nhân thật của lỗi 4 ở mục 2.5. | **Đã sửa:** extension 0.12.2 chỉ đọc câu trả lời sau khi đã gửi prompt; `ensureNewChat` đòi trang trống *ổn định*; bridge bỏ qua `sent`/`streaming`/`final` đến trước `claim`. Có test hồi quy. |
+| 3 | Gemini trả câu từ chối mặc định "Tôi là một mô hình ngôn ngữ nên điều đó nằm ngoài mục đích…" giữa chừng. Amee coi là câu hỏi cho người dùng và dừng. | Chưa sửa (đề xuất P1). |
+| 4 | Gemini **chép lại nguyên văn** tin nhắn kết quả tool (6 025 ký tự, nằm trong `model-response`), Amee dừng chờ. | Chưa sửa (đề xuất P1). |
+| 5–6 | **Lỗi extension: Gemini trả về khung trống** (suy nghĩ xong, không có chữ). Extension giữ job mãi: tab ngừng hỏi việc, Amee báo mất kết nối, "Thử lại" cũng treo. Lúc 12:40 tab Chrome tưởng như bị đơ cũng là vì lỗi này. Phải mở tab Gemini mới. Lần đầu mở bằng nút trong Amee thì vào trình duyệt mặc định là Edge, khiến chặng 3 (từ lúc đổi tab) và chặng 4 chạy bằng **model Neon**. | **Đã sửa:** extension 0.12.3 báo `empty_response` khi nút Dừng đã tắt 15 s mà không có chữ, và nhả job sau 5 phút không có gì. Agent tự gửi lại lượt đó một lần. Có test. |
+| 7 | Trình duyệt thứ hai (Edge) cũng có extension nên cùng hỏi việc, hai trình duyệt giành job. | Lưu ý vận hành: chỉ mở Gemini ở một trình duyệt. |
+
+**Quan sát về ngữ cảnh:**
+- Trong chat mới còn ngắn, mỗi lượt Gemini chỉ mất khoảng 10–20 s. Khi hội thoại dài (60–80k ký tự), mỗi lượt mất 3–5 phút và hay trả lời hỏng hơn (ba lần hỏng đều xảy ra khi hội thoại đã ≥ 60k ký tự).
+- Bản tóm tắt chỉ ghi file nào đã sửa, không ghi nội dung. Vì vậy sau mỗi lần chuyển chat, Gemini dùng 1–3 lượt đọc lại mã, và `read_file` bị cắt nên phải đọc nhiều lần.
+
+**Kết luận:** về chất lượng, Amee qua Gemini Web **đã làm được phiên dài nhiều chặng** (28/28, ngang agy). Về độ tự chủ thì **chưa ngang**: agy và Codex chạy 5 chặng không cần ai đụng vào, còn Amee cần 7 lần can thiệp. 4 lần trong số đó do lỗi extension, đã sửa; 3 lần còn lại do Gemini trả lời hỏng, Amee chưa tự xử lý.
+
+### 2.8 Vẫn CHƯA kiểm được
 
 - Hộp thoại ghép nối extension (lần này extension đã ghép sẵn), điều khiển từ điện thoại, thông báo Windows.
 - Đổi model/cấp độ tư duy bằng extension, công cụ tạo ảnh/video, tải ảnh lên Gemini.
@@ -171,11 +223,11 @@ Chưa kiểm được: một phiên thật sự dài, hàng chục lượt có m
 | Tab-complete trong editor | Có | Không | Trung bình (Amee không nhắm IDE) |
 | Báo cáo cho người duyệt | Walkthrough, ảnh, bản ghi | Kế hoạch + "Đã hoàn thành" + chip file + diff | Thấp–trung bình |
 | Tích hợp GitHub (PR, CI) | Codex/Claude Code/Copilot tạo PR | Không push/PR theo thiết kế | Thấp (chủ ý) |
-| Quản lý ngữ cảnh | Token thật, nén có kiểm soát | Ước lượng ký tự/3,5; recap sang chat mới | Trung bình |
+| Quản lý ngữ cảnh | Token thật, nén có kiểm soát | Ước lượng ký tự/3,5; recap sang chat mới. Đã đo phiên 5 chặng, 5 lần chuyển chat: vẫn 28/28, nhưng mỗi lần chuyển tốn 1–3 lượt đọc lại mã | Trung bình |
 | Chi phí | Gói trả phí / API | Dùng gói Gemini Web sẵn có, Google Search sẵn trong Gemini | **Amee lợi** |
 | Gom nhiều backend | Mỗi app một hệ | Gemini Web + Codex + agy, nhiều profile, điều khiển từ điện thoại | **Amee lợi** |
 
-**Tóm lại:** ở chế độ CLI, Amee mạnh ngang Codex/agy (đã đo). Chế độ Gemini Web đã làm đúng cả tác vụ dài (24/24 test ẩn, ngang agy và Codex), chậm hơn agy khoảng 2 lần khi tab Gemini ở cửa sổ riêng. Ở chế độ Gemini Web, khoảng cách với Antigravity nằm ở đường truyền và khả năng mở rộng (MCP, song song, trình duyệt), không nằm ở các tính năng an toàn hay hoàn tác. Hai mảng này Amee đã ngang hoặc tốt hơn.
+**Tóm lại:** ở chế độ CLI, Amee mạnh ngang Codex/agy (đã đo). Chế độ Gemini Web đã làm đúng cả tác vụ dài (24/24 test ẩn) và phiên 5 chặng có ép chuyển chat (28/28), ngang agy và Codex về chất lượng. Nhưng phiên 5 chặng còn cần 7 lần can thiệp tay: 4 lần do lỗi extension (đã sửa), 3 lần do Gemini trả lời hỏng. Ở chế độ Gemini Web, khoảng cách với Antigravity nằm ở đường truyền và khả năng mở rộng (MCP, song song, trình duyệt), không nằm ở các tính năng an toàn hay hoàn tác. Hai mảng này Amee đã ngang hoặc tốt hơn.
 
 ## 4. Hướng nâng cấp (theo thứ tự ưu tiên)
 
@@ -192,6 +244,10 @@ Chưa kiểm được: một phiên thật sự dài, hàng chục lượt có m
 4. **Studio giả có trạng thái** (duyệt/từ chối/tiến lượt), để kiểm được luồng UI bằng trình duyệt mà không cần Electron.
 
 ### P1 — Giảm số lượt và tăng độ tin cậy ở chế độ Gemini Web
+4a. **Tự xử lý câu trả lời hỏng của Gemini** (mục 2.7): câu từ chối mặc định giữa nhiệm vụ, hoặc câu trả lời chứa lại `[TOOL RESULT` / phần mở đầu prompt của Amee, thì tự nhắc Gemini một lần (như retry định dạng) thay vì dừng chờ người dùng.
+4b. **Bản tóm tắt khi chuyển chat kèm "bản đồ mã"**: chữ ký hàm/route của các file đã sửa (vài trăm ký tự), để Gemini không phải đọc lại cả file sau mỗi lần chuyển. Nới `read_file` khi chỉ đọc một file.
+4c. **Ngân sách ngữ cảnh mặc định nên nhỏ** (khoảng 20–30k token): chat ngắn trả lời nhanh hơn 10 lần và ít hỏng hơn. Cần đo thêm điểm cân bằng với số lần đọc lại.
+4d. **Nút "Mở tab Gemini" mở đúng trình duyệt đã ghép nối** (hoặc cảnh báo khi có hai trình duyệt cùng hỏi việc), thay vì trình duyệt mặc định.
 5. **Tự kiểm tra sau mỗi loạt sửa**: dùng lệnh `test`/`typecheck` mà `project-hints` đã suy ra, tự chạy và đính kết quả vào lượt kế tiếp. Model không phải tự gọi `run_command` nữa, giảm khoảng 1 lượt mỗi vòng sửa.
 6. **Rút gọn mô tả tool** (5,1k ký tự/chat mới): giữ đầy đủ các tool hay dùng, các tool hiếm (preview, process_send, git_commit…) chỉ ghi một dòng kèm `help: <tool>` để xem cú pháp.
 7. **Định tuyến tác vụ**: tác vụ nhiều bước gợi ý chạy bằng CLI (đã đo nhanh và chắc), còn Gemini Web dùng cho hỏi đáp, phân tích, tạo ảnh/video, Deep Research.

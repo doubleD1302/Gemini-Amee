@@ -168,6 +168,33 @@ test('conversation mismatch: reopens a new chat with a progress recap instead of
   assert.match(env.turns[2].prompt,/TIẾN ĐỘ ĐÃ LÀM/);assert.match(env.turns[2].prompt,/read_file src\/a\.ts → ok/);assert.match(env.turns[2].prompt,/Mục tiêu ABC/);
 });
 
+// Thấy khi chạy phiên nhiều chặng (2026-12-09): Gemini "suy nghĩ" xong rồi trả về khung trống. Amee gửi lại đúng lượt đó một lần.
+test('empty Gemini answer: resends the same turn once, then stops for the user if it happens again',async()=>{
+  const env=setup(async(t,i)=>{
+    if(i===0)return call('tool: read_file\npath: src/a.ts');
+    if(i===1)return {answer:'Gemini trả về câu trả lời trống',status:'error',code:'empty_response'};
+    return call('tool: finish\n---\nxong');
+  });
+  env.runner.start('x');await until(env.runner,s=>s.status==='done');
+  assert.equal(env.turns.length,3);
+  assert.equal(env.turns[2].prompt,env.turns[1].prompt,'the same tool results are sent again');
+  assert.equal(env.turns[2].newChat,false);
+  assert(env.runner.snapshot().steps.some(s=>/câu trả lời trống/.test(s.text||'')));
+  const env2=setup(async(t,i)=>i===0?call('tool: read_file\npath: src/a.ts'):{answer:'trống',status:'error',code:'empty_response'});
+  env2.runner.start('x');await until(env2.runner,s=>s.status==='error');
+  assert.equal(env2.turns.length,3,'one automatic resend only');
+});
+
+test('extension gives up a job whose answer stays empty after Gemini stops (tab must not hold it forever)',()=>{
+  const src=fs.readFileSync(path.join(__dirname,'..','extension','content.js'),'utf8');
+  const cap=src.slice(src.indexOf('async function captureOnce('),src.indexOf('if (text !== lastText)'));
+  assert.match(cap,/code: 'empty_response'/);
+  assert.match(cap,/active\.sawBusy && quietFor > T\.emptyAfterBusy/);
+  assert.match(cap,/T\.giveUpNoText/);
+  assert.match(cap,/active = null;\s*return;/);
+  assert.match(cap,/if \(!isBusy && !mediaTool\)/,'media tools keep their own longer wait');
+});
+
 test('malformed tool attempt triggers up to two format-retry nudges, then asks the user',async()=>{
   const env=setup(async(t,i)=>{
     if(i<2)return 'Mình sẽ làm.\ntool: read_file\npath: src/a.ts';        // không có rào chắn → không parse được
