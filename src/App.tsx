@@ -109,7 +109,7 @@ function normalizedError(err: unknown): string {
 
 const ANALYSIS_MODES: Array<{ id: ModeOption; label: string; shortLabel: string; desc: string }> = [
   { id: 'general', label: 'Tổng quan & Kiến trúc', shortLabel: 'Tổng quan', desc: 'Giải thích cấu trúc module & luồng dữ liệu' },
-  { id: 'vibe-code', label: '⚡ Vibe Coding (Code + Diff)', shortLabel: '⚡ Vibe Coding', desc: 'Xuất file hoàn chỉnh kèm nút duyệt Diff' },
+  { id: 'vibe-code', label: 'Vibe Coding (Code + Diff)', shortLabel: 'Vibe Coding', desc: 'Xuất file hoàn chỉnh kèm nút duyệt Diff' },
   { id: 'bug-audit', label: 'Rà soát Bug & Bảo mật', shortLabel: 'Rà soát Bug', desc: 'Tìm lỗi logic ngầm, rò rỉ & lỗ hổng' },
   { id: 'refactor', label: 'Tối ưu & Tái cấu trúc', shortLabel: 'Tối ưu code', desc: 'Làm sạch code, tách module & hiệu năng' },
   { id: 'docs', label: 'Soạn thảo Tài liệu', shortLabel: 'Viết tài liệu', desc: 'Hướng dẫn sử dụng & đặc tả kỹ thuật' }
