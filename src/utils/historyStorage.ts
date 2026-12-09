@@ -291,14 +291,14 @@ export function exportSessionAsMarkdown(session: ChatSession): string {
     lines.push('');
   });
 
-  lines.push('> *Được xuất từ Gemini Project Studio (Antigravity Chat History)*');
+  lines.push('> *Được xuất từ Amee (Antigravity Chat History)*');
   return lines.join('\n');
 }
 
 export function exportSessionsAsJSON(sessions: ChatSession[]): string {
   return JSON.stringify(
     {
-      app: 'Gemini Project Studio',
+      app: 'Amee',
       version: '0.3.0',
       exportedAt: new Date().toISOString(),
       totalSessions: sessions.length,

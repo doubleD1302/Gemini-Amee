@@ -283,3 +283,22 @@
   font-weight: 700;
   line-height: 1;
 }
+.agent-context-toggle { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.agent-context-toggle .agent-context-bar { display: flex; gap: 1px; background: rgba(148,163,184,.18); }
+.agent-context-more { margin-left: auto; color: var(--accent); }
+.agent-context-toggle:hover .agent-context-more { text-decoration: underline; }
+.agent-context-detail { margin: 8px -4px 0; border: 1px solid var(--border, rgba(148,163,184,.15)); border-radius: 6px; background: var(--bg-elev-2, rgba(255,255,255,.02)); }
+.agent-context-detail .ctx-panel { width: auto; }
+
+/* Kế hoạch luôn hiện ở tab Agent bên phải (trên dock công cụ) */
+.agent-plan-dock { flex: 0 0 auto; }
+.agent-plan-dock .agent-plan { border: 1px solid var(--border, rgba(148,163,184,.15)); border-radius: 6px; margin: 8px 12px; }
+.agent-plan-dock .agent-plan-list { max-height: 260px; }
+.agent-plan-empty { display: flex; align-items: center; gap: 8px; margin: 8px 12px; padding: 8px 10px; font-size: 12px; color: var(--text-muted, #8b8f98); border: 1px dashed var(--border, rgba(148,163,184,.2)); border-radius: 6px; }
+
+/* Tin nhắn hoàn thành (tool finish) */
+.agent-step.agent-finish { border-left: 2px solid var(--success, #4caf7a); }
+.agent-finish-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: var(--success, #4caf7a); font-size: 13px; }
+.agent-finish-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text-muted, #8b8f98); }
+.agent-finish-file { font-family: var(--mono, ui-monospace, monospace); font-size: 11.5px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border, rgba(148,163,184,.2)); background: transparent; color: inherit; cursor: pointer; }
+.agent-finish-file:hover { color: var(--text, #e6e6e6); border-color: var(--accent, #b8925a); }

@@ -6,11 +6,16 @@ const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 
 const VERSION = '0.3.0';   // phải khớp package.json (có test)
-// Số giao thức giữa Studio ↔ extension; tăng khi hợp đồng đổi (2: có tệp đính kèm trong job). Extension gửi kèm header mỗi lần gọi.
-const PROTOCOL = 2;
+// Số giao thức giữa Amee ↔ extension; tăng khi hợp đồng đổi (2: tệp đính kèm trong job; 3: công cụ menu "+", uiAction, nhận tệp /v1/file). Extension gửi kèm header mỗi lần gọi.
+const PROTOCOL = 3;
 const VERSION_RE = /^[0-9A-Za-z.+-]{1,24}$/;
 const DEFAULT_PORT = 47821;
 const TERMINAL = new Set(['final', 'error', 'cancelled']);
+// Công cụ của menu "+" trên Gemini Web mà Amee bật hộ trước khi gửi (khớp TOOL_DEFS trong extension/selectors.js).
+const TOOL_IDS = ['search', 'image', 'video', 'music', 'canvas', 'deep_research', 'guided'];
+const UPLOAD_TARGETS = ['drive', 'photos', 'notebook', 'code'];
+/** '' = không công cụ nào (extension bỏ công cụ đang chọn). Mọi giá trị lạ → ''. */
+function normalizeTool(t) { return typeof t === 'string' && TOOL_IDS.includes(t) ? t : ''; }
 
 function cleanModelText(raw, max = 80) {
   if (typeof raw !== 'string') return '';
@@ -54,13 +59,21 @@ function sanitizeAvailableModels(list, currentLabel = '') {
   return out;
 }
 
-/** Token + cổng được lưu lại để không phải ghép nối extension lại mỗi lần mở app. */
+// ID extension Chrome/Edge: 32 ký tự a–p. Origin của extension là chrome-extension://<id> (trang web không giả được header này).
+const EXTENSION_ID_RE = /^[a-p]{32}$/;
+const MAX_TRUSTED_EXTENSIONS = 5;
+function cleanTrusted(list) {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.filter(id => typeof id === 'string' && EXTENSION_ID_RE.test(id)))].slice(-MAX_TRUSTED_EXTENSIONS);
+}
+
+/** Token + cổng (+ các extension đã được người dùng cho phép ghép nối) được lưu lại để không phải ghép nối lại mỗi lần mở app. */
 function loadOrCreateState(file) {
   try {
     const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (/^[0-9a-f]{64}$/i.test(s.token) && Number.isInteger(s.port) && s.port > 1024 && s.port < 65536) return s;
+    if (/^[0-9a-f]{64}$/i.test(s.token) && Number.isInteger(s.port) && s.port > 1024 && s.port < 65536) return { token: s.token, port: s.port, trustedExtensions: cleanTrusted(s.trustedExtensions) };
   } catch { /* tạo mới */ }
-  const state = { token: crypto.randomBytes(32).toString('hex'), port: DEFAULT_PORT };
+  const state = { token: crypto.randomBytes(32).toString('hex'), port: DEFAULT_PORT, trustedExtensions: [] };
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
@@ -68,10 +81,10 @@ function loadOrCreateState(file) {
   return state;
 }
 
-/** Ghi lại token + cổng (dùng khi người dùng đổi cổng trong Cài đặt). */
+/** Ghi lại token + cổng + extension tin cậy (khi đổi cổng trong Cài đặt hoặc khi người dùng cho phép một extension). */
 function saveState(file, state) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ token: state.token, port: state.port }), { encoding: 'utf8', mode: 0o600 });
+  fs.writeFileSync(file, JSON.stringify({ token: state.token, port: state.port, trustedExtensions: cleanTrusted(state.trustedExtensions) }), { encoding: 'utf8', mode: 0o600 });
 }
 
 class Bridge extends EventEmitter {
@@ -96,7 +109,7 @@ class Bridge extends EventEmitter {
       desired: '',           // '' = tự động theo tab Gemini Web hiện tại; ngược lại là tên/preset người dùng chọn
       current: '',           // model thực tế đang hiển thị trên Gemini Web
       available: [],         // [{ id, label, description, selected }] đọc từ menu Gemini Web
-      thinkingDesired: '',   // cấp độ tư duy Studio muốn ('' = theo trang)
+      thinkingDesired: '',   // cấp độ tư duy Amee muốn ('' = theo trang)
       thinkingCurrent: '',   // cấp độ tư duy đang hiển thị trên Gemini Web ("Cao")
       thinkingLevels: [],    // [{ label, description, selected }] đọc từ menu con "Cấp độ tư duy"
       pendingAction: null,   // { id, type: 'switch' | 'scan' | 'thinking', target, dispatched, at }
@@ -106,10 +119,26 @@ class Bridge extends EventEmitter {
     };
     this.onProposeWrite = null;
     this.onGetWorkspace = null;
+    // Ghép nối tự động: extension chưa có token gọi POST /v1/pair; main hỏi người dùng (onPairRequest → true/false).
+    // Extension đã được cho phép (theo ID) được cấp lại token không cần hỏi (ví dụ sau khi tải lại extension).
+    this.onPairRequest = null;
+    this.trustedExtensions = new Set(cleanTrusted(opts.trustedExtensions));
+    this.pairPending = null;          // ID extension đang chờ người dùng quyết định (mỗi lúc chỉ một)
+    this.pairDenied = new Map();      // ID → thời điểm hết thời gian chờ sau khi bị từ chối
+    this.pairCooldownMs = opts.pairCooldownMs ?? 60_000;
     // Long-poll: extension gọi /v1/next?wait=ms; bridge giữ kết nối tới khi có job/lệnh model hoặc hết giờ.
     // Nhờ vậy job được nhận gần như tức thì thay vì chờ chu kỳ poll (trước đây trung bình ~400ms, tối đa 800ms).
     this.maxLongPollMs = opts.maxLongPollMs ?? 20_000;
+    this.connectGraceMs = opts.connectGraceMs ?? 30_000;
     this.waiters = new Set();   // { resolve, timer } đang chờ việc
+    // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): extension POST byte thô lên /v1/file; main lưu (onReceiveFile) NGOÀI dự án.
+    this.onReceiveFile = null;
+    this.maxFileBytes = opts.maxFileBytes ?? 64 * 1024 * 1024;
+    this.maxFilesPerJob = opts.maxFilesPerJob ?? 8;
+    // Lệnh giao diện cho tab Gemini (mở bộ chọn Drive/Photos…): mỗi lúc một lệnh, hết hạn sau uiActionTimeoutMs.
+    this.uiAction = null;      // { id, type: 'upload', target, dispatched, at }
+    this.nextUiSeq = 0;
+    this.uiActionTimeoutMs = opts.uiActionTimeoutMs ?? 15_000;
   }
 
   /** Lấy việc kế tiếp cho extension (job đang chờ, hoặc lệnh đồng bộ model). null = không có gì. */
@@ -129,9 +158,15 @@ class Bridge extends EventEmitter {
           sessionId: job.session,
           navigate: job.navigate,
           model: job.model || this.model.desired || '',
-          thinking: this.model.thinkingDesired || ''
+          thinking: this.model.thinkingDesired || '',
+          tool: job.tool || '',
+          ...(typeof job.personal === 'boolean' ? { personal: job.personal } : {})
         }
       };
+    }
+    if (this.uiAction && !this.uiAction.dispatched) {
+      this.uiAction.dispatched = true;
+      return { job: null, uiAction: { id: this.uiAction.id, type: this.uiAction.type, target: this.uiAction.target } };
     }
     if (this.model.pendingAction && !this.model.pendingAction.dispatched) {
       this.model.pendingAction.dispatched = true;
@@ -190,7 +225,7 @@ class Bridge extends EventEmitter {
     await new Promise(resolve => this.server.close(resolve));
     this.server = null;
   }
-  /** So khớp phiên bản/giao thức extension: 'unknown' (chưa thấy), 'ok', 'outdated' (extension cũ), 'newer' (Studio cũ hơn extension). */
+  /** So khớp phiên bản/giao thức extension: 'unknown' (chưa thấy), 'ok', 'outdated' (extension cũ), 'newer' (Amee cũ hơn extension). */
   extensionStatus() {
     if (!this.extension) return { status: 'unknown', version: '', protocol: 0 };
     const { version, protocol } = this.extension;
@@ -204,7 +239,8 @@ class Bridge extends EventEmitter {
   info() { return { url: `http://127.0.0.1:${this.port}`, connected: this.isConnected(), token: this.token, appVersion: VERSION, protocol: PROTOCOL, extension: this.extensionStatus() }; }
 
   // Một long-poll đang mở nghĩa là tab Gemini đang kết nối, dù lần gọi gần nhất đã lâu hơn 12 giây.
-  isConnected(now = Date.now()) { return this.waiters.size > 0 || (this.lastSeen > 0 && now - this.lastSeen < 12000); }
+  // Khoảng hở cho phép giữa hai lần poll: tab nền bị Chrome bóp timer có thể trễ vài chục giây, đừng báo mất kết nối ngay.
+  isConnected(now = Date.now()) { return this.waiters.size > 0 || (this.lastSeen > 0 && now - this.lastSeen < this.connectGraceMs); }
 
   modelState() {
     return {
@@ -229,7 +265,7 @@ class Bridge extends EventEmitter {
     this.model.syncError = '';
   }
 
-  /** Khi không còn lệnh nào chờ: nếu cấp độ tư duy Studio muốn khác trang → xếp lệnh đổi. */
+  /** Khi không còn lệnh nào chờ: nếu cấp độ tư duy Amee muốn khác trang → xếp lệnh đổi. */
   maybeQueueThinking() {
     const want = this.model.thinkingDesired;
     if (!want || this.model.pendingAction || !this.isConnected()) return false;
@@ -324,8 +360,8 @@ class Bridge extends EventEmitter {
     this.markSelected();
 
     // Không có lệnh đang chờ → đồng bộ 2 chiều:
-    // - Lần đầu tab Gemini kết nối mà Studio đã chọn sẵn model/cấp độ khác → xếp lệnh đổi sang lựa chọn của Studio.
-    // - Đang dùng mà người dùng tự đổi trên tab Gemini Web → Studio đi theo Gemini Web.
+    // - Lần đầu tab Gemini kết nối mà Amee đã chọn sẵn model/cấp độ khác → xếp lệnh đổi sang lựa chọn của Amee.
+    // - Đang dùng mà người dùng tự đổi trên tab Gemini Web → Amee đi theo Gemini Web.
     if (!this.model.pendingAction) {
       if (!prevCurrent && this.model.desired && !sameText(this.model.desired, cm)) {
         this.queueModelAction('switch', this.model.desired);
@@ -382,7 +418,11 @@ class Bridge extends EventEmitter {
       conversationUrl: opts.expectConversation || null, attempts: 0, dispatchedAt: 0, code: '',
       session: typeof opts.session === 'string' ? opts.session.slice(0, 16) : '', navigate: !!opts.navigate, navigations: 0,
       model: cleanModelText(opts.model || this.model.desired, 80),
-      attachments: Array.isArray(opts.attachments) ? opts.attachments.slice(0, 3) : []   // ảnh {name,mime,data(base64)} đã được attachments.cjs kiểm tra
+      attachments: Array.isArray(opts.attachments) ? opts.attachments.slice(0, 3) : [],   // ảnh {name,mime,data(base64)} đã được attachments.cjs kiểm tra
+      tool: normalizeTool(opts.tool),
+      personal: typeof opts.personal === 'boolean' ? opts.personal : undefined,
+      files: [],          // tệp Gemini tạo ra: chỉ metadata { id, name, mime, size, kind }
+      fileErrors: 0       // số tệp extension không tải/gửi được
     };
     this.jobs.push(job);
     while (this.jobs.length > 60) {
@@ -422,8 +462,22 @@ class Bridge extends EventEmitter {
     this.setJob(job, { status: 'final', answer: String(text).slice(0, 200_000), code: '' });
     return true;
   }
+  /** Mở bộ chọn nguồn tải lên trong tab Gemini (người dùng tự chọn tệp ở đó; tệp đi kèm câu hỏi kế tiếp). */
+  requestUiAction(type, target) {
+    if (type !== 'upload' || !UPLOAD_TARGETS.includes(target)) return { ok: false, error: 'Nguồn tải lên không hợp lệ.' };
+    if (!this.isConnected()) return { ok: false, error: 'Extension chưa kết nối với tab Gemini Web.' };
+    this.uiAction = { id: `ua_${++this.nextUiSeq}`, type, target, dispatched: false, at: Date.now() };
+    this.wakeWaiters();
+    return { ok: true, id: this.uiAction.id };
+  }
+
   /** Job kẹt → xếp hàng lại hoặc báo lỗi thay vì treo vĩnh viễn. */
   sweep(now = Date.now()) {
+    if (this.uiAction && now - this.uiAction.at > this.uiActionTimeoutMs) {
+      const id = this.uiAction.id;
+      this.uiAction = null;
+      this.emit('ui', { id, ok: false, error: 'Tab Gemini Web không phản hồi. Hãy mở hoặc tải lại tab gemini.google.com.' });
+    }
     for (const job of this.jobs) {
       if (job.status === 'dispatched' && now - job.dispatchedAt > this.dispatchTimeoutMs) {
         if (job.attempts < this.maxAttempts) this.setJob(job, { status: 'queued' });
@@ -456,8 +510,51 @@ class Bridge extends EventEmitter {
     }
     return JSON.parse(Buffer.concat(parts).toString('utf8'));
   }
+  /** Thân yêu cầu dạng byte thô, tối đa max byte (vượt → ném lỗi). */
+  async rawBody(req, max) {
+    const parts = [];
+    let length = 0;
+    for await (const chunk of req) {
+      length += chunk.length;
+      if (length > max) throw new Error('Payload too large');
+      parts.push(chunk);
+    }
+    return Buffer.concat(parts);
+  }
+  /**
+   * POST /v1/pair (không cần token): chỉ nhận Origin chrome-extension://<id>. Trang web có Origin khác bị từ chối
+   * ngay (không hiện hộp thoại) và cũng không đọc được phản hồi vì bridge không bật CORS.
+   * Token chỉ được trả khi người dùng bấm "Cho phép" trong Amee, hoặc ID đã được cho phép trước đó.
+   */
+  async handlePair(req, res) {
+    const m = /^chrome-extension:\/\/([a-p]{32})$/.exec(String(req.headers.origin || ''));
+    if (!m) return this.json(res, 403, { error: 'Chỉ extension trình duyệt mới được xin ghép nối.' });
+    const id = m[1];
+    const grant = () => this.json(res, 200, { ok: true, url: `http://127.0.0.1:${this.port}`, token: this.token });
+    if (this.trustedExtensions.has(id)) return grant();
+    if (typeof this.onPairRequest !== 'function') return this.json(res, 503, { error: 'Amee chưa sẵn sàng ghép nối.' });
+    if ((this.pairDenied.get(id) || 0) > Date.now()) return this.json(res, 429, { error: 'Yêu cầu ghép nối vừa bị từ chối. Thử lại sau ít phút.' });
+    if (this.pairPending) return this.json(res, 409, { error: 'Đang có một yêu cầu ghép nối khác chờ bạn duyệt trong Amee.' });
+    this.pairPending = id;
+    const rawVersion = String(req.headers['x-gps-extension-version'] || '');
+    let allowed = false;
+    try { allowed = (await this.onPairRequest({ extensionId: id, version: VERSION_RE.test(rawVersion) ? rawVersion : '' })) === true; }
+    catch { allowed = false; }
+    finally { this.pairPending = null; }
+    if (!allowed) {
+      this.pairDenied.set(id, Date.now() + this.pairCooldownMs);
+      return this.json(res, 403, { error: 'Bạn đã từ chối ghép nối trong Amee.' });
+    }
+    this.trustedExtensions.add(id);
+    const list = cleanTrusted([...this.trustedExtensions]);
+    this.trustedExtensions = new Set(list);
+    this.emit('pair-trusted', list);
+    return grant();
+  }
+
   async handle(req, res) {
     try {
+      if (req.method === 'POST' && String(req.url || '').split('?')[0] === '/v1/pair') return await this.handlePair(req, res);
       const given = String(req.headers.authorization || '');
       const want = `Bearer ${this.token}`;
       const ok = given.length === want.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(want));
@@ -468,7 +565,7 @@ class Bridge extends EventEmitter {
       if (route === '/v1/health' || route === '/v1/next' || req.headers['x-gps-extension-version']) this.noteExtension(req.headers);
       if (req.method === 'GET' && route === '/v1/health') {
         this.lastSeen = Date.now();
-        return this.json(res, 200, { ok: true, app: 'Gemini Project Studio', version: VERSION, protocol: PROTOCOL });
+        return this.json(res, 200, { ok: true, app: 'Amee', version: VERSION, protocol: PROTOCOL });
       }
       if (req.method === 'GET' && route === '/v1/next') {
         this.lastSeen = Date.now();
@@ -487,6 +584,7 @@ class Bridge extends EventEmitter {
           // Client đã ngắt nhưng job lỡ được giao cho waiter này: trả job về hàng đợi để không mất.
           if (next.job) { const j = this.getJob(next.job.id); if (j && j.status === 'dispatched') { j.attempts = Math.max(0, j.attempts - 1); this.setJob(j, { status: 'queued' }); } }
           else if (next.modelAction && this.model.pendingAction && this.model.pendingAction.id === next.modelAction.id) { this.model.pendingAction.dispatched = false; }
+          else if (next.uiAction && this.uiAction && this.uiAction.id === next.uiAction.id) { this.uiAction.dispatched = false; }
           return;
         }
         return this.json(res, 200, next);
@@ -523,15 +621,43 @@ class Bridge extends EventEmitter {
         // Cập nhật muộn/trùng không được ghi đè câu trả lời đã hoàn tất.
         if (job.status === 'final') return this.json(res, 200, { ok: true, duplicate: true });
         const patch = { status: body.status, answer: body.text.slice(0, 200_000), code: typeof body.code === 'string' ? body.code.slice(0, 40) : '' };
+        if (Number.isInteger(body.fileErrors) && body.fileErrors > 0) patch.fileErrors = Math.min(body.fileErrors, this.maxFilesPerJob);
         if (typeof body.conversationUrl === 'string' && /^https:\/\/gemini\.google\.com\//.test(body.conversationUrl)) patch.conversationUrl = body.conversationUrl.slice(0, 300);
         this.setJob(job, patch);
         return this.json(res, 200, { ok: true });
       }
+      if (req.method === 'POST' && route === '/v1/file') {
+        // Tệp Gemini tạo ra, gửi TRƯỚC kết quả cuối của job. Byte thô (không JSON); kiểm tra loại + lưu do main (onReceiveFile).
+        const job = this.getJob(parsedUrl.searchParams.get('job'));
+        if (!job) return this.json(res, 404, { error: 'Job not found' });
+        if (job.status === 'cancelled' || (TERMINAL.has(job.status) && Date.now() - job.updatedAt > 5 * 60_000)) return this.json(res, 409, { error: 'Job đã kết thúc.' });
+        if (typeof this.onReceiveFile !== 'function') return this.json(res, 503, { error: 'Amee chưa sẵn sàng nhận tệp.' });
+        if ((job.files || []).length >= this.maxFilesPerJob) return this.json(res, 429, { error: 'Quá nhiều tệp cho một câu trả lời.' });
+        const declared = parseInt(String(req.headers['content-length'] || '0'), 10) || 0;
+        if (declared > this.maxFileBytes) return this.json(res, 413, { error: 'Tệp quá lớn.' });
+        let data;
+        try { data = await this.rawBody(req, this.maxFileBytes); }
+        catch { return this.json(res, 413, { error: 'Tệp quá lớn.' }); }
+        const kind = ['image', 'video', 'audio', 'file'].includes(parsedUrl.searchParams.get('kind')) ? parsedUrl.searchParams.get('kind') : 'file';
+        let meta;
+        try { meta = await this.onReceiveFile({ jobId: job.id, name: String(parsedUrl.searchParams.get('name') || '').slice(0, 120), kind, data }); }
+        catch (err) { return this.json(res, err && err.status ? err.status : 400, { error: String((err && err.message) || err) }); }
+        const clean = { id: String(meta.id), name: String(meta.name), mime: String(meta.mime), size: Number(meta.size) || 0, kind: String(meta.kind) };
+        this.setJob(job, { files: [...(job.files || []), clean] });
+        return this.json(res, 200, { ok: true, file: clean });
+      }
+      if (req.method === 'POST' && route === '/v1/ui') {
+        const body = await this.body(req);
+        const id = cleanModelText(body && body.actionId, 40);
+        if (this.uiAction && (!id || this.uiAction.id === id)) this.uiAction = null;
+        this.emit('ui', { id, ok: !!(body && body.ok === true), error: cleanModelText(body && body.error, 200) });
+        return this.json(res, 200, { ok: true });
+      }
       if (req.method === 'POST' && route === '/v1/write-file') {
-        // Trình duyệt chỉ được ĐỀ XUẤT; việc ghi thật phải được duyệt trong Studio.
+        // Trình duyệt chỉ được ĐỀ XUẤT; việc ghi thật phải được duyệt trong Amee.
         const body = await this.body(req);
         if (!body.path || typeof body.content !== 'string') return this.json(res, 400, { error: 'path and content are required' });
-        if (!this.onProposeWrite) return this.json(res, 503, { error: 'No workspace active in Gemini Project Studio' });
+        if (!this.onProposeWrite) return this.json(res, 503, { error: 'No workspace active in Amee' });
         try {
           const result = await this.onProposeWrite(String(body.path), body.content);
           return this.json(res, 200, { ok: true, pending: true, result });
@@ -550,4 +676,4 @@ class Bridge extends EventEmitter {
     }
   }
 }
-module.exports = { Bridge, loadOrCreateState, saveState, VERSION, PROTOCOL, DEFAULT_PORT };
+module.exports = { Bridge, loadOrCreateState, saveState, VERSION, PROTOCOL, DEFAULT_PORT, TOOL_IDS, UPLOAD_TARGETS, normalizeTool };

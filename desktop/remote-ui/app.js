@@ -1,5 +1,5 @@
 'use strict';
-/* Studio Remote — web app điều khiển từ điện thoại. Mọi dữ liệu hiển thị bằng textContent (không innerHTML với dữ liệu). */
+/* Amee Remote — web app điều khiển từ điện thoại. Mọi dữ liệu hiển thị bằng textContent (không innerHTML với dữ liệu). */
 (function () {
   const TOKEN_KEY = 'gps.remote.token';
   const PREFS_KEY = 'gps.remote.prefs';
@@ -263,6 +263,14 @@
   function agentStep(s) {
     if (s.type === 'user') return el('div', 'it user', s.text);
     if (s.type === 'assistant') { if (!(s.text || '').trim()) return null; const d = el('div', 'it'); d.appendChild(richText(s.text)); return d; }
+    if (s.type === 'tool' && s.tool === 'finish' && s.status === 'done') {
+      // Hoàn thành: hiện như tin nhắn của agent (giống desktop), không phải thẻ tool.
+      const d = el('div', 'it done');
+      d.appendChild(el('div', 'done-head', '✓ Đã hoàn thành'));
+      const txt = String(s.output || s.text || '').trim();
+      d.appendChild(richText(txt && txt !== 'Hoàn thành.' ? txt : 'Agent đã hoàn thành nhiệm vụ.'));
+      return d;
+    }
     if (s.type === 'tool') {
       const failed = s.status === 'failed' || s.status === 'error' || s.status === 'rejected';
       const d = el('details', 'tool' + (failed ? ' failed' : ''));

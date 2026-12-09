@@ -481,12 +481,12 @@ function needPreview(ctx) {
 }
 const preview_open = {
   name: 'preview_open', kind: 'exec',
-  description: 'Mở trang web của dự án (chỉ localhost/127.0.0.1, ví dụ dev server đã chạy bằng process_start) trong cửa sổ xem trước của Studio. LUÔN cần người dùng duyệt.',
+  description: 'Mở trang web của dự án (chỉ localhost/127.0.0.1, ví dụ dev server đã chạy bằng process_start) trong cửa sổ xem trước của Amee. LUÔN cần người dùng duyệt.',
   usage: 'tool: preview_open\nurl: http://localhost:5173',
   prepare(ctx, args) {
     needPreview(ctx);
     const url = validateUrl(args.url || args.body);   // ném lỗi nếu không phải localhost an toàn
-    return { label: url, summary: 'Mở cửa sổ xem trước (sandbox, chỉ localhost, không dùng chung cookie với Studio)' };
+    return { label: url, summary: 'Mở cửa sổ xem trước (sandbox, chỉ localhost, không dùng chung cookie với Amee)' };
   },
   async run(ctx, args) {
     const st = await needPreview(ctx).open(args.url || args.body);

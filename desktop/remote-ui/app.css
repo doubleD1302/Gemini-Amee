@@ -59,6 +59,8 @@ select { height: 34px; padding: 0 8px; border-radius: 6px; border: 1px solid var
 .empty { color: var(--dim); font-size: 14px; padding: 24px 0; }
 .it { margin-top: 10px; overflow-wrap: anywhere; }
 .it.user { margin-top: 18px; padding: 9px 12px; background: var(--elev); border-radius: 8px; white-space: pre-wrap; }
+.it.done { padding: 8px 12px; border-left: 2px solid #4caf7a; }
+.done-head { color: #4caf7a; font-weight: 600; margin-bottom: 4px; }
 .meta { margin-top: 4px; font: 11px/1.4 var(--mono); color: var(--dim); }
 .txt { white-space: pre-wrap; }
 .it pre, .diff { margin: 6px 0; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; }

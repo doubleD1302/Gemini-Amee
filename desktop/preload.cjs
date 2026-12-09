@@ -60,6 +60,20 @@ contextBridge.exposeInMainWorld('studio', {
     ipcRenderer.on('studio:connection',listener);
     return () => ipcRenderer.removeListener('studio:connection',listener);
   },
+  // Tệp Gemini tạo ra (chỉ theo id; byte đọc qua read để tạo blob URL trong giao diện).
+  received: {
+    read: id => invoke('received:read', id),
+    open: id => invoke('received:open', id),
+    reveal: id => invoke('received:reveal', id),
+    save: id => invoke('received:save', id)
+  },
+  // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini; kết quả về qua onUi.
+  uploadSource: target => invoke('gemini:upload-source', target),
+  onUi: callback => {
+    const listener = (_event, ev) => callback(ev);
+    ipcRenderer.on('studio:ui', listener);
+    return () => ipcRenderer.removeListener('studio:ui', listener);
+  },
   model: {
     get: () => invoke('model:get'),
     select: target => invoke('model:select', target),

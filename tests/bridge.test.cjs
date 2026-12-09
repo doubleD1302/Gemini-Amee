@@ -210,3 +210,123 @@ test('POST /v1/model/passive updates the current Gemini model while a long-poll 
     assert.equal(bridge.model.current,'2.5 Flash','e-mail-like text is never stored');
   }finally{await bridge.stop();}
 });
+
+// ----- Ghép nối tự động (/v1/pair) -----
+const nodeHttp = require('node:http');
+function rawPost(url, route, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(route, url);
+    const req = nodeHttp.request({ hostname: u.hostname, port: u.port, path: u.pathname, method: 'POST', headers }, res => {
+      let data = ''; res.setEncoding('utf8'); res.on('data', c => { data += c; });
+      res.on('end', () => { let json = {}; try { json = JSON.parse(data); } catch { /* */ } resolve({ status: res.statusCode, data: json, headers: res.headers }); });
+    });
+    req.on('error', reject); req.end();
+  });
+}
+const EXT_A = 'ipcdnecoegpjbalklnbpgfjfapnngdfm';
+const EXT_B = 'abcdefghijklmnopabcdefghijklmnop';
+
+test('/v1/pair: web pages and malformed origins are refused without asking the user; no CORS header is ever sent', async () => {
+  const bridge = new Bridge(); await bridge.start();
+  let asked = 0; bridge.onPairRequest = async () => { asked++; return true; };
+  try {
+    const url = bridge.info().url;
+    for (const origin of [undefined, 'https://evil.example', 'http://127.0.0.1:47821', 'chrome-extension://SHORT', 'chrome-extension://' + EXT_A + '/x', 'moz-extension://' + EXT_A]) {
+      const r = await rawPost(url, '/v1/pair', origin ? { Origin: origin } : {});
+      assert.equal(r.status, 403, String(origin));
+      assert.equal(r.data.token, undefined);
+      assert.equal(r.headers['access-control-allow-origin'], undefined);
+    }
+    assert.equal(asked, 0, 'no dialog for non-extension callers');
+  } finally { await bridge.stop(); }
+});
+
+test('/v1/pair: token is only granted after the user allows it; the extension is then trusted and re-pairs silently', async () => {
+  const bridge = new Bridge(); await bridge.start();
+  const asks = []; let trusted = null;
+  bridge.on('pair-trusted', list => { trusted = list; });
+  bridge.onPairRequest = async info => { asks.push(info); return true; };
+  try {
+    const { url, token } = bridge.info();
+    const r = await rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_A, 'X-GPS-Extension-Version': '0.9.0' });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.token, token);
+    assert.equal(r.data.url, url);
+    assert.deepEqual(asks, [{ extensionId: EXT_A, version: '0.9.0' }]);
+    assert.deepEqual(trusted, [EXT_A]);
+    const again = await rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_A });
+    assert.equal(again.status, 200);
+    assert.equal(asks.length, 1, 'trusted extension is not asked again');
+    // token đã cấp dùng được cho các route thường
+    const res = await fetch(url + '/v1/health', { headers: { Authorization: 'Bearer ' + r.data.token } });
+    assert.equal(res.status, 200);
+  } finally { await bridge.stop(); }
+});
+
+test('/v1/pair: a denial returns no token and starts a cooldown; only one request may wait for the user at a time', async () => {
+  const bridge = new Bridge({ pairCooldownMs: 60_000 }); await bridge.start();
+  let release; let asked = 0;
+  bridge.onPairRequest = () => { asked++; return new Promise(r => { release = r; }); };
+  try {
+    const url = bridge.info().url;
+    const first = rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_A });
+    for (let i = 0; i < 50 && !release; i++) await new Promise(r => setTimeout(r, 10));
+    const busy = await rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_B });
+    assert.equal(busy.status, 409);
+    release(false);
+    const denied = await first;
+    assert.equal(denied.status, 403);
+    assert.equal(denied.data.token, undefined);
+    const cooling = await rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_A });
+    assert.equal(cooling.status, 429);
+    assert.equal(asked, 1);
+    assert.equal(bridge.trustedExtensions.has(EXT_A), false);
+    // lỗi trong hộp thoại = từ chối
+    bridge.onPairRequest = async () => { throw new Error('boom'); };
+    const err = await rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_B });
+    assert.equal(err.status, 403);
+  } finally { await bridge.stop(); }
+});
+
+test('/v1/pair: without a Studio handler pairing is unavailable; trusted IDs persist (validated, capped) in the state file', async () => {
+  const bridge = new Bridge(); await bridge.start();
+  try {
+    const r = await rawPost(bridge.info().url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_A });
+    assert.equal(r.status, 503);
+  } finally { await bridge.stop(); }
+  const { saveState } = require('../desktop/bridge.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-pair-'));
+  try {
+    const file = path.join(dir, 'state.json');
+    const st = loadOrCreateState(file);
+    assert.deepEqual(st.trustedExtensions, []);
+    const ids = ['bad', EXT_A, EXT_A, ...'abcdef'.split('').map(c => c.repeat(32))];
+    saveState(file, { ...st, trustedExtensions: ids });
+    const back = loadOrCreateState(file);
+    assert.equal(back.token, st.token);
+    assert.equal(back.trustedExtensions.length, 5);
+    assert(back.trustedExtensions.every(id => /^[a-p]{32}$/.test(id)));
+    assert(!back.trustedExtensions.includes('bad'));
+    const b2 = new Bridge({ token: back.token, trustedExtensions: back.trustedExtensions }); await b2.start();
+    try {
+      const silent = await rawPost(b2.info().url, '/v1/pair', { Origin: 'chrome-extension://' + back.trustedExtensions[0] });
+      assert.equal(silent.status, 200, 'trusted after restart without a handler prompt');
+    } finally { await b2.stop(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('connection survives a throttled background-tab gap: connected while a long-poll is open or within connectGraceMs of the last poll', () => {
+  const b = new Bridge();
+  assert.equal(b.connectGraceMs, 30_000);
+  assert.equal(b.isConnected(), false, 'never seen');
+  const now = 1_000_000;
+  b.lastSeen = now - 25_000;
+  assert.equal(b.isConnected(now), true, 'a 25s gap (Chrome timer throttling) is not a disconnect');
+  b.lastSeen = now - 31_000;
+  assert.equal(b.isConnected(now), false);
+  b.waiters.add({});
+  assert.equal(b.isConnected(now), true, 'an open long-poll always counts');
+  const tight = new Bridge({ connectGraceMs: 5000 });
+  tight.lastSeen = now - 6000;
+  assert.equal(tight.isConnected(now), false);
+});

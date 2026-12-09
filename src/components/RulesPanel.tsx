@@ -6,7 +6,7 @@ import './AgentPanel.css';
 const RULES_STATUS: Record<ProjectRules['status'], string> = {
   none: 'Chưa có thư mục .gps trong project.',
   trusted: 'Đã duyệt · đang được nạp cho agent ở mỗi phiên mới.',
-  review: 'CHƯA duyệt hoặc đã đổi bên ngoài Studio → KHÔNG được nạp cho agent cho tới khi bạn xem và duyệt.'
+  review: 'CHƯA duyệt hoặc đã đổi bên ngoài Amee → KHÔNG được nạp cho agent cho tới khi bạn xem và duyệt.'
 };
 
 function errText(err: unknown): string {

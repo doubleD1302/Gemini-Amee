@@ -1,0 +1,142 @@
+/* Hướng dẫn Amee — hộp thoại hai cột (mục lục trái, nội dung phải), theo biến của theme-amee.css. */
+.guide-overlay {
+  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px;
+  background: rgba(10, 10, 9, 0.62); backdrop-filter: blur(3px);
+  animation: guide-fade .16s var(--ease, ease-out);
+}
+.guide {
+  width: min(940px, 100%); height: min(640px, calc(100vh - 48px)); display: grid; grid-template-columns: 220px 1fr;
+  background: var(--bg-app); border-radius: var(--radius-l, 18px); overflow: hidden;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-medium);
+  animation: guide-rise .2s var(--ease, ease-out);
+}
+@keyframes guide-fade { from { opacity: 0; } }
+@keyframes guide-rise { from { opacity: 0; transform: translateY(6px) scale(.99); } }
+
+/* ---- Mục lục ---- */
+.guide-nav { display: flex; flex-direction: column; gap: 14px; padding: 18px 10px 14px; background: var(--bg-surface); border-right: 1px solid var(--border-subtle); min-height: 0; }
+.guide-brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 6px; }
+.guide-brand .guide-logo { width: 26px; height: 26px; flex: 0 0 auto; }
+.guide-brand div { display: flex; flex-direction: column; line-height: 1.2; }
+.guide-brand strong { font: 600 14px/1.2 var(--font-display); color: var(--text-main); }
+.guide-brand span { font-size: 11.5px; color: var(--text-dim); }
+.guide-nav nav { display: flex; flex-direction: column; gap: 2px; }
+.guide-nav nav button {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-s, 8px);
+  background: transparent; color: var(--text-muted); font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.guide-nav nav button svg { color: var(--text-dim); flex: 0 0 auto; }
+.guide-nav nav button:hover { background: var(--bg-surface-hover); color: var(--text-main); }
+.guide-nav nav button.on { background: var(--bg-surface-elevated); color: var(--text-main); }
+.guide-nav nav button.on svg { color: var(--accent); }
+.guide-nav nav button span { flex: 1; min-width: 0; }
+.guide-nav nav button em { font: 600 10.5px/16px var(--font-mono); font-style: normal; padding: 0 6px; border-radius: 999px; background: var(--bg-elev-3, rgba(255,255,255,.06)); color: var(--text-dim); }
+.guide-nav nav button em.ok { background: rgba(134, 195, 155, 0.14); color: var(--success); }
+.guide-conn { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12px; color: var(--text-dim); }
+.guide-conn i { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); flex: 0 0 auto; }
+.guide-conn.ok i { background: var(--success); }
+
+/* ---- Nội dung ---- */
+.guide-main { position: relative; overflow-y: auto; min-height: 0; }
+.guide-close {
+  position: absolute; top: 14px; right: 14px; z-index: 1; width: 30px; height: 30px; display: grid; place-items: center;
+  border: 0; border-radius: var(--radius-s, 8px); background: transparent; color: var(--text-dim); cursor: pointer;
+}
+.guide-close:hover { background: var(--bg-surface-hover); color: var(--text-main); }
+.guide-page { max-width: 620px; padding: 34px 40px 40px; }
+.guide-page h2 { margin: 0 0 8px; font: 600 21px/1.25 var(--font-display); letter-spacing: -0.012em; color: var(--text-main); }
+.guide-lead { margin: 0 0 26px; font-size: 14px; line-height: 1.65; color: var(--text-muted); }
+.guide-h3 { margin: 30px 0 12px; font: 600 12.5px/1.3 var(--font-sans); color: var(--text-dim); }
+.guide-p { margin: 0; font-size: 13.5px; line-height: 1.65; color: var(--text-muted); }
+.guide-note { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--text-dim); }
+.guide-note.mono { font-family: var(--font-mono); font-size: 11.5px; }
+.guide-page code, .guide-page kbd {
+  font-family: var(--font-mono); font-size: .86em; padding: 1px 5px; border-radius: 5px;
+  background: rgba(240, 236, 226, 0.07); color: var(--text-main);
+}
+.guide-page kbd { border: 1px solid var(--border-medium); border-bottom-width: 2px; background: var(--bg-surface-elevated); padding: 1px 6px; }
+.guide-page b { color: var(--text-main); font-weight: 600; }
+
+/* Các bước đánh số, nối bằng một đường dọc */
+.guide-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.guide-step { position: relative; display: grid; grid-template-columns: 28px 1fr; gap: 14px; padding-bottom: 22px; }
+.guide-step:last-child { padding-bottom: 0; }
+.guide-step:not(:last-child)::before { content: ''; position: absolute; left: 13.5px; top: 30px; bottom: 4px; width: 1px; background: var(--border-medium); }
+.guide-step-n {
+  width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%;
+  font: 600 12.5px/1 var(--font-mono); color: var(--text-muted); background: var(--bg-surface-elevated); box-shadow: inset 0 0 0 1px var(--border-medium);
+}
+.guide-step.done .guide-step-n { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.guide-step-body { padding-top: 4px; min-width: 0; }
+.guide-step-body strong { display: block; font-size: 14px; font-weight: 600; color: var(--text-main); margin-bottom: 4px; }
+.guide-step.done .guide-step-body strong { color: var(--text-muted); }
+.guide-step-body p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-muted); }
+.guide-step-action { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Nút */
+.g-btn {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: var(--radius-s, 8px);
+  border: 1px solid transparent; background: var(--accent); color: var(--accent-ink); font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.g-btn:hover { background: var(--accent-strong); }
+.g-btn.ghost { background: transparent; border-color: var(--border-medium); color: var(--text-main); font-weight: 500; }
+.g-btn.ghost:hover { background: var(--bg-surface-hover); border-color: var(--border-strong); }
+.g-code {
+  display: inline-flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px 0 4px; border-radius: var(--radius-s, 8px);
+  border: 1px solid var(--border-medium); background: var(--bg-surface-elevated); color: var(--text-dim); cursor: pointer;
+}
+.g-code code { background: none !important; font-size: 12.5px !important; }
+.g-code:hover { border-color: var(--border-strong); color: var(--text-main); }
+.g-link { display: block; margin-top: 6px; border: 0; background: none; padding: 0; color: var(--accent); font-size: 12.5px; cursor: pointer; }
+.g-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Chọn trình duyệt */
+.guide-seg { display: inline-flex; gap: 2px; padding: 3px; margin-bottom: 24px; border-radius: 10px; background: rgba(0, 0, 0, 0.2); }
+.guide-seg button { border: 0; background: transparent; color: var(--text-dim); padding: 6px 14px; border-radius: 7px; font-size: 13px; cursor: pointer; }
+.guide-seg button:hover { color: var(--text-main); }
+.guide-seg button.on { background: var(--bg-elev-3, #353431); color: var(--text-main); box-shadow: var(--shadow-card); }
+
+/* Câu hỏi thử */
+.guide-try { display: flex; flex-direction: column; gap: 6px; }
+.guide-try button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-radius: var(--radius-m, 12px);
+  border: 1px solid var(--border-subtle); background: transparent; color: var(--text-muted); font-size: 13.5px; text-align: left; cursor: pointer;
+}
+.guide-try button svg { color: var(--text-dim); flex: 0 0 auto; transition: transform .15s var(--ease, ease); }
+.guide-try button:hover:not(:disabled) { background: var(--bg-surface-elevated); border-color: var(--border-medium); color: var(--text-main); }
+.guide-try button:hover:not(:disabled) svg { color: var(--accent); transform: translateX(2px); }
+.guide-try button:disabled { opacity: .5; cursor: default; }
+
+/* Hỏi–đáp / định nghĩa */
+.guide-faq { margin: 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-m, 12px); overflow: hidden; }
+.guide-faq > div { display: grid; grid-template-columns: 170px 1fr; gap: 16px; padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); }
+.guide-faq > div:last-child { border-bottom: 0; }
+.guide-faq dt { font-size: 13px; font-weight: 600; color: var(--text-main); }
+.guide-faq dd { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
+
+/* Thẻ chế độ */
+.guide-cards { display: grid; gap: 10px; }
+.guide-card { padding: 14px 16px; border: 1px solid var(--border-subtle); border-radius: var(--radius-m, 12px); background: var(--bg-surface-elevated); }
+.guide-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; color: var(--accent); }
+.guide-card-head strong { color: var(--text-main); font-size: 14px; }
+.guide-card-head span { margin-left: auto; font: 500 11px/1 var(--font-mono); color: var(--text-dim); }
+.guide-card p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-muted); }
+
+/* Phím tắt */
+.guide-keys { width: 100%; border-collapse: collapse; }
+.guide-keys td { padding: 9px 0; border-bottom: 1px solid var(--border-subtle); font-size: 13.5px; color: var(--text-muted); vertical-align: middle; }
+.guide-keys td:first-child { width: 150px; white-space: nowrap; }
+.guide-keys td i { font-style: normal; color: var(--text-dim); margin: 0 4px; font-size: 12px; }
+.guide-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+.guide-list li { font-size: 13.5px; line-height: 1.6; color: var(--text-muted); }
+.guide-list li::marker { color: var(--text-dim); }
+
+@media (max-width: 720px) {
+  .guide { grid-template-columns: 1fr; grid-template-rows: auto 1fr; height: calc(100vh - 32px); }
+  .guide-nav { flex-direction: row; overflow-x: auto; padding: 10px; border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .guide-nav nav { flex-direction: row; }
+  .guide-nav nav button { white-space: nowrap; }
+  .guide-brand, .guide-conn { display: none; }
+  .guide-page { padding: 26px 22px 30px; }
+  .guide-faq > div { grid-template-columns: 1fr; gap: 4px; }
+}

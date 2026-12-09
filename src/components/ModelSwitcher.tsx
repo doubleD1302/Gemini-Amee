@@ -334,7 +334,7 @@ export function ModelSyncCard({
         <b>{connected ? (modelState.current || 'Chưa đọc (mở tab /app)') : 'Chưa kết nối'}</b>
       </div>
       <div className="ms-bridge-meta">
-        <span>Cấu hình Studio:</span>
+        <span>Cấu hình Amee:</span>
         <b>{modelState.desired ? friendlyModelLabel(modelState.desired) : friendlyModelLabel(selectedModel)}</b>
       </div>
       {modelState.available.length > 0 && (

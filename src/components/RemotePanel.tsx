@@ -103,7 +103,7 @@ export function RemotePanel() {
             </div>
           )}
           <small className="agent-rules-note">
-            Ai có link/mã này trong cùng mạng đều điều khiển được Studio, kể cả duyệt lệnh. Kết nối là HTTP trong mạng LAN (không mã hoá): chỉ dùng ở mạng tin cậy, đừng bật ở Wi-Fi công cộng; nghi lộ mã thì bấm Đổi mã. Lần đầu bật, Windows có thể hỏi cho phép ứng dụng qua tường lửa (chọn mạng Riêng tư).
+            Ai có link/mã này trong cùng mạng đều điều khiển được Amee, kể cả duyệt lệnh. Kết nối là HTTP trong mạng LAN (không mã hoá): chỉ dùng ở mạng tin cậy, đừng bật ở Wi-Fi công cộng; nghi lộ mã thì bấm Đổi mã. Lần đầu bật, Windows có thể hỏi cho phép ứng dụng qua tường lửa (chọn mạng Riêng tư).
           </small>
         </>
       )}

@@ -4,14 +4,15 @@
  * Lưu NGOÀI project (userData/settings.json), ghi nguyên tử; mọi giá trị đọc từ đĩa hoặc từ giao diện đều bị kẹp vào khoảng an toàn.
  * Không có cài đặt nào làm yếu bất biến an toàn (không có tuỳ chọn tự duyệt lệnh, tắt duyệt, v.v.).
  *
- * Áp dụng ngay: maxTurns, contextBudgetChars, contextFiles, contextChars.
+ * Áp dụng ngay: maxTurns, contextBudgetTokens, contextFiles, contextChars.
+ * Ngân sách ngữ cảnh tính bằng TOKEN (ước lượng ~3,5 ký tự/token, khớp ContextMeter); bản cũ lưu `contextBudgetChars` được tự chuyển đổi.
  * Áp dụng khi mở lại ứng dụng: bridgePort (cần ghép nối lại extension), checkpointDir.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 
 const DEFAULTS = Object.freeze({
-  maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '',
+  maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '',
   // Agent tự áp dụng thao tác TẠO/SỬA FILE (luôn có checkpoint hoàn tác). Người dùng chọn bật mặc định (2026-12-09).
   // KHÔNG ảnh hưởng lệnh terminal/tiến trình/git commit/xem trước: các tool `exec` luôn cần duyệt.
   autoApplyEdits: true,
@@ -22,8 +23,11 @@ const DEFAULTS = Object.freeze({
 });
 const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'remoteEnabled']);
 const RANGES = Object.freeze({
-  maxTurns: [5, 100], contextBudgetChars: [20000, 2000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535], remotePort: [1025, 65535]
+  maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535], remotePort: [1025, 65535]
 });
+const CHARS_PER_TOKEN = 3.5;   // phải khớp desktop/context.cjs
+/** Ngân sách ký tự cho ContextMeter từ cài đặt token. */
+function budgetCharsFromSettings(s) { return Math.round(s.contextBudgetTokens * CHARS_PER_TOKEN); }
 const RESTART_KEYS = Object.freeze(['bridgePort', 'checkpointDir']);
 const MAX_FILE_BYTES = 64 * 1024;
 
@@ -65,7 +69,9 @@ function validateCheckpointDir(dir, projectRoot) {
 
 /** Chuẩn hoá một object cài đặt thô (không kiểm tra thư mục checkpoint trên đĩa; việc đó làm ở set()/khởi động). */
 function sanitize(raw) {
-  const r = raw && typeof raw === 'object' ? raw : {};
+  const r0 = raw && typeof raw === 'object' ? raw : {};
+  // Di trú: bản cũ lưu ngân sách bằng KÝ TỰ (contextBudgetChars) → đổi sang token.
+  const r = r0.contextBudgetTokens === undefined && typeof r0.contextBudgetChars === 'number' ? { ...r0, contextBudgetTokens: Math.round(r0.contextBudgetChars / CHARS_PER_TOKEN) } : r0;
   const out = {};
   for (const k of Object.keys(RANGES)) out[k] = clampInt(r[k], RANGES[k], DEFAULTS[k]);
   out.checkpointDir = typeof r.checkpointDir === 'string' && r.checkpointDir.length <= 500 && !r.checkpointDir.includes('\0') ? r.checkpointDir.trim() : '';
@@ -118,7 +124,7 @@ class SettingsStore {
 }
 
 const LABELS = {
-  maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetChars: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (ký tự)', contextFiles: 'Số file tối đa gửi kèm',
+  maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetTokens: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (token)', contextFiles: 'Số file tối đa gửi kèm',
   contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint',
   autoApplyEdits: 'Agent tự ghi/tạo/xoá file (có hoàn tác)',
   autoRunCommands: 'Toàn quyền: Agent tự chạy lệnh terminal (lệnh nguy hiểm vẫn hỏi)',
@@ -126,4 +132,4 @@ const LABELS = {
   remotePort: 'Cổng điều khiển từ xa'
 };
 
-module.exports = { SettingsStore, DEFAULTS, RANGES, RESTART_KEYS, LABELS, BOOL_KEYS, sanitize, validateCheckpointDir, clampInt };
+module.exports = { SettingsStore, budgetCharsFromSettings, DEFAULTS, RANGES, RESTART_KEYS, LABELS, BOOL_KEYS, sanitize, validateCheckpointDir, clampInt };

@@ -29,7 +29,7 @@ const agentState: AgentState = {
   ] },
   attachments: [{ id: 'a1', name: 'loi-dang-nhap.png', kind: 'image', size: 182000 }],
   policy: { autoEdits: false, autoExec: true },
-  context: { chars: 96000, tokens: 27428, budgetChars: 240000, budgetTokens: 68572, ratio: 0.4, chatIndex: 1, rotations: 0, turnsInChat: 3, rotateRequested: false },
+  context: { chars: 96000, tokens: 27428, budgetChars: 240000, budgetTokens: 68572, ratio: 0.4, chatIndex: 1, rotations: 0, turnsInChat: 3, rotateRequested: false, charsPerToken: 3.5, parts: { system: 9200, toolDefs: 14800, tree: 3400, rules: 1200, user: 600, attachments: 0, tools: 52300, recap: 0, assistant: 13900, other: 600 } },
   steps: [
     { id: 's1', at: 1, type: 'info', text: 'Mục tiêu: Sửa lỗi đăng nhập khi mật khẩu rỗng rồi chạy test' },
     { id: 's2', at: 2, type: 'assistant', text: 'Mình sẽ đọc file đăng nhập trước, rồi thêm kiểm tra **mật khẩu rỗng**.' },
@@ -44,7 +44,16 @@ const agent = new Proxy({ state: async () => agentState, previous: async () => n
   get: (t, k: string) => (k in t ? t[k] : async () => agentState)
 });
 // Giả lập job chat: trả lời được stream dần qua onJob để xem giao diện streaming trong trình duyệt.
-type MockJob = { id: string; question: string; included: string[]; status: string; answer?: string };
+type MockFile = { id: string; name: string; mime: string; size: number; kind: 'image' | 'video' | 'audio' | 'file' };
+type MockJob = { id: string; question: string; included: string[]; status: string; answer?: string; files?: MockFile[]; tool?: string };
+// Ảnh giả (SVG) cho công cụ "Tạo hình ảnh" — chỉ để xem trình xem ảnh/lưới trong trình duyệt.
+const mockSvg = (hue: number, label: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},55%,62%)"/><stop offset="1" stop-color="hsl(${hue + 40},45%,30%)"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#g)"/><circle cx="512" cy="470" r="210" fill="rgba(255,255,255,.18)"/><text x="512" y="860" font-family="Segoe UI, sans-serif" font-size="64" fill="#fff" text-anchor="middle">${label}</text></svg>`;
+const mockBlobs: Record<string, { mime: string; data: string }> = {};
+function mockFile(kind: MockFile['kind'], name: string, mime: string, data: string): MockFile {
+  const id = Math.random().toString(16).slice(2, 10).padEnd(16, '0');
+  mockBlobs[id] = { mime, data };
+  return { id, name, mime, size: data.length, kind };
+}
 const jobListeners = new Set<(job: MockJob) => void>();
 let mockJobSeq = 0;
 const MOCK_ANSWER = '## Kiến trúc (dữ liệu giả)\n\nĐây là **câu trả lời giả lập** từ `mockStudio.ts` để xem giao diện.\n\n- `src/App.tsx` – giao diện chính\n- `src/auth/login.ts` – đăng nhập\n\n```ts\nexport async function loginUser(name: string) {\n  return createSession(name);\n}\n```\n';
@@ -54,7 +63,12 @@ function simulateJob(job: MockJob) {
   setTimeout(() => emit({ status: 'sent', answer: 'Đã gửi prompt. Đang chờ Gemini phản hồi…' }), 200);
   const timer = setInterval(() => {
     i = Math.min(MOCK_ANSWER.length, i + 40);
-    if (i >= MOCK_ANSWER.length) { clearInterval(timer); emit({ status: 'final', answer: MOCK_ANSWER }); }
+    if (i >= MOCK_ANSWER.length) {
+      clearInterval(timer);
+      if (job.tool === 'image') emit({ status: 'final', answer: 'Đây là 2 phương án hình ảnh (dữ liệu giả).', files: [mockFile('image', 'gemini-image.svg', 'image/svg+xml', mockSvg(250, 'Amee · phương án 1')), mockFile('image', 'gemini-image-2.svg', 'image/svg+xml', mockSvg(20, 'Amee · phương án 2'))] });
+      else if (job.tool === 'canvas') emit({ status: 'final', answer: 'Đã tạo tài liệu (dữ liệu giả).', files: [mockFile('file', 'Bao-cao-du-an.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'PK')], });
+      else emit({ status: 'final', answer: MOCK_ANSWER });
+    }
     else emit({ status: 'streaming', answer: MOCK_ANSWER.slice(0, i) });
   }, 120);
 }
@@ -143,12 +157,17 @@ function remoteEmit() { for (const fn of remoteListeners) fn({ ...remoteInfo });
 const handlers: Record<string, unknown> = {
   cli,
   prepare: async (question: string) => ({ prompt: `[prompt giả] ${question}`, included: ['package.json', 'src/App.tsx'], totalFiles: files.length, truncated: false, characters: 1200 }),
-  send: async (question: string) => {
-    const job: MockJob = { id: `mock-${Date.now().toString(36)}-${++mockJobSeq}`, question, included: ['package.json', 'src/App.tsx'], status: 'queued' };
+  send: async (question: string, _p?: string, _f?: boolean, opts?: { tool?: string }) => {
+    const job: MockJob = { id: `mock-${Date.now().toString(36)}-${++mockJobSeq}`, question, included: ['package.json', 'src/App.tsx'], status: 'queued', tool: opts?.tool || '' };
     simulateJob(job);
     return { ...job };
   },
   onJob: (fn: (job: MockJob) => void) => { jobListeners.add(fn); return () => jobListeners.delete(fn); },
+  received: {
+    read: async (id: string) => { const b = mockBlobs[id]; if (!b) throw new Error('Không tìm thấy tệp (giả).'); const data = new TextEncoder().encode(b.data); return { id, name: id, mime: b.mime, kind: 'image', size: data.length, data }; },
+    open: async () => true, reveal: async () => true, save: async () => 'C:/Users/demo/Downloads/gemini-image.svg'
+  },
+  uploadSource: async () => ({ ok: true, id: 'ua_1' }),
   init: async () => ({ workspace: { name: 'demo-app', root: 'C:/demo-app', files, skipped: 3, truncated: false }, connection: { url: 'http://127.0.0.1:47821', connected: true, appVersion: '0.3.0', protocol: 2, extension: { status: 'ok', version: '0.5.0', protocol: 2 } } }),
   chooseFolder: async () => null,
   readFile: async (p: string) => ({ path: p, content: content[p] || `// ${p}\nexport {};\n`, size: 200 }),
@@ -174,7 +193,7 @@ const handlers: Record<string, unknown> = {
     scan: async () => emitModel(),
     onChange: (fn: (st: unknown) => void) => { modelListeners.add(fn); return () => modelListeners.delete(fn); }
   },
-  settings: { get: async () => ({ settings: { maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true, remoteEnabled: false, remotePort: 47823 }, defaults: { maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '' }, ranges: { maxTurns: [5, 100], contextBudgetChars: [20000, 2000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] }, labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetChars: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (ký tự)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' }, restartKeys: ['bridgePort', 'checkpointDir'], version: '0.3.0', checkpointDirInUse: 'C:/Users/demo/AppData/Roaming/gps/checkpoints' }),
+  settings: { get: async () => ({ settings: { maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true, remoteEnabled: false, remotePort: 47823 }, defaults: { maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '' }, ranges: { maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] }, labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetTokens: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (token)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' }, restartKeys: ['bridgePort', 'checkpointDir'], version: '0.3.0', checkpointDirInUse: 'C:/Users/demo/AppData/Roaming/gps/checkpoints' }),
     set: async (patch: Record<string, unknown>) => {
       if ('remoteEnabled' in patch) { remoteInfo.enabled = remoteInfo.running = patch.remoteEnabled === true; remoteEmit(); }
       return (handlers.settings as { get: () => Promise<unknown> }).get();

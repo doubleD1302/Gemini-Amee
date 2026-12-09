@@ -6,7 +6,7 @@ const { Notifier } = require('./notify.cjs');
 const workspace = require('./workspace.cjs');
 const tools = require('./tools.cjs');
 const { Bridge, loadOrCreateState, saveState } = require('./bridge.cjs');
-const { SettingsStore, DEFAULTS: SETTING_DEFAULTS, RANGES: SETTING_RANGES, RESTART_KEYS, LABELS: SETTING_LABELS, validateCheckpointDir } = require('./settings.cjs');
+const { SettingsStore, budgetCharsFromSettings, DEFAULTS: SETTING_DEFAULTS, RANGES: SETTING_RANGES, RESTART_KEYS, LABELS: SETTING_LABELS, validateCheckpointDir } = require('./settings.cjs');
 const { checkForUpdate, safeReleaseUrl, RELEASES_URL } = require('./update-check.cjs');
 const APP_VERSION = require('../package.json').version;
 const { CheckpointStore } = require('./checkpoints.cjs');
@@ -19,8 +19,11 @@ const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
 const { CliProfileStore } = require('./cli-profiles.cjs');
 const { CliService } = require('./cli-runner.cjs');
+const attachmentsLib = require('./attachments.cjs');
+const { ReceivedStore } = require('./received.cjs');
 const { RemoteServer, loadOrCreateToken, saveToken, newToken, lanAddresses, liteAgent } = require('./remote.cjs');
 let cliProfiles = null;
+let received = null;          // tệp Gemini tạo ra (userData/received, NGOÀI dự án)
 let cli = null;
 let remote = null;            // điều khiển từ điện thoại (LAN); chỉ chạy khi bật trong Cài đặt
 let remoteTokenFile = '';
@@ -39,7 +42,7 @@ function remoteController() {
   const needAgent = sid => { const r = runners.get(sid); if (!r) throw new Error('Không có phiên Agent này.'); return r; };
   return {
     state: async () => ({
-      app: 'Gemini Project Studio', version: APP_VERSION,
+      app: 'Amee', version: APP_VERSION,
       workspace: currentRoot ? { name: path.basename(currentRoot) } : null,
       agents: listSessions(),
       cli: { sessions: [...cli.sessions.values()].map(x => ({ id: x.id, status: x.state.status, kind: x.state.kind, title: (x.state.items.find(i => i.role === 'user') || {}).text || '' })), profiles: cliProfiles.list().map(p => ({ id: p.id, kind: p.kind, name: p.name, loggedIn: p.loggedIn, defaults: p.defaults })) },
@@ -125,7 +128,7 @@ function applyLiveSettings(s) {
   workspace.configureContext({ files: s.contextFiles, chars: s.contextChars });
   applyRemoteSettings(s).catch(() => {});
   for (const r of runners.values()) {
-    r.setLimits({ maxTurns: s.maxTurns, contextBudgetChars: s.contextBudgetChars });
+    r.setLimits({ maxTurns: s.maxTurns, contextBudgetChars: budgetCharsFromSettings(s) });
     if (typeof s.autoApplyEdits === 'boolean' && r.defaultAutoEdits !== s.autoApplyEdits) r.setDefaultAutoEdits(s.autoApplyEdits);
     if (typeof s.autoRunCommands === 'boolean' && r.defaultAutoExec !== s.autoRunCommands) r.setDefaultAutoExec(s.autoRunCommands);
   }
@@ -136,7 +139,7 @@ function settingsPayload(extra = {}) {
 function makeRunner(slot) {
   const sid = slot || 'main';
   const cfg = settingsStore ? settingsStore.get() : SETTING_DEFAULTS;
-  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: cfg.contextBudgetChars, bridge, workspace, tools, checkpoints, getRoot: () => currentRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
+  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), bridge, workspace, tools, checkpoints, getRoot: () => currentRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
   let lastStatus = '';
   let lastPendingIds = '';
   r.on('state', snapshot => {
@@ -180,7 +183,7 @@ function createWindow() {
   const iconPath = path.join(__dirname, '../public/icon128.png');
   mainWindow = new BrowserWindow({
     width: 1480, height: 920, minWidth: 960, minHeight: 640,
-    backgroundColor: '#090d16', title: 'Gemini Project Studio',
+    backgroundColor: '#1f1e1d', title: 'Amee',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     show: false,
     webPreferences: {
@@ -220,7 +223,28 @@ app.whenReady().then(async () => {
   const stateFile = path.join(userData, 'bridge-state.json');
   const state = loadOrCreateState(stateFile);
   if (settings.bridgePort !== state.port) { state.port = settings.bridgePort; try { saveState(stateFile, state); } catch { /* vẫn chạy với cổng này */ } }
-  bridge = new Bridge({ token: state.token, port: state.port });
+  bridge = new Bridge({ token: state.token, port: state.port, trustedExtensions: state.trustedExtensions });
+  // Ghép nối tự động: extension chưa có token xin kết nối → hỏi người dùng bằng hộp thoại hệ thống (không tự cho phép).
+  bridge.onPairRequest = async ({ extensionId, version }) => {
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    if (win) { try { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } catch { /* vẫn hỏi dù không đưa được cửa sổ lên trước */ } }
+    const opts = {
+      type: 'question', buttons: ['Cho phép', 'Từ chối'], defaultId: 1, cancelId: 1, noLink: true,
+      title: 'Ghép nối extension',
+      message: 'Một extension trình duyệt muốn kết nối với Amee',
+      detail: `ID extension: ${extensionId}${version ? ` · phiên bản ${version}` : ''}\n\nChỉ bấm "Cho phép" nếu bạn vừa cài hoặc tải lại extension "Amee Bridge". Extension được phép sẽ nhận prompt từ Amee, gửi sang Gemini Web và trả câu trả lời về đây.`
+    };
+    const choice = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+    return choice.response === 0;
+  };
+  bridge.on('pair-trusted', list => {
+    state.trustedExtensions = list;
+    try { saveState(stateFile, state); } catch { /* vẫn chạy; lần sau extension phải xin lại */ }
+  });
+  // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): kiểm tra loại bằng magic bytes, lưu ngoài dự án; giao diện chỉ thấy metadata.
+  received = new ReceivedStore(path.join(userData, 'received'));
+  bridge.onReceiveFile = ({ name, data }) => received.save({ name, data });
+  bridge.on('ui', ev => send('studio:ui', ev));
   await bridge.start();
   defaultCheckpointDir = path.join(userData, 'checkpoints');
   let cpDir = defaultCheckpointDir;
@@ -233,7 +257,7 @@ app.whenReady().then(async () => {
   sessionStore = new SessionStore(path.join(userData, 'sessions'));
   // CLI (Codex / Antigravity): profile lưu ở userData; mỗi profile một thư mục đăng nhập riêng trong thư mục người dùng.
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
-  cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot });
+  cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, attachDir: path.join(app.getPath('userData'), 'cli-attachments') });
   cli.emitNew = s => {
     s.on('state', st => { send('studio:cli', st); if (remote) remote.broadcast('cli', st); });
     s.on('finished', info => {
@@ -260,7 +284,7 @@ app.whenReady().then(async () => {
         try {
           const ctx = workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, isFollowUp: false, priorMessages: meta.priorMessages });
           lastChatUrl = null; chatActive = false;
-          bridge.requeue(job.id, { prompt: ctx.prompt, newChat: true });
+          bridge.requeue(job.id, { prompt: ctx.prompt + (meta.attText || ''), newChat: true });
           return;
         } catch { /* rơi xuống: báo lỗi như bình thường */ }
       }
@@ -271,7 +295,7 @@ app.whenReady().then(async () => {
   });
   bridge.on('heartbeat', notifyStatus);
   bridge.on('model', state => send('studio:model', state));
-  // Trình duyệt chỉ được ĐỀ XUẤT ghi file; người dùng duyệt (kèm diff) trong Studio.
+  // Trình duyệt chỉ được ĐỀ XUẤT ghi file; người dùng duyệt (kèm diff) trong Amee.
   bridge.onProposeWrite = (relPath, content) => runner.proposeExternalWrite(relPath, content);
   bridge.onGetWorkspace = async () => currentIndex();
   ipcMain.handle('studio:init', () => ({ workspace: currentIndex(), connection: publicBridgeInfo() }));
@@ -309,9 +333,17 @@ app.whenReady().then(async () => {
     return { path: res.path, size: res.size, backup: null, checkpoint: cp.id };
   });
   ipcMain.handle('studio:search', (_event, query) => workspace.grepProject(requireWorkspace(), String(query).slice(0,200)));
+  // Tạo ảnh/video/nhạc (công cụ Gemini): chỉ gửi đúng câu mô tả, không kèm mã nguồn dự án.
+  const isMediaTool = opts => !!(opts && ['image', 'video', 'music'].includes(opts.tool));
   ipcMain.handle('studio:prepare', (_event, question, activePath='', isFollowUp=false, opts=null) => {
     const priorMessages = opts && Array.isArray(opts.priorMessages) ? opts.priorMessages : undefined;
-    return workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp, priorMessages });
+    const ctx = isMediaTool(opts)
+      ? { prompt: String(question), included: [], pinned: [], totalFiles: 0, truncated: false, characters: String(question).length }
+      : workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp, priorMessages });
+    // Tệp văn bản đính kèm nằm trong prompt (để sao chép thủ công cũng có); ảnh chỉ đi qua extension.
+    const list = attachmentsLib.normalizeList(opts && opts.attachments);
+    const extra = attachmentsLib.renderTextSection(list);
+    return extra ? { ...ctx, prompt: ctx.prompt + extra, characters: ctx.characters + extra.length } : ctx;
   });
   ipcMain.handle('studio:send', (_event, question, activePath='', isFollowUp=false, opts=null) => {
     const sessionId = opts && typeof opts.sessionId === 'string' ? opts.sessionId : null;
@@ -325,11 +357,34 @@ app.whenReady().then(async () => {
     // Mở lại lịch sử cũ sau khi khởi động lại app → Gemini chưa có snapshot → gửi lại đầy đủ trong chat mới.
     const followUp = !!isFollowUp && chatActive;
     if (!followUp) { lastChatUrl = null; chatActive = false; }
-    const context = workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp: followUp, priorMessages: followUp ? undefined : priorMessages });
-    const queued = bridge.enqueue(String(question), context.prompt, context.included, { kind: 'chat', newChat: !followUp, expectConversation: followUp ? lastChatUrl : null });
-    chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, retried: false });
-    return { ...queued, characters: context.characters };
+    const list = attachmentsLib.normalizeList(opts && opts.attachments);   // kiểm tra TRƯỚC khi xếp hàng
+    const attText = attachmentsLib.renderTextSection(list);
+    const images = attachmentsLib.imagePayload(list);
+    const context = isMediaTool(opts)
+      ? { prompt: String(question), included: [], characters: String(question).length }
+      : workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp: followUp, priorMessages: followUp ? undefined : priorMessages });
+    const queued = bridge.enqueue(String(question), context.prompt + attText, context.included, { kind: 'chat', newChat: !followUp, expectConversation: followUp ? lastChatUrl : null, attachments: images, tool: opts && opts.tool, personal: opts && typeof opts.personal === 'boolean' ? opts.personal : undefined });
+    chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, attText, retried: false });
+    return { ...queued, characters: context.characters + attText.length, attachmentCount: list.length };
   });
+  // ---- Tệp nhận từ Gemini: chỉ theo id đã kiểm tra (ReceivedStore.get), không nhận đường dẫn từ giao diện ----
+  const receivedOrThrow = id => { const meta = received && received.get(String(id || '')); if (!meta) throw new Error('Không tìm thấy tệp (có thể đã bị xoá).'); return meta; };
+  ipcMain.handle('received:read', (_event, id) => {
+    const r = received && received.read(String(id || ''));
+    if (!r) throw new Error('Không tìm thấy tệp (có thể đã bị xoá).');
+    return { id: r.id, name: r.name, mime: r.mime, kind: r.kind, size: r.size, data: new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength) };
+  });
+  ipcMain.handle('received:open', async (_event, id) => { const err = await shell.openPath(receivedOrThrow(id).path); if (err) throw new Error(err); return true; });
+  ipcMain.handle('received:reveal', (_event, id) => { shell.showItemInFolder(receivedOrThrow(id).path); return true; });
+  ipcMain.handle('received:save', async (_event, id) => {
+    const meta = receivedOrThrow(id);
+    const res = await dialog.showSaveDialog(mainWindow, { title: 'Lưu tệp từ Gemini', defaultPath: path.join(app.getPath('downloads'), meta.name) });
+    if (res.canceled || !res.filePath) return null;
+    fs.copyFileSync(meta.path, res.filePath);
+    return res.filePath;
+  });
+  // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini (người dùng chọn tệp ở đó).
+  ipcMain.handle('gemini:upload-source', (_event, target) => bridge.requestUiAction('upload', String(target || '')));
   ipcMain.handle('studio:cancel', (_event, id) => {
     chatJobs.delete(String(id || ''));
     return bridge.cancel(String(id || ''));
@@ -440,7 +495,7 @@ app.whenReady().then(async () => {
     const choice = await dialog.showMessageBox(mainWindow, {
       type: 'question', buttons: ['Tạo commit', 'Huỷ'], defaultId: 1, cancelId: 1, noLink: true, title: 'Xác nhận commit git',
       message: `Tạo commit trên nhánh "${plan.branch}"?`,
-      detail: [plan.message.split('\n')[0], '', ...list.slice(0, 20), list.length > 20 ? `… +${list.length - 20} file` : '', '', `Git hook: ${hooks ? 'BẬT (chạy mã của repo)' : 'tắt'} · Studio không push.`].filter((x, k, a) => !(x === '' && a[k - 1] === '')).join('\n')
+      detail: [plan.message.split('\n')[0], '', ...list.slice(0, 20), list.length > 20 ? `… +${list.length - 20} file` : '', '', `Git hook: ${hooks ? 'BẬT (chạy mã của repo)' : 'tắt'} · Amee không push.`].filter((x, k, a) => !(x === '' && a[k - 1] === '')).join('\n')
     });
     if (!choice || choice.response !== 0) throw new Error('Đã huỷ commit.');
     return git.commit(root, { message: r.message, paths: r.paths.map(String), hooks });
@@ -512,7 +567,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('cli:send', (_event, sid, prompt, opts) => {
     requireWorkspace();
     const o = opts && typeof opts === 'object' ? opts : {};
-    return cli.session(sid).send(String(prompt == null ? '' : prompt), { profileId: String(o.profileId || ''), model: String(o.model || ''), effort: String(o.effort || ''), speed: o.speed === true, newThread: o.newThread === true });
+    return cli.session(sid).send(String(prompt == null ? '' : prompt), { profileId: String(o.profileId || ''), model: String(o.model || ''), effort: String(o.effort || ''), speed: o.speed === true, newThread: o.newThread === true, attachments: Array.isArray(o.attachments) ? o.attachments : undefined });
   });
   ipcMain.handle('cli:cancel', (_event, sid) => cli.session(sid).cancel());
   ipcMain.handle('cli:reset', (_event, sid) => cli.session(sid).reset());

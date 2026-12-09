@@ -11,6 +11,7 @@ import { RulesPanel } from './RulesPanel';
 import { GitPanel } from './GitPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { PreviewPanel } from './PreviewPanel';
+import { ContextUsagePanel, contextRows } from './ContextUsage';
 import './AgentPanel.css';
 
 const EMPTY: AgentState = {
@@ -60,20 +61,25 @@ function summarizeLiveStream(raw: string): { prose: string; tools: string[] } {
   return { prose: proseLines.join('\n').trim(), tools };
 }
 
-/** Ước lượng ngữ cảnh đã dùng trong cuộc trò chuyện Gemini hiện tại (không phải số token thật). */
+/** Ước lượng ngữ cảnh đã dùng trong cuộc trò chuyện Gemini hiện tại (không phải số token thật). Bấm để xem phân bổ. */
 function ContextMeterBar({ context: c, canRotate, onRotate }: { context: AgentState['context']; canRotate: boolean; onRotate: () => void }) {
-  const pct = Math.round(c.ratio * 100);
-  const level = c.ratio >= 0.85 ? 'high' : c.ratio >= 0.6 ? 'mid' : 'low';
+  const [open, setOpen] = useState(false);
+  const { rows, usedRatio } = contextRows(c);
+  const pct = Math.round(usedRatio * 100);
   return (
-    <div className="agent-context" title={`Ước lượng thô (~3,5 ký tự/token). Khi gần tới ngân sách ${fmt(c.budgetChars)} ký tự, Agent tự mở chat Gemini mới kèm bản tóm tắt tiến độ.`}>
-      <div className="agent-context-line">
-        <span>Ngữ cảnh chat #{c.chatIndex}: ~{fmt(c.tokens)} token ({fmt(c.chars)} ký tự) · {pct}% ngân sách ước lượng</span>
-        {c.rotations > 0 && <span className="agent-context-rot">đã chuyển chat {c.rotations} lần</span>}
-        <button className="agent-link" disabled={!canRotate || c.rotateRequested} onClick={onRotate} title="Lần gửi kế tiếp sẽ mở chat Gemini mới kèm bản tóm tắt">
-          {c.rotateRequested ? 'Sẽ mở chat mới ở lượt sau ✓' : 'Chat mới ở lượt sau'}
-        </button>
-      </div>
-      <div className="agent-context-bar"><div className={`agent-context-fill ${level}`} style={{ width: `${Math.max(2, pct)}%` }} /></div>
+    <div className="agent-context">
+      <button type="button" className="agent-context-toggle" onClick={() => setOpen(o => !o)} aria-expanded={open} title="Xem phân bổ ngữ cảnh của chat Gemini hiện tại">
+        <span className="agent-context-line">
+          <span>Ngữ cảnh chat #{c.chatIndex}: ~{fmt(c.tokens)} token · {pct}% ngân sách</span>
+          {c.rotations > 0 && <span className="agent-context-rot">đã chuyển chat {c.rotations} lần</span>}
+          {c.rotateRequested && <span className="agent-context-rot">mở chat mới ở lượt sau</span>}
+          <span className="agent-context-more">{open ? 'Thu gọn' : 'Chi tiết'}</span>
+        </span>
+        <span className="agent-context-bar ctx-bar">
+          {rows.map(r => <span key={r.key} className="ctx-seg" style={{ width: `${Math.min(100, r.ratio * 100)}%`, background: r.color }} />)}
+        </span>
+      </button>
+      {open && <div className="agent-context-detail"><ContextUsagePanel context={c} canRotate={canRotate} onRotate={onRotate} /></div>}
     </div>
   );
 }
@@ -228,8 +234,8 @@ function OpenInEditorButton({ rel, line }: { rel: string; line?: number }) {
   return (
     <div className="agent-editor-links">
       {prefs.previewInStudio && (
-        <button className="agent-link" title={`Xem ${rel} tại dòng ${line || 1} ngay trong Studio`} onClick={() => prefs.previewInStudio?.(rel, line)}>
-          Xem trong Studio (dòng {line || 1})
+        <button className="agent-link" title={`Xem ${rel} tại dòng ${line || 1} ngay trong Amee`} onClick={() => prefs.previewInStudio?.(rel, line)}>
+          Xem trong Amee (dòng {line || 1})
         </button>
       )}
       <button className="agent-link" title={`Mở ${rel} trong editor ngoài tại dòng ${line || 1} (bản hiện tại trên đĩa)`} onClick={() => prefs.open(rel, line)}>
@@ -337,8 +343,38 @@ function ApprovalCard({ item, busy, onDecide }: {
   );
 }
 
-function StepRow({ step, onOpenFile }: { step: AgentStep; onOpenFile?: (rel: string, line?: number) => void }) {
+const FILE_TOOLS = new Set(['write_file', 'edit_file', 'delete_file']);
+/** File đã tạo/sửa/xoá thành công kể từ tin nhắn gần nhất của người dùng trước bước `idx` (cho tin nhắn hoàn thành). */
+export function changedFilesBefore(steps: AgentStep[], idx: number): string[] {
+  const out: string[] = [];
+  for (let i = idx - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (s.type === 'user') break;
+    if (s.type === 'tool' && s.status === 'done' && s.tool && FILE_TOOLS.has(s.tool) && s.label && !out.includes(s.label)) out.unshift(s.label);
+  }
+  return out;
+}
+
+/** Tool `finish` hiển thị như tin nhắn hoàn thành trong chat (kiểu Claude/Codex), không phải thẻ tool thu gọn. */
+function FinishMessage({ step, changed, onOpenFile }: { step: AgentStep; changed: string[]; onOpenFile?: (rel: string, line?: number) => void }) {
+  const summary = (step.output || step.text || '').trim();
+  return (
+    <div className="agent-step assistant agent-finish" role="status">
+      <div className="agent-finish-head"><CircleCheck size={15} /> <strong>Đã hoàn thành</strong></div>
+      <MarkdownRenderer content={summary && summary !== 'Hoàn thành.' ? summary : 'Agent đã hoàn thành nhiệm vụ.'} onOpenFile={p => onOpenFile?.(p)} />
+      {changed.length > 0 && (
+        <div className="agent-finish-files">
+          <span>Đã thay đổi {changed.length} file:</span>
+          {changed.map(f => <button key={f} type="button" className="agent-finish-file" title={`Mở ${f}`} onClick={() => onOpenFile?.(f)}>{f}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StepRow({ step, onOpenFile, changed }: { step: AgentStep; onOpenFile?: (rel: string, line?: number) => void; changed?: string[] }) {
   const [open, setOpen] = useState(false);
+  if (step.type === 'tool' && step.tool === 'finish' && step.status === 'done') return <FinishMessage step={step} changed={changed || []} onOpenFile={onOpenFile} />;
   if (step.type === 'assistant') {
     return <div className="agent-step assistant"><MarkdownRenderer content={step.text || ''} onOpenFile={p => onOpenFile?.(p)} /></div>;
   }
@@ -381,11 +417,13 @@ function StepRow({ step, onOpenFile }: { step: AgentStep; onOpenFile?: (rel: str
 /**
  * layout:
  *  - 'full' (mặc định): bảng Agent đầy đủ (trạng thái, luồng bước, khung nhập riêng, dock công cụ).
- *  - 'transcript': chỉ luồng bước + thẻ duyệt, hiển thị trong khung chat giữa (khung nhập chung của Studio điều khiển Agent).
+ *  - 'transcript': chỉ luồng bước + thẻ duyệt, hiển thị trong khung chat giữa (khung nhập chung của Amee điều khiển Agent).
  *  - 'tools': chỉ tuỳ chọn diff + dock công cụ (Thay đổi/Git/Terminal/Xem trước/Quy tắc) cho khung bên phải.
  */
-export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, layout = 'full' }: {
+export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, layout = 'full', hidePlan = false }: {
   layout?: 'full' | 'transcript' | 'tools';
+  /** Ẩn checklist kế hoạch (transcript) khi tab Agent bên phải đang hiện nó. */
+  hidePlan?: boolean;
   sessionId?: string;
   connected: boolean;
   workspaceOpen: boolean;
@@ -580,6 +618,11 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
           </div>
           {prefsBar}
         </div>
+        <div className="agent-plan-dock">
+          {hasRun && state.plan && state.plan.items.length > 0
+            ? <PlanChecklist plan={state.plan} />
+            : <div className="agent-plan-empty"><ListChecks size={14} /> Kế hoạch của Agent sẽ hiện ở đây khi Gemini lập kế hoạch.</div>}
+        </div>
         {renderDock(true)}
       </div>
       </DiffPrefsContext.Provider>
@@ -613,9 +656,9 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
           onRotate={() => { void api.rotateNext().then(setState).catch(() => undefined); }}
         />
       )}
-      {hasRun && state.plan && state.plan.items.length > 0 && <PlanChecklist plan={state.plan} />}
+      {hasRun && !hidePlan && state.plan && state.plan.items.length > 0 && <PlanChecklist plan={state.plan} />}
       {state.policy.autoEdits && !isTranscript && (
-        <div className="agent-note"><ShieldCheck size={13} /> Sửa file tự áp dụng. Lệnh terminal vẫn luôn hỏi bạn.</div>
+        <div className="agent-note"><ShieldCheck size={13} /> Sửa file tự áp dụng.{state.policy.autoExec ? ' Lệnh terminal tự chạy; lệnh nguy hiểm vẫn hỏi bạn.' : ' Lệnh terminal vẫn luôn hỏi bạn.'}</div>
       )}
 
       <div className="agent-scroll">
@@ -639,12 +682,12 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         {!hasRun && state.pending.length === 0 && (
           <div className="agent-intro">
             <Bot size={22} />
-            <p>Giao một mục tiêu{isTranscript ? ' ở khung nhập bên dưới' : ''}: Gemini sẽ tự đọc code, lập kế hoạch, {state.policy.autoEdits ? <b>tự tạo/sửa file</b> : 'đề xuất sửa file'} và chạy kiểm tra qua Studio. Mọi thay đổi đều kèm diff và <b>hoàn tác được</b>; lệnh terminal luôn hỏi bạn trước.</p>
-            {!connected && <p className="agent-warn">Extension chưa kết nối. Vẫn dùng được 100% ở chế độ thủ công: Studio tạo prompt cho từng lượt, bạn dán sang Gemini rồi dán câu trả lời về.</p>}
+            <p>Giao một mục tiêu{isTranscript ? ' ở khung nhập bên dưới' : ''}: Gemini sẽ tự đọc code, lập kế hoạch, {state.policy.autoEdits ? <b>tự tạo/sửa file</b> : 'đề xuất sửa file'} và chạy kiểm tra qua Amee. Mọi thay đổi đều kèm diff và <b>hoàn tác được</b>; lệnh terminal luôn hỏi bạn trước.</p>
+            {!connected && <p className="agent-warn">Extension chưa kết nối. Vẫn dùng được 100% ở chế độ thủ công: Amee tạo prompt cho từng lượt, bạn dán sang Gemini rồi dán câu trả lời về.</p>}
           </div>
         )}
 
-        {stepList.map(step => <StepRow key={step.id} step={step} onOpenFile={onOpenFileInStudio} />)}
+        {stepList.map((step, i) => <StepRow key={step.id} step={step} onOpenFile={onOpenFileInStudio} changed={step.tool === 'finish' ? changedFilesBefore(stepList, i) : undefined} />)}
 
         {state.pending.map(item => <ApprovalCard key={item.id} item={item} busy={busy} onDecide={decide} />)}
 
@@ -707,7 +750,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
             <button className="agent-btn ghost" disabled={busy} onClick={resetSession} title="Đặt lại để bắt đầu mục tiêu mới">Phiên mới</button>
           </div>
         )}
-        {isTranscript && (canStart || awaitingReply) && (
+        {isTranscript && state.attachments.length > 0 && (
           <AttachBar items={state.attachments} disabled={busy} onPick={addFiles} onRemove={removeAttachment} />
         )}
         <div ref={bottomRef} />

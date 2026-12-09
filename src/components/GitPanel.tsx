@@ -68,7 +68,7 @@ export function GitPanel({ onToast, defaultOpen = false }: { onToast: (message: 
           {st && st.repo && (
             <>
               <div className="agent-rules-note">
-                Nhánh <code>{st.branch}</code>{st.ahead ? ` · trước ${st.ahead}` : ''}{st.behind ? ` · sau ${st.behind}` : ''}{st.noCommits ? ' · chưa có commit nào' : ''}. Studio không bao giờ push/pull/reset.
+                Nhánh <code>{st.branch}</code>{st.ahead ? ` · trước ${st.ahead}` : ''}{st.behind ? ` · sau ${st.behind}` : ''}{st.noCommits ? ' · chưa có commit nào' : ''}. Amee không bao giờ push/pull/reset.
               </div>
               {st.files.length === 0 && <div className="agent-cp-empty">Không có thay đổi.</div>}
               {st.files.map(f => (

@@ -4,7 +4,7 @@ import App from './App';
 import './styles.css';
 import './refresh.css';
 import './theme-claude.css';
-import './theme-quiet.css';
+import './theme-amee.css';
 
 async function boot() {
   // Chỉ khi phát triển trong trình duyệt thường (không có preload của Electron): dùng dữ liệu giả để xem giao diện.

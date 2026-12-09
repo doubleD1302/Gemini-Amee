@@ -1,16 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  Sparkles, Laptop, PlugZap, BookOpen, Lightbulb, ShieldCheck,
-  FolderOpen, Globe2, KeyRound, Copy, Check, ExternalLink,
-  ChevronRight, ArrowRight, X, Maximize2, CheckCircle2,
-  Terminal, Shield, Eye, Cpu, Zap, Brain, ShieldAlert,
-  Wrench, FileText, Layers3, Sliders
+  Check, Copy, FolderOpen, Globe2, PlugZap, X, Rocket, MessagesSquare, Keyboard,
+  ClipboardPaste, ShieldCheck, ArrowRight, Bot, MessageCircle, TerminalSquare
 } from 'lucide-react';
+import { AmeeLogo } from './AmeeLogo';
+import './OnboardingModal.css';
 
 export type TabType = 'quickstart' | 'extension' | 'modes-models' | 'manual' | 'prompts' | 'safety';
-export type BrowserType = 'edge' | 'chrome';
 export type ModelOption = 'gemini-pro' | 'gemini-flash' | 'gemini-thinking' | 'auto' | (string & {});
 export type ModeOption = 'general' | 'bug-audit' | 'refactor' | 'docs' | 'vibe-code';
+type Browser = 'chrome' | 'edge';
 
 interface OnboardingModalProps {
   isOpen: boolean;
@@ -25,1261 +24,283 @@ interface OnboardingModalProps {
   hasWorkspace?: boolean;
   workspaceName?: string;
   initialTab?: TabType;
+  /** Giữ để tương thích; model/cấp độ tư duy giờ chọn ngay trong khung nhập. */
   selectedModel?: ModelOption;
   onSelectModel?: (model: ModelOption) => void;
   selectedMode?: ModeOption;
   onSelectMode?: (mode: ModeOption) => void;
 }
 
-interface GuideMove {
-  id: number;
-  title: string;
-  description: string;
-  pinBoxEdge: { left: number; top: number; width: number; height: number };
-  pinBoxChrome: { left: number; top: number; width: number; height: number };
-  action?: {
-    label: string;
-    onClick: () => void;
-    icon: typeof Copy;
-  };
+type Section = 'quickstart' | 'extension' | 'modes' | 'keys' | 'manual' | 'safety';
+
+const NAV: { id: Section; label: string; icon: typeof Rocket }[] = [
+  { id: 'quickstart', label: 'Bắt đầu', icon: Rocket },
+  { id: 'extension', label: 'Cài extension', icon: PlugZap },
+  { id: 'modes', label: 'Chat, Agent & CLI', icon: MessagesSquare },
+  { id: 'keys', label: 'Phím tắt & mẹo', icon: Keyboard },
+  { id: 'manual', label: 'Không dùng extension', icon: ClipboardPaste },
+  { id: 'safety', label: 'An toàn & dữ liệu', icon: ShieldCheck },
+];
+
+/** Tab cũ (App vẫn có thể truyền) → mục mới. */
+export function sectionFromTab(tab: TabType | undefined): Section {
+  if (tab === 'extension') return 'extension';
+  if (tab === 'modes-models' || tab === 'prompts') return 'modes';
+  if (tab === 'manual') return 'manual';
+  if (tab === 'safety') return 'safety';
+  return 'quickstart';
 }
 
-export function OnboardingModal({
-  isOpen,
-  onClose,
-  onOpenFolder,
-  onCopyPairInfo,
-  onShowExtension,
-  onOpenGemini,
-  onSelectPrompt,
-  isConnected,
-  bridgeUrl = 'http://127.0.0.1:47821',
-  hasWorkspace = false,
-  workspaceName = '',
-  initialTab = 'quickstart',
-  selectedModel = 'gemini-pro',
-  onSelectModel,
-  selectedMode = 'general',
-  onSelectMode
-}: OnboardingModalProps) {
-  const effectiveBridgeUrl = bridgeUrl || 'http://127.0.0.1:47821';
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
-  const [browser, setBrowser] = useState<BrowserType>('edge');
-  const [activeSpot, setActiveSpot] = useState<number | null>(null);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-  const [copiedPair, setCopiedPair] = useState(false);
-  const [isEnlarged, setIsEnlarged] = useState(false);
-  const [promptCategory, setPromptCategory] = useState<'all' | 'beginner' | 'analysis' | 'docs' | 'refactor'>('all');
+const TRY_PROMPTS = [
+  'Dự án này làm gì và được tổ chức ra sao?',
+  'Cài đặt, chạy và test dự án thế nào?',
+  'Có lỗi tiềm ẩn hay chỗ nào cần sửa?',
+];
 
-  useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
+export function OnboardingModal(props: OnboardingModalProps) {
+  const {
+    isOpen, onClose, onOpenFolder, onCopyPairInfo, onShowExtension, onOpenGemini, onSelectPrompt,
+    isConnected, bridgeUrl, hasWorkspace = false, workspaceName = '', initialTab = 'quickstart',
+  } = props;
+  const [section, setSection] = useState<Section>(sectionFromTab(initialTab));
+  const [browser, setBrowser] = useState<Browser>('chrome');
+  const [copied, setCopied] = useState('');
+  const mainRef = useRef<HTMLElement>(null);
 
-  // Handle ESC key to close modal
+  useEffect(() => { mainRef.current?.scrollTo({ top: 0 }); }, [section]);
+
+  useEffect(() => { if (isOpen) setSection(sectionFromTab(initialTab)); }, [initialTab, isOpen]);
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isEnlarged) {
-          setIsEnlarged(false);
-        } else if (isOpen) {
-          onClose();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isEnlarged, onClose]);
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
-  const copyUrl = async (url: string) => {
+  const url = bridgeUrl || 'http://127.0.0.1:47821';
+  const copy = async (key: string, text: string) => {
     try {
-      if (window.studio?.copy) {
-        await window.studio.copy(url);
-      } else {
-        await navigator.clipboard.writeText(url);
-      }
-      setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 2200);
-    } catch {
-      // fallback
-    }
+      if (window.studio?.copy) await window.studio.copy(text); else await navigator.clipboard.writeText(text);
+      setCopied(key);
+      window.setTimeout(() => setCopied(c => (c === key ? '' : c)), 1800);
+    } catch { /* bỏ qua */ }
   };
+  const copyPair = () => { onCopyPairInfo(); setCopied('pair'); window.setTimeout(() => setCopied(c => (c === 'pair' ? '' : c)), 1800); };
+  const tryPrompt = (p: string) => { onSelectPrompt(p); onClose(); };
+  const doneCount = (hasWorkspace ? 1 : 0) + (isConnected ? 2 : 0);
 
-  const handleCopyPair = () => {
-    onCopyPairInfo();
-    setCopiedPair(true);
-    setTimeout(() => setCopiedPair(false), 2200);
-  };
+  const extUrl = browser === 'edge' ? 'edge://extensions' : 'chrome://extensions';
 
-  const extensionMoves: GuideMove[] = [
-    {
-      id: 1,
-      title: browser === 'edge' ? 'Mở trang edge://extensions' : 'Mở trang chrome://extensions',
-      description: `Nhập địa chỉ quản lý tiện ích trên trình duyệt ${browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome'}. Bạn có thể bấm nút Copy dưới đây để dán nhanh vào thanh địa chỉ.`,
-      pinBoxEdge: { left: 16, top: 8, width: 44, height: 16 },
-      pinBoxChrome: { left: 16, top: 8, width: 44, height: 16 },
-      action: {
-        label: copiedUrl ? 'Đã sao chép link!' : (browser === 'edge' ? 'Copy edge://extensions' : 'Copy chrome://extensions'),
-        onClick: () => copyUrl(browser === 'edge' ? 'edge://extensions' : 'chrome://extensions'),
-        icon: copiedUrl ? Check : Copy
-      }
-    },
-    {
-      id: 2,
-      title: browser === 'edge' ? 'Bật "Chế độ dành cho nhà phát triển"' : 'Bật công tắc "Developer mode"',
-      description: browser === 'edge'
-        ? 'Ở menu bên trái, tìm và gạt công tắc "Chế độ dành cho nhà phát triển" (Developer mode) sang trạng thái BẬT.'
-        : 'Ở góc trên cùng bên phải màn hình, gạt công tắc "Developer mode" sang BẬT để hiển thị thanh công cụ tiện ích.',
-      pinBoxEdge: { left: 4, top: 40, width: 28, height: 18 },
-      pinBoxChrome: { left: 68, top: 8, width: 26, height: 16 }
-    },
-    {
-      id: 3,
-      title: browser === 'edge' ? 'Bấm "Tải phần mở rộng chưa giải nén"' : 'Bấm "Load unpacked" (Tải tiện ích đã giải nén)',
-      description: 'Bấm nút này và trỏ tới thư mục Extension đã chuẩn bị sẵn trong máy tính của bạn.',
-      pinBoxEdge: { left: 34, top: 28, width: 32, height: 18 },
-      pinBoxChrome: { left: 16, top: 28, width: 30, height: 18 },
-      action: {
-        label: 'Mở thư mục Extension trên máy',
-        onClick: onShowExtension,
-        icon: FolderOpen
-      }
-    },
-    {
-      id: 4,
-      title: 'Dán mã kết nối (Pairing Token)',
-      description: 'Bấm biểu tượng Extension ✦ trên thanh công cụ trình duyệt (hoặc biểu tượng Mảnh ghép 🧩 góc trên bên phải), chọn "⚡ Tự động dán" rồi bấm "Lưu & Kết nối".',
-      pinBoxEdge: { left: 62, top: 48, width: 34, height: 44 },
-      pinBoxChrome: { left: 62, top: 48, width: 34, height: 44 },
-      action: {
-        label: copiedPair ? 'Đã copy Pairing Code!' : 'Sao chép mã kết nối (Pairing JSON)',
-        onClick: handleCopyPair,
-        icon: copiedPair ? Check : KeyRound
-      }
-    },
-    {
-      id: 5,
-      title: 'Mở tab gemini.google.com và giữ mở',
-      description: 'Mở tab Gemini Web đã đăng nhập tài khoản Google của bạn. Studio sẽ tự động trò chuyện với tab này.',
-      pinBoxEdge: { left: 16, top: 76, width: 44, height: 18 },
-      pinBoxChrome: { left: 16, top: 76, width: 44, height: 18 },
-      action: {
-        label: `Mở Gemini Web bằng ${browser === 'edge' ? 'Edge' : 'Chrome'} ↗`,
-        onClick: () => onOpenGemini(browser),
-        icon: ExternalLink
-      }
-    }
-  ];
-
-  const prompts = [
-    {
-      category: 'beginner',
-      tag: 'Người mới',
-      tagClass: 'badge-sky',
-      title: 'Giải thích tổng quan dự án làm gì',
-      prompt: 'Hãy giải thích tổng quan dự án này làm gì, giải quyết bài toán nào và dành cho đối tượng người dùng nào bằng ngôn ngữ dễ hiểu, không dùng thuật ngữ kỹ thuật phức tạp.'
-    },
-    {
-      category: 'beginner',
-      tag: 'Chạy thử',
-      tagClass: 'badge-green',
-      title: 'Hướng dẫn cài đặt & chạy thử trên máy',
-      prompt: 'Hãy hướng dẫn tôi cách cài đặt các môi trường, công cụ cần thiết và các lệnh cụ thể để chạy thử dự án này trên máy tính Windows từng bước một.'
-    },
-    {
-      category: 'analysis',
-      tag: 'Phân tích',
-      tagClass: 'badge-purple',
-      title: 'Tìm lỗi tiềm ẩn & đánh giá rủi ro bảo mật',
-      prompt: 'Phân tích toàn diện các rủi ro, lỗi tiềm ẩn, vấn đề bảo mật và các điểm nghẽn hiệu năng trong mã nguồn dự án này. Đưa ra giải pháp khắc phục chi tiết cho từng điểm.'
-    },
-    {
-      category: 'analysis',
-      tag: 'Kiến trúc',
-      tagClass: 'badge-purple',
-      title: 'Phân tích luồng dữ liệu & cấu trúc module',
-      prompt: 'Vẽ sơ đồ kiến trúc và giải thích luồng dữ liệu (Data Flow) chính của ứng dụng này từ khi nhận yêu cầu của người dùng đến lúc trả về kết quả.'
-    },
-    {
-      category: 'docs',
-      tag: 'Tài liệu',
-      tagClass: 'badge-amber',
-      title: 'Viết tài liệu Hướng dẫn sử dụng (User Manual)',
-      prompt: 'Viết một bản tài liệu hướng dẫn sử dụng chi tiết (User Manual) bằng tiếng Việt cho dự án này, liệt kê toàn bộ các tính năng hiện có và cách thao tác.'
-    },
-    {
-      category: 'refactor',
-      tag: 'Tối ưu',
-      tagClass: 'badge-pink',
-      title: 'Đề xuất cải tiến & refactor mã nguồn',
-      prompt: 'Hãy đề xuất danh sách các điểm nên tái cấu trúc (refactoring) để mã nguồn sạch hơn, dễ bảo trì hơn và tuân thủ các quy chuẩn thiết kế phần mềm hiện đại.'
-    }
-  ];
-
-  const filteredPrompts = promptCategory === 'all'
-    ? prompts
-    : prompts.filter(p => p.category === promptCategory);
-
-  const renderBrowserStage = () => (
-    <div className="guide-stage">
-      {/* Browser Mockup Window */}
-      <div className="browser-mockup">
-        {/* Browser Chrome Header */}
-        <div className="mockup-topbar">
-          <div className="window-dots">
-            <span className="wdot red" />
-            <span className="wdot yellow" />
-            <span className="wdot green" />
-          </div>
-          <div className="mockup-tabs">
-            <div className="mockup-tab active">
-              <span>Tiện ích mở rộng ({browser === 'edge' ? 'Edge' : 'Chrome'})</span>
-            </div>
-            <div className="mockup-tab">
-              <span>✦ Gemini Web</span>
+  return (
+    <div className="guide-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="guide" role="dialog" aria-modal="true" aria-label="Hướng dẫn sử dụng Amee">
+        <aside className="guide-nav">
+          <div className="guide-brand">
+            <AmeeLogo size={26} className="guide-logo" />
+            <div>
+              <strong>Amee</strong>
+              <span>Hướng dẫn</span>
             </div>
           </div>
-        </div>
-
-        {/* Mockup Navigation Bar */}
-        <div className="mockup-nav">
-          <div className="nav-controls">
-            <span>‹</span>
-            <span>›</span>
-            <span className="reload-glyph">↻</span>
-          </div>
-          <div className={`mockup-address-bar ${activeSpot === 1 ? 'is-highlighted' : ''}`}>
-            <Globe2 size={12} />
-            <span className="address-text">
-              {browser === 'edge' ? 'edge://extensions' : 'chrome://extensions'}
-            </span>
-            <button
-              className="mockup-copy-chip"
-              onClick={() => copyUrl(browser === 'edge' ? 'edge://extensions' : 'chrome://extensions')}
-              title="Sao chép địa chỉ"
-            >
-              <Copy size={11} />
-            </button>
-          </div>
-          <div className="nav-extension-icon">
-            <span className="ext-icon-dot">✦</span>
-          </div>
-        </div>
-
-        {/* Mockup Canvas */}
-        <div className="mockup-viewport">
-          {browser === 'edge' ? (
-            /* Microsoft Edge Mockup Layout */
-            <div className="edge-layout">
-              <div className="edge-sidebar">
-                <div className="edge-side-item active">Quản lý phần mở rộng</div>
-                <div className="edge-side-item">Cửa hàng Edge Add-ons</div>
-                <div className={`edge-dev-switch ${activeSpot === 2 ? 'is-highlighted' : ''}`}>
-                  <span>Chế độ nhà phát triển</span>
-                  <div className="toggle-switch on"><span className="toggle-thumb" /></div>
-                </div>
-              </div>
-              <div className="edge-content">
-                <div className="edge-action-bar">
-                  <button className={`edge-btn-load ${activeSpot === 3 ? 'is-highlighted' : ''}`}>
-                    Tải phần mở rộng chưa giải nén
-                  </button>
-                </div>
-                <div className="mockup-card-list">
-                  <div className="mockup-ext-card">
-                    <div className="card-icon">✦</div>
-                    <div className="card-details">
-                      <strong>Gemini Project Studio Bridge</strong>
-                      <span>Phiên bản v0.5 · Cầu nối cục bộ 127.0.0.1</span>
-                    </div>
-                    <div className="card-toggle on" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : (
-            /* Google Chrome Mockup Layout */
-            <div className="chrome-layout">
-              <div className="chrome-header">
-                <div className="chrome-title">Tiện ích mở rộng</div>
-                <div className={`chrome-dev-switch ${activeSpot === 2 ? 'is-highlighted' : ''}`}>
-                  <span>Developer mode</span>
-                  <div className="toggle-switch on"><span className="toggle-thumb" /></div>
-                </div>
-              </div>
-              <div className="chrome-actions">
-                <button className={`chrome-btn-load ${activeSpot === 3 ? 'is-highlighted' : ''}`}>
-                  Load unpacked
+          <nav>
+            {NAV.map(item => {
+              const Icon = item.icon;
+              return (
+                <button key={item.id} type="button" className={section === item.id ? 'on' : ''} onClick={() => setSection(item.id)}>
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                  {item.id === 'quickstart' && <em className={doneCount === 3 ? 'ok' : ''}>{doneCount}/3</em>}
                 </button>
-                <button className="chrome-btn-quiet">Pack extension</button>
-                <button className="chrome-btn-quiet">Update</button>
+              );
+            })}
+          </nav>
+          <div className={`guide-conn ${isConnected ? 'ok' : ''}`}>
+            <i />
+            <span>{isConnected ? 'Gemini Web đã kết nối' : 'Chưa kết nối Gemini Web'}</span>
+          </div>
+        </aside>
+
+        <main className="guide-main" ref={mainRef}>
+          <button type="button" className="guide-close" onClick={onClose} aria-label="Đóng hướng dẫn"><X size={16} /></button>
+
+          {section === 'quickstart' && (
+            <Page title="Bắt đầu trong 3 bước" lead="Amee đọc dự án trên máy bạn, gửi câu hỏi kèm đúng các file liên quan sang Gemini Web và đưa câu trả lời về đây. Không cần API key.">
+              <ol className="guide-steps">
+                <Step n={1} done={hasWorkspace} title="Mở thư mục dự án"
+                  text={hasWorkspace ? <>Đang mở <b>{workspaceName}</b>. Amee lập chỉ mục cục bộ, tự bỏ qua <code>.env</code>, khoá và file trong <code>.gitignore</code>.</> : 'Chọn thư mục chứa mã nguồn bạn muốn làm việc.'}
+                  action={<button type="button" className="g-btn" onClick={onOpenFolder}><FolderOpen size={14} />{hasWorkspace ? 'Đổi thư mục' : 'Chọn thư mục'}</button>} />
+                <Step n={2} done={isConnected} title="Cài extension Amee Bridge"
+                  text="Cài một lần vào Chrome hoặc Edge. Từ đó extension tự cập nhật theo ứng dụng."
+                  action={<button type="button" className="g-btn ghost" onClick={() => setSection('extension')}>Xem cách cài<ArrowRight size={14} /></button>} />
+                <Step n={3} done={isConnected} title="Mở Gemini Web và cho phép ghép nối"
+                  text={<>Đăng nhập <b>gemini.google.com</b>. Lần đầu, Amee hiện hộp thoại <b>"Ghép nối extension"</b> — bấm <b>Cho phép</b>. Giữ tab Gemini mở trong lúc làm việc.</>}
+                  action={<button type="button" className="g-btn ghost" onClick={() => onOpenGemini('default')}><Globe2 size={14} />Mở Gemini</button>} />
+              </ol>
+
+              <h3 className="guide-h3">Thử một câu hỏi</h3>
+              <div className="guide-try">
+                {TRY_PROMPTS.map(p => (
+                  <button key={p} type="button" onClick={() => tryPrompt(p)} disabled={!hasWorkspace}>
+                    <span>{p}</span><ArrowRight size={14} />
+                  </button>
+                ))}
               </div>
-              <div className="mockup-card-list">
-                <div className="mockup-ext-card">
-                  <div className="card-icon">✦</div>
-                  <div className="card-details">
-                    <strong>Gemini Project Studio Bridge</strong>
-                    <span>Phiên bản v0.5 · Cầu nối cục bộ 127.0.0.1</span>
-                  </div>
-                  <div className="card-toggle on" />
-                </div>
-              </div>
-            </div>
+              {!hasWorkspace && <p className="guide-note">Mở một thư mục dự án trước để thử các câu hỏi này.</p>}
+            </Page>
           )}
 
-          {/* Floating Popup Mockup for Move 4 */}
-          <div className={`mockup-popup-card ${activeSpot === 4 ? 'is-highlighted' : ''}`}>
-            <div className="popup-head">
-              <div className="popup-title">
-                <span>✦</span>
-                <strong>Gemini Studio Bridge</strong>
+          {section === 'extension' && (
+            <Page title="Cài extension Amee Bridge" lead="Extension là cầu nối giữa Amee và tab Gemini Web: nó điền câu hỏi, bấm gửi và chép câu trả lời về. Chỉ cài một lần.">
+              <div className="guide-seg" role="tablist" aria-label="Trình duyệt">
+                {(['chrome', 'edge'] as Browser[]).map(b => (
+                  <button key={b} type="button" role="tab" aria-selected={browser === b} className={browser === b ? 'on' : ''} onClick={() => setBrowser(b)}>
+                    {b === 'chrome' ? 'Google Chrome' : 'Microsoft Edge'}
+                  </button>
+                ))}
               </div>
-              <span className="popup-status-dot online" />
-            </div>
-            <div className="popup-body">
-              <div className="popup-input-field">
-                <span className="field-label">Server Bridge URL:</span>
-                <div className="field-val">{effectiveBridgeUrl}</div>
-              </div>
-              <div className="popup-input-field">
-                <span className="field-label">Auth Token:</span>
-                <div className="field-val">••••••••••••••••</div>
-              </div>
-              <div className="popup-btns">
-                <button className="popup-btn-autopaste is-pulsing" onClick={handleCopyPair}>
-                  ⚡ Tự động dán
-                </button>
-                <button className="popup-btn-save">
-                  Lưu &amp; Kết nối
-                </button>
-              </div>
-            </div>
-          </div>
+              <ol className="guide-steps">
+                <Step n={1} title="Mở trang quản lý tiện ích"
+                  text={<>Dán địa chỉ này vào thanh địa chỉ của {browser === 'edge' ? 'Edge' : 'Chrome'}:</>}
+                  action={<button type="button" className="g-code" onClick={() => void copy('url', extUrl)}><code>{extUrl}</code>{copied === 'url' ? <Check size={13} /> : <Copy size={13} />}</button>} />
+                <Step n={2} title='Bật "Chế độ dành cho nhà phát triển"'
+                  text={browser === 'edge' ? 'Công tắc nằm ở cột bên trái (Developer mode).' : 'Công tắc nằm ở góc trên bên phải (Developer mode).'} />
+                <Step n={3} title={browser === 'edge' ? 'Bấm "Tải giải nén" và chọn thư mục extension' : 'Bấm "Tải tiện ích đã giải nén" và chọn thư mục extension'}
+                  text={<>Chọn thư mục <code>extension</code> của Amee (Load unpacked).</>}
+                  action={<button type="button" className="g-btn" onClick={onShowExtension}><FolderOpen size={14} />Mở thư mục extension</button>} />
+                <Step n={4} title="Tải lại tab Gemini và bấm Cho phép"
+                  text={<>Mở hoặc F5 tab <b>gemini.google.com</b>. Amee hỏi <b>"Ghép nối extension"</b> — bấm <b>Cho phép</b>. Góc dưới tab Gemini sẽ hiện nhãn <b>Sẵn sàng</b>.</>}
+                  action={<button type="button" className="g-btn ghost" onClick={() => onOpenGemini(browser)}><Globe2 size={14} />Mở Gemini bằng {browser === 'edge' ? 'Edge' : 'Chrome'}</button>} />
+              </ol>
 
-          {/* Interactive Hotspot Pins */}
-          {extensionMoves.map((m) => {
-            const box = browser === 'edge' ? m.pinBoxEdge : m.pinBoxChrome;
-            const isLit = activeSpot === m.id;
-            return (
-              <div
-                key={m.id}
-                className={`guide-spot ${isLit ? 'is-lit' : ''}`}
-                style={{
-                  left: `${box.left}%`,
-                  top: `${box.top}%`,
-                  width: `${box.width}%`,
-                  height: `${box.height}%`
-                }}
-                onClick={() => setActiveSpot(m.id)}
-                onMouseEnter={() => setActiveSpot(m.id)}
-                onMouseLeave={() => setActiveSpot(null)}
-              >
-                <span className="spot-pin">{m.id}</span>
-                {isLit && (
-                  <div className="spot-tooltip">
-                    <strong>{m.title}</strong>
-                  </div>
-                )}
+              <h3 className="guide-h3">Nếu chưa kết nối</h3>
+              <dl className="guide-faq">
+                <div><dt>Nhãn báo "chưa ghép nối"</dt><dd>Kiểm tra Amee đang mở, rồi F5 tab Gemini. Nếu lỡ bấm Từ chối, đợi khoảng 1 phút để extension hỏi lại.</dd></div>
+                <div><dt>Extension báo cũ hơn ứng dụng</dt><dd>Bấm nút tải lại (↻) của Amee Bridge trong trang tiện ích. Sau lần này extension tự cập nhật.</dd></div>
+                <div><dt>Bạn đổi cổng bridge</dt><dd>Tự ghép nối chỉ dùng cổng mặc định. Với cổng khác, chép mã rồi dán vào popup của extension.
+                  <button type="button" className="g-link" onClick={copyPair}>{copied === 'pair' ? 'Đã chép mã' : 'Chép mã kết nối'}</button></dd></div>
+              </dl>
+              <p className="guide-note mono">Bridge: {url}</p>
+            </Page>
+          )}
+
+          {section === 'modes' && (
+            <Page title="Chat, Agent và CLI" lead="Công tắc Chat ↔ Agent nằm ngay trong khung nhập. Model và cấp độ tư duy cũng chọn ở đó, đồng bộ hai chiều với Gemini Web.">
+              <div className="guide-cards">
+                <Card icon={<MessageCircle size={16} />} title="Chat" tag="chỉ đọc">
+                  Hỏi về dự án. Amee tự gom các file liên quan nhất làm ngữ cảnh. Không file nào bị sửa; code trong câu trả lời có nút <b>Đề xuất ghi</b> để bạn xem diff trước.
+                </Card>
+                <Card icon={<Bot size={16} />} title="Agent" tag="tự làm việc">
+                  Giao một mục tiêu: Gemini tự đọc code, lập kế hoạch, sửa file và chạy lệnh qua nhiều lượt. Kế hoạch và các thay đổi hiện ở tab <b>Agent</b> bên phải; xong việc sẽ có tin nhắn <b>Đã hoàn thành</b>.
+                </Card>
+                <Card icon={<TerminalSquare size={16} />} title="CLI" tag="Codex · Antigravity">
+                  Chạy Codex CLI hoặc Antigravity CLI ngay trong thư mục dự án, mỗi profile một tài khoản. Mở từ thanh trái, mục <b>Vibe bằng CLI</b>.
+                </Card>
               </div>
-            );
-          })}
-        </div>
+
+              <h3 className="guide-h3">Hai công tắc của Agent</h3>
+              <dl className="guide-faq">
+                <div><dt>Tự ghi file</dt><dd>Bật: áp dụng ngay mọi thay đổi file, mỗi thay đổi có điểm khôi phục để hoàn tác. Tắt: từng thay đổi chờ bạn duyệt kèm diff.</dd></div>
+                <div><dt>Tự chạy lệnh</dt><dd>Bật: lệnh terminal chạy không cần hỏi. Lệnh nguy hiểm (xoá diện rộng, format, ép push, tải-và-chạy script…) <b>vẫn luôn hỏi</b>. Commit git và xem trước web luôn cần duyệt.</dd></div>
+              </dl>
+
+              <h3 className="guide-h3">Ngữ cảnh</h3>
+              <p className="guide-p">Vòng % trong khung nhập cho biết cuộc trò chuyện Gemini đã dùng bao nhiêu ngân sách ngữ cảnh. Gần ngưỡng, Agent tự mở chat mới kèm bản tóm tắt tiến độ. Ngân sách chỉnh ở <b>Cài đặt</b> (tính bằng token, là ước lượng).</p>
+            </Page>
+          )}
+
+          {section === 'keys' && (
+            <Page title="Phím tắt & mẹo" lead="Những thao tác dùng nhiều nhất.">
+              <table className="guide-keys">
+                <tbody>
+                  <KeyRow keys={['Enter']} text="Gửi" />
+                  <KeyRow keys={['Shift', 'Enter']} text="Xuống dòng" />
+                  <KeyRow keys={['@']} text="Ghim file vào ngữ cảnh (luôn gửi kèm, kể cả câu hỏi nối tiếp)" />
+                  <KeyRow keys={['Ctrl', 'K']} text="Tìm file trong dự án" />
+                  <KeyRow keys={['Ctrl', 'N']} text="Cuộc trò chuyện mới" />
+                  <KeyRow keys={['Ctrl', 'B']} text="Ẩn/hiện thanh bên trái" />
+                  <KeyRow keys={['Ctrl', 'J']} text="Ẩn/hiện bảng bên phải" />
+                  <KeyRow keys={['Ctrl', 'V']} text="Dán ảnh hoặc tệp văn bản vào tin nhắn (tối đa 3 tệp)" />
+                  <KeyRow keys={['Esc']} text="Đóng hộp thoại" />
+                </tbody>
+              </table>
+              <h3 className="guide-h3">Mẹo</h3>
+              <ul className="guide-list">
+                <li>Câu trả lời chưa ổn? Di chuột lên câu hỏi để <b>Sửa & gửi lại</b>, hoặc bấm <b>Tạo lại</b>.</li>
+                <li>Viết quy tắc riêng cho dự án ở <code>.gps/rules.md</code> (tab Agent → Quy tắc). Quy tắc chỉ có hiệu lực sau khi bạn duyệt.</li>
+                <li>Điều khiển Agent từ điện thoại trong cùng Wi-Fi: <b>Cài đặt → Điều khiển từ điện thoại</b>, quét mã QR.</li>
+              </ul>
+            </Page>
+          )}
+
+          {section === 'manual' && (
+            <Page title="Không dùng extension" lead="Mọi thứ vẫn dùng được bằng sao chép – dán, với bất kỳ trình duyệt nào.">
+              <ol className="guide-steps">
+                <Step n={1} title="Đặt câu hỏi trong Amee" text="Amee gom ngữ cảnh và tự chép prompt hoàn chỉnh vào bộ nhớ tạm." />
+                <Step n={2} title="Dán vào Gemini" text={<>Mở <b>gemini.google.com</b>, bấm <kbd>Ctrl</kbd> <kbd>V</kbd> rồi gửi.</>}
+                  action={<button type="button" className="g-btn ghost" onClick={() => onOpenGemini('default')}><Globe2 size={14} />Mở Gemini</button>} />
+                <Step n={3} title="Đưa câu trả lời về" text={<>Chép câu trả lời của Gemini, dán vào ô <b>Dán câu trả lời thủ công</b> ở tab <b>Kết nối</b> bên phải.</>} />
+              </ol>
+              <p className="guide-note">Agent cũng chạy được thủ công: mỗi lượt Amee tạo prompt để bạn dán, rồi bạn dán câu trả lời lại.</p>
+            </Page>
+          )}
+
+          {section === 'safety' && (
+            <Page title="An toàn & dữ liệu" lead="Bạn luôn biết cái gì rời máy và cái gì bị thay đổi.">
+              <dl className="guide-faq">
+                <div><dt>Gửi đi đâu</dt><dd>Chỉ gửi vào tab Gemini Web bạn đang đăng nhập. Amee không dùng API key và không đọc cookie Google.</dd></div>
+                <div><dt>File nhạy cảm</dt><dd><code>.env</code>, khoá, chứng chỉ và file trong <code>.gitignore</code> không bao giờ được gửi kèm.</dd></div>
+                <div><dt>Hoàn tác</dt><dd>Mọi thay đổi file của Agent có điểm khôi phục lưu <b>ngoài</b> dự án; hoàn tác từng file ở tab Thay đổi.</dd></div>
+                <div><dt>Git</dt><dd>Amee không bao giờ push, pull hay reset. Commit chỉ gồm các file bạn chọn và cần xác nhận.</dd></div>
+                <div><dt>Dữ liệu của Amee</dt><dd>Cài đặt, phiên đã lưu và mã ghép nối nằm trong thư mục dữ liệu ứng dụng, không tạo file rác trong dự án.</dd></div>
+                <div><dt>Kết nối nội bộ</dt><dd>Bridge chỉ nghe trên <code>127.0.0.1</code> và cần mã. Điều khiển từ điện thoại tắt mặc định.</dd></div>
+              </dl>
+            </Page>
+          )}
+        </main>
       </div>
     </div>
   );
+}
 
+function Page({ title, lead, children }: { title: string; lead: string; children: ReactNode }) {
   return (
-    <div className="modal-backdrop" onClick={onClose} role="presentation">
-      <div
-        className="modal onboarding-modal-cos"
-        onClick={e => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Hướng dẫn cài đặt & sử dụng Gemini Project Studio"
-      >
-        {/* Top Header */}
-        <div className="cos-head">
-          <div className="cos-brand">
-            <div className="cos-brand-badge">
-              <Sparkles size={20} />
-            </div>
-            <div>
-              <div className="cos-title-row">
-                <h2>Hướng dẫn Gemini Project Studio</h2>
-                <span className="cos-version-tag">Chuẩn Chat On Steroids</span>
-              </div>
-              <p className="cos-subtitle">
-                Kết nối thông minh giữa mã nguồn máy bạn và <b>Gemini Web</b> qua Extension hoặc chế độ Thủ công
-              </p>
-            </div>
-          </div>
-          <button className="icon-button close-btn" onClick={onClose} aria-label="Đóng">
-            <X size={18} />
-          </button>
-        </div>
+    <section className="guide-page">
+      <h2>{title}</h2>
+      <p className="guide-lead">{lead}</p>
+      {children}
+    </section>
+  );
+}
 
-        {/* Navigation Tabs (Phased architecture) */}
-        <nav className="cos-tabs" aria-label="Các mục hướng dẫn">
-          <button
-            className={`cos-tab ${activeTab === 'quickstart' ? 'active' : ''}`}
-            onClick={() => setActiveTab('quickstart')}
-          >
-            <Laptop size={15} />
-            <span>1. Bắt đầu nhanh</span>
-          </button>
-
-          <button
-            className={`cos-tab ${activeTab === 'extension' ? 'active' : ''}`}
-            onClick={() => setActiveTab('extension')}
-          >
-            <PlugZap size={15} />
-            <span>2. Cài Extension (Visual Guide)</span>
-            {isConnected ? (
-              <span className="cos-pill ok">● Đã kết nối</span>
-            ) : (
-              <span className="cos-pill rec">Khuyên dùng</span>
-            )}
-          </button>
-
-          <button
-            className={`cos-tab ${activeTab === 'modes-models' ? 'active' : ''}`}
-            onClick={() => setActiveTab('modes-models')}
-          >
-            <Cpu size={15} />
-            <span>3. Đổi Chế độ &amp; Model</span>
-            <span className="cos-pill rec">Quan trọng</span>
-          </button>
-
-          <button
-            className={`cos-tab ${activeTab === 'manual' ? 'active' : ''}`}
-            onClick={() => setActiveTab('manual')}
-          >
-            <BookOpen size={15} />
-            <span>4. Chế độ Thủ công</span>
-            <span className="cos-pill plain">Zero-install</span>
-          </button>
-
-          <button
-            className={`cos-tab ${activeTab === 'prompts' ? 'active' : ''}`}
-            onClick={() => setActiveTab('prompts')}
-          >
-            <Lightbulb size={15} />
-            <span>5. Prompts mẫu</span>
-          </button>
-
-          <button
-            className={`cos-tab ${activeTab === 'safety' ? 'active' : ''}`}
-            onClick={() => setActiveTab('safety')}
-          >
-            <ShieldCheck size={15} />
-            <span>6. Cam kết An toàn</span>
-          </button>
-        </nav>
-
-        {/* Content Body */}
-        <div className="cos-body">
-          {/* TAB 1: QUICKSTART STEPPER WIZARD */}
-          {activeTab === 'quickstart' && (
-            <div className="cos-pane">
-              {/* Ready Hero Banner if already connected */}
-              {isConnected ? (
-                <div className="cos-ready-hero">
-                  <div className="ready-icon-wrap">
-                    <CheckCircle2 size={32} />
-                  </div>
-                  <div className="ready-info">
-                    <h3>Bạn đã sẵn sàng 100%!</h3>
-                    <p>
-                      Studio đã kết nối thành công với Extension trên trình duyệt. Bạn có thể chọn bất kỳ câu hỏi nào dưới đây để bắt đầu ngay!
-                    </p>
-                    <div className="ready-quick-actions">
-                      <button
-                        className="btn-glow"
-                        onClick={() => {
-                          onSelectPrompt('Hãy giải thích tổng quan dự án này làm gì, giải quyết bài toán nào và dành cho đối tượng người dùng nào bằng ngôn ngữ dễ hiểu nhất.');
-                          onClose();
-                        }}
-                      >
-                        <Sparkles size={14} /> Hỏi tổng quan dự án ➔
-                      </button>
-                      <button
-                        className="ghost-button compact"
-                        onClick={() => {
-                          onSelectPrompt('Hãy hướng dẫn tôi cách cài đặt và các lệnh để chạy thử dự án này trên máy tính Windows từng bước một.');
-                          onClose();
-                        }}
-                      >
-                        Hướng dẫn chạy app ↗
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="cos-waiting-banner">
-                  <div className="pulse-dot-wrap">
-                    <span className="pulse-dot" />
-                  </div>
-                  <div>
-                    <strong>Trạng thái kết nối: Chờ kết nối từ Extension</strong>
-                    <span>
-                      Sau khi hoàn thành Bước 2 (Cài Extension), Extension sẽ tự động ghép nối với Studio tại <code>{effectiveBridgeUrl}</code>.
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Wizard Steps */}
-              <ol className="cos-wizard-steps">
-                {/* Step 1: Folder */}
-                <li className={`cos-step ${hasWorkspace ? 'done' : 'active'}`}>
-                  <div className="step-pin">
-                    {hasWorkspace ? <Check size={14} /> : '1'}
-                  </div>
-                  <div className="step-main">
-                    <div className="step-title-row">
-                      <h4>Chọn thư mục mã nguồn dự án</h4>
-                      {hasWorkspace && (
-                        <span className="status-tag success">Đã chọn: {workspaceName || 'Dự án'}</span>
-                      )}
-                    </div>
-                    <p className="step-desc">
-                      Bấm nút bên dưới để mở thư mục chứa mã nguồn hoặc website/ứng dụng bạn muốn làm việc. Studio sẽ quét và lập chỉ mục cục bộ an toàn (tự động bỏ qua <code>.env</code> và khóa riêng tư).
-                    </p>
-                    <div className="step-actions">
-                      <button className="primary-button compact" onClick={() => { onOpenFolder(); }}>
-                        <FolderOpen size={14} />
-                        <span>{hasWorkspace ? 'Đổi thư mục khác…' : 'Mở thư mục dự án ngay'}</span>
-                      </button>
-                    </div>
-                  </div>
-                </li>
-
-                {/* Step 2: Safety */}
-                <li className="cos-step done">
-                  <div className="step-pin">
-                    <ShieldCheck size={14} />
-                  </div>
-                  <div className="step-main">
-                    <div className="step-title-row">
-                      <h4>Kiểm soát an toàn mã nguồn đa lớp</h4>
-                      <span className="status-tag success">Approval + Checkpoint</span>
-                    </div>
-                    <p className="step-desc">
-                      Chế độ <b>Chat</b> mặc định <b>Chỉ Đọc (Read-Only)</b>. Khi dùng <b>Agent</b> hoặc đề xuất code, mọi thay đổi file và lệnh chạy đều phải qua <b>bước duyệt kèm Diff</b> của bạn và có <b>Checkpoint</b> hoàn tác ngoài thư mục dự án.
-                    </p>
-                  </div>
-                </li>
-
-                {/* Step 3: Choose Workflow Mode */}
-                <li className={`cos-step ${isConnected ? 'done' : 'active'}`}>
-                  <div className="step-pin">
-                    {isConnected ? <Check size={14} /> : '2'}
-                  </div>
-                  <div className="step-main">
-                    <div className="step-title-row">
-                      <h4>Chọn cách làm việc cùng Gemini</h4>
-                    </div>
-                    <p className="step-desc">
-                      Bạn có thể chọn 1 trong 2 phương thức tiện lợi tùy nhu cầu:
-                    </p>
-                    <div className="cos-choice-grid">
-                      <div
-                        className={`choice-card ${isConnected ? 'highlight' : ''}`}
-                        onClick={() => setActiveTab('extension')}
-                      >
-                        <div className="choice-header">
-                          <PlugZap size={18} />
-                          <strong>Cách 1: Dùng Extension (Tự động 100%)</strong>
-                          <span className="choice-pill">Khuyên dùng</span>
-                        </div>
-                        <p>
-                          Cài tiện ích 1 lần duy nhất cho Edge hoặc Chrome. Studio sẽ tự động chuyển câu hỏi sang tab Gemini và nhận câu trả lời về giao diện đẹp mắt.
-                        </p>
-                        <span className="choice-link">
-                          Xem hướng dẫn cài đặt trực quan <ChevronRight size={13} />
-                        </span>
-                      </div>
-
-                      <div
-                        className="choice-card"
-                        onClick={() => setActiveTab('manual')}
-                      >
-                        <div className="choice-header">
-                          <BookOpen size={18} />
-                          <strong>Cách 2: Chế độ Thủ công (Copy-Paste)</strong>
-                          <span className="choice-pill plain">Không cần cài gì</span>
-                        </div>
-                        <p>
-                          Studio tự động gom các file liên quan thành prompt hoàn chỉnh. Bạn chỉ việc nhấn Copy và dán vào bất kỳ trình duyệt nào (Edge, Chrome, Brave, Firefox).
-                        </p>
-                        <span className="choice-link">
-                          Xem quy trình thủ công <ChevronRight size={13} />
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </li>
-
-                {/* Step 4: Ask Question */}
-                <li className="cos-step">
-                  <div className="step-pin">3</div>
-                  <div className="step-main">
-                    <div className="step-title-row">
-                      <h4>Đặt bất kỳ câu hỏi nào bạn muốn</h4>
-                    </div>
-                    <p className="step-desc">
-                      Hỏi về cách vận hành, tìm bug, giải thích thuật toán, hoặc hướng dẫn chạy app từng bước một cho người mới bắt đầu.
-                    </p>
-                    <div className="step-actions">
-                      <button className="ghost-button compact" onClick={() => setActiveTab('prompts')}>
-                        <Lightbulb size={14} /> Xem các mẫu câu hỏi hay
-                      </button>
-                    </div>
-                  </div>
-                </li>
-              </ol>
-            </div>
-          )}
-
-          {/* TAB 2: EXTENSION SETUP WITH INTERACTIVE VISUAL STAGE */}
-          {activeTab === 'extension' && (
-            <div className="cos-pane">
-              {/* Browser Segment Picker */}
-              <div className="cos-browser-picker">
-                <span className="picker-label">Chọn trình duyệt bạn đang sử dụng:</span>
-                <div className="browser-segments" role="radiogroup" aria-label="Trình duyệt">
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={browser === 'edge'}
-                    className={`browser-option ${browser === 'edge' ? 'is-selected' : ''}`}
-                    onClick={() => { setBrowser('edge'); setActiveSpot(null); }}
-                  >
-                    <Globe2 size={16} />
-                    <span><b>Microsoft Edge</b> (Có sẵn trên Windows - Khuyên dùng)</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={browser === 'chrome'}
-                    className={`browser-option ${browser === 'chrome' ? 'is-selected' : ''}`}
-                    onClick={() => { setBrowser('chrome'); setActiveSpot(null); }}
-                  >
-                    <Globe2 size={16} />
-                    <span><b>Google Chrome</b> (Phổ biến)</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Status Header */}
-              <div className="ext-status-strip">
-                <div className={`status-pill ${isConnected ? 'connected' : 'waiting'}`}>
-                  <span className="dot" />
-                  <span>{isConnected ? 'Extension: Đã kết nối thành công' : 'Extension: Chờ cài đặt & kết nối'}</span>
-                </div>
-                <button
-                  className="ghost-button compact zoom-btn"
-                  onClick={() => setIsEnlarged(true)}
-                  title="Phóng to ảnh mô phỏng trực quan"
-                >
-                  <Maximize2 size={13} />
-                  <span>Phóng to mô phỏng</span>
-                </button>
-              </div>
-
-              {/* Dual-Column Layout: Left Moves + Right Interactive Stage */}
-              <div className="cos-guide-layout">
-                {/* Moves Column */}
-                <div className="cos-guide-moves-col">
-                  <h4 className="column-title">Các bước thao tác ({browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome'})</h4>
-                  <ol className="guide-moves">
-                    {extensionMoves.map((m) => {
-                      const isLit = activeSpot === m.id;
-                      return (
-                        <li
-                          key={m.id}
-                          className={`guide-move ${isLit ? 'is-lit' : ''}`}
-                          onMouseEnter={() => setActiveSpot(m.id)}
-                          onMouseLeave={() => setActiveSpot(null)}
-                          onClick={() => setActiveSpot(m.id)}
-                          tabIndex={0}
-                        >
-                          <span className="guide-pin">{m.id}</span>
-                          <div className="move-body">
-                            <strong className="move-title">{m.title}</strong>
-                            <p className="move-desc">{m.description}</p>
-                            {m.action && (
-                              <button
-                                className="action-pill-btn"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  m.action?.onClick();
-                                }}
-                              >
-                                <m.action.icon size={13} />
-                                <span>{m.action.label}</span>
-                              </button>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </div>
-
-                {/* Stage Column (Interactive Mockup with Hotspots) */}
-                <div className="cos-guide-stage-col">
-                  <div className="column-head">
-                    <span className="stage-caption">Mô phỏng vị trí thao tác trên màn hình:</span>
-                    <span className="stage-hint">Rê chuột vào từng bước để sáng đèn vị trí</span>
-                  </div>
-
-                  {renderBrowserStage()}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: MODES & MODELS HUB (NEW) */}
-          {activeTab === 'modes-models' && (
-            <div className="cos-pane">
-              {/* Header Box */}
-              <div className="modes-lead-card">
-                <div className="lead-icon-circle">
-                  <Sliders size={24} />
-                </div>
-                <div>
-                  <h3>Trung tâm Điều khiển Chế độ &amp; Mô hình Gemini</h3>
-                  <p>
-                    Tùy biến sức mạnh của Gemini để giải quyết đúng bài toán: từ đọc kiến trúc toàn diện, rà soát lỗ hổng bảo mật, cho tới chọn mô hình phù hợp (Flash siêu tốc vs Pro suy luận sâu).
-                  </p>
-                </div>
-              </div>
-
-              {/* Section 1: Choose AI Model */}
-              <div className="config-section">
-                <div className="section-head-row">
-                  <div>
-                    <h4>1. Chọn Mô hình AI (Gemini Model)</h4>
-                    <span className="subhead-text">Mô hình AI xử lý mã nguồn của bạn:</span>
-                  </div>
-                  <span className="active-badge">
-                    Đang chọn: <b>{selectedModel === 'gemini-pro' ? 'Gemini Pro' : selectedModel === 'gemini-flash' ? 'Gemini Flash' : selectedModel === 'gemini-thinking' ? 'Gemini Thinking' : (!selectedModel || selectedModel === 'auto') ? 'Theo Gemini Web' : selectedModel}</b>
-                  </span>
-                </div>
-
-                <div className="models-grid">
-                  <div
-                    className={`model-card ${selectedModel === 'gemini-pro' ? 'is-active' : ''}`}
-                    onClick={() => onSelectModel?.('gemini-pro')}
-                  >
-                    <div className="model-head">
-                      <div className="model-icon pro"><Sparkles size={18} /></div>
-                      <div className="model-titles">
-                        <strong>Gemini 2.5 Pro</strong>
-                        <span className="model-tag-rec">Khuyên dùng cho Code</span>
-                      </div>
-                      {selectedModel === 'gemini-pro' && <CheckCircle2 size={16} className="selected-check" />}
-                    </div>
-                    <p className="model-summary">
-                      Cửa sổ ngữ cảnh <b>2.000.000 tokens</b> khổng lồ. Hiểu trọn vẹn sự liên kết giữa hàng trăm file, suy luận kiến trúc phức tạp và giải quyết các bài toán lớn.
-                    </p>
-                    <div className="model-stats">
-                      <span>Độ sâu: ★★★★★</span>
-                      <span>Ngữ cảnh: 2M Tokens</span>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-card ${selectedModel === 'gemini-flash' ? 'is-active' : ''}`}
-                    onClick={() => onSelectModel?.('gemini-flash')}
-                  >
-                    <div className="model-head">
-                      <div className="model-icon flash"><Zap size={18} /></div>
-                      <div className="model-titles">
-                        <strong>Gemini 2.5 Flash</strong>
-                        <span className="model-tag-speed">Siêu tốc độ 1-2s</span>
-                      </div>
-                      {selectedModel === 'gemini-flash' && <CheckCircle2 size={16} className="selected-check" />}
-                    </div>
-                    <p className="model-summary">
-                      Tốc độ phản hồi cực nhanh chỉ 1-2 giây. Phù hợp hoàn hảo cho việc tra cứu cú pháp, giải thích hàm ngắn, chỉnh sửa đoạn code nhỏ hoặc hỏi đáp nhanh.
-                    </p>
-                    <div className="model-stats">
-                      <span>Tốc độ: ★★★★★</span>
-                      <span>Độ trễ: Cực thấp</span>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-card ${selectedModel === 'gemini-thinking' ? 'is-active' : ''}`}
-                    onClick={() => onSelectModel?.('gemini-thinking')}
-                  >
-                    <div className="model-head">
-                      <div className="model-icon think"><Brain size={18} /></div>
-                      <div className="model-titles">
-                        <strong>Gemini Thinking</strong>
-                        <span className="model-tag-deep">Tư duy từng bước</span>
-                      </div>
-                      {selectedModel === 'gemini-thinking' && <CheckCircle2 size={16} className="selected-check" />}
-                    </div>
-                    <p className="model-summary">
-                      Suy luận logic nhiều tầng (Chain of Thought). Tự kiểm tra lại từng giả định trước khi trả lời, cực kỳ xuất sắc khi tìm các bug logic xoắn não và thiết kế giải thuật.
-                    </p>
-                    <div className="model-stats">
-                      <span>Suy luận: Chuyên sâu</span>
-                      <span>Logic: Đỉnh cao</span>
-                    </div>
-                  </div>
-
-                  <div
-                    className={`model-card ${selectedModel === 'auto' ? 'is-active' : ''}`}
-                    onClick={() => onSelectModel?.('auto')}
-                  >
-                    <div className="model-head">
-                      <div className="model-icon auto"><Globe2 size={18} /></div>
-                      <div className="model-titles">
-                        <strong>Tự động (Theo Web)</strong>
-                        <span className="model-tag-auto">Theo tab mở sẵn</span>
-                      </div>
-                      {selectedModel === 'auto' && <CheckCircle2 size={16} className="selected-check" />}
-                    </div>
-                    <p className="model-summary">
-                      Sử dụng chính xác mô hình mà bạn đang chọn sẵn trên giao diện tab <code>gemini.google.com</code> của trình duyệt.
-                    </p>
-                    <div className="model-stats">
-                      <span>Tự động thích ứng</span>
-                      <span>Không cần cấu hình</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Guide to 2-way sync model on Gemini Web */}
-                <div className="gemini-web-model-tip">
-                  <div className="tip-header">
-                    <Globe2 size={15} />
-                    <strong>Cơ chế Đồng bộ Model 2 chiều tự động với Gemini Web:</strong>
-                  </div>
-                  <ol className="tip-steps">
-                    <li>Khi Extension đã kết nối, bạn chọn bất kỳ model nào trên thanh trên cùng của Studio — Extension sẽ <b>tự động mở menu chọn chế độ trên tab gemini.google.com và chuyển model thật</b> ngay lập tức!</li>
-                    <li>Bấm nút <b>Quét từ Web</b> trong menu chọn Model để lấy đúng danh sách các mô hình mà tài khoản Google của bạn đang có (ví dụ: 2.5 Pro, 2.5 Flash, Thinking, Deep Think…).</li>
-                    <li>Nếu bạn đổi model trực tiếp trên trình duyệt, Studio cũng tự động nhận biết và cập nhật hiển thị đồng bộ theo thời gian thực.</li>
-                  </ol>
-                </div>
-              </div>
-
-              {/* Section 2: Choose Analysis Mode */}
-              <div className="config-section">
-                <div className="section-head-row">
-                  <div>
-                    <h4>2. Chọn Chế độ Phân tích Chuyên biệt (Analysis Mode)</h4>
-                    <span className="subhead-text">Tự động định hướng phong cách và góc nhìn phân tích của Gemini:</span>
-                  </div>
-                  <span className="active-badge">
-                    Đang chọn: <b>{selectedMode === 'vibe-code' ? '⚡ Vibe Coding (Đề xuất code kèm Diff)' : selectedMode === 'general' ? 'Tổng quan & Kiến trúc' : selectedMode === 'bug-audit' ? 'Rà soát Bug & Bảo mật' : selectedMode === 'refactor' ? 'Tối ưu & Tái cấu trúc' : 'Soạn thảo Tài liệu'}</b>
-                  </span>
-                </div>
-
-                <div className="analysis-modes-grid">
-                  <div
-                    className={`mode-card ${selectedMode === 'vibe-code' ? 'is-active' : ''}`}
-                    onClick={() => onSelectMode?.('vibe-code')}
-                  >
-                    <div className="mode-card-header">
-                      <Zap size={18} className="mode-ico vibe" />
-                      <strong>⚡ 1. Vibe Coding (Đề xuất code kèm Diff)</strong>
-                      {selectedMode === 'vibe-code' && <Check size={14} className="mode-check" />}
-                    </div>
-                    <p>
-                      Đóng vai Lập trình viên Vibe Coding. Xuất code hoàn chỉnh gắn thẻ file (<code>// FILE: path</code>) kèm nút đề xuất xem Diff và duyệt ghi vào dự án.
-                    </p>
-                    <span className="mode-usecase">Dành cho: Hiện thực tính năng mới, sửa code có kiểm soát</span>
-                  </div>
-
-                  <div
-                    className={`mode-card ${selectedMode === 'general' ? 'is-active' : ''}`}
-                    onClick={() => onSelectMode?.('general')}
-                  >
-                    <div className="mode-card-header">
-                      <Layers3 size={18} className="mode-ico general" />
-                      <strong>1. Tổng quan &amp; Kiến trúc</strong>
-                      {selectedMode === 'general' && <Check size={14} className="mode-check" />}
-                    </div>
-                    <p>
-                      Đóng vai Trợ lý Kiến trúc. Giải thích toàn diện luồng dữ liệu, cách các module giao tiếp và mục đích tổng thể của dự án bằng ngôn ngữ dễ hiểu.
-                    </p>
-                    <span className="mode-usecase">Dành cho: Người mới, tiếp cận dự án lạ</span>
-                  </div>
-
-                  <div
-                    className={`mode-card ${selectedMode === 'bug-audit' ? 'is-active' : ''}`}
-                    onClick={() => onSelectMode?.('bug-audit')}
-                  >
-                    <div className="mode-card-header">
-                      <ShieldAlert size={18} className="mode-ico bug" />
-                      <strong>2. Rà soát Bug &amp; Bảo mật</strong>
-                      {selectedMode === 'bug-audit' && <Check size={14} className="mode-check" />}
-                    </div>
-                    <p>
-                      Đóng vai Chuyên gia An ninh &amp; Rà soát Lỗi. Tập trung tìm kiếm các lỗ hổng bảo mật, lỗi logic ngầm, memory leak và các ngoại lệ chưa được xử lý.
-                    </p>
-                    <span className="mode-usecase">Dành cho: Kiểm tra an ninh, rà soát trước khi release</span>
-                  </div>
-
-                  <div
-                    className={`mode-card ${selectedMode === 'refactor' ? 'is-active' : ''}`}
-                    onClick={() => onSelectMode?.('refactor')}
-                  >
-                    <div className="mode-card-header">
-                      <Wrench size={18} className="mode-ico refactor" />
-                      <strong>3. Tối ưu &amp; Tái cấu trúc</strong>
-                      {selectedMode === 'refactor' && <Check size={14} className="mode-check" />}
-                    </div>
-                    <p>
-                      Đóng vai Kỹ sư Clean Code. Đề xuất tách file, tái cấu trúc hàm, áp dụng Design Pattern chuẩn mực và tối ưu tốc độ thuật toán.
-                    </p>
-                    <span className="mode-usecase">Dành cho: Dọn dẹp code, nâng cấp hiệu năng</span>
-                  </div>
-
-                  <div
-                    className={`mode-card ${selectedMode === 'docs' ? 'is-active' : ''}`}
-                    onClick={() => onSelectMode?.('docs')}
-                  >
-                    <div className="mode-card-header">
-                      <FileText size={18} className="mode-ico docs" />
-                      <strong>4. Soạn thảo Tài liệu</strong>
-                      {selectedMode === 'docs' && <Check size={14} className="mode-check" />}
-                    </div>
-                    <p>
-                      Đóng vai Technical Writer. Tự động viết tài liệu User Manual cho người dùng cuối, tài liệu API/Swagger, hoặc hướng dẫn cài đặt từng bước.
-                    </p>
-                    <span className="mode-usecase">Dành cho: Bàn giao dự án, viết hướng dẫn sử dụng</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: ZERO-INSTALL MANUAL MODE */}
-          {activeTab === 'manual' && (
-            <div className="cos-pane">
-              <div className="cos-lead-box">
-                <BookOpen size={20} />
-                <div>
-                  <strong>Chế độ Thủ công (Không cần Extension / Zero-install)</strong>
-                  <p>
-                    Bạn sử dụng máy tính cơ quan, công ty hạn chế quyền cài tiện ích, hoặc muốn dùng ngay lập tức? Chế độ Thủ công hoạt động 100% trên <b>mọi trình duyệt</b> (Edge, Chrome, Brave, Cốc Cốc, Firefox, Safari) mà không yêu cầu cài đặt bất kỳ thành phần nào.
-                  </p>
-                </div>
-              </div>
-
-              {/* 3-Step Flow Diagram */}
-              <div className="manual-stepper-cards">
-                <div className="manual-step-item">
-                  <div className="manual-num">Bước 1</div>
-                  <div className="manual-card">
-                    <div className="manual-icon-orb">
-                      <Terminal size={20} />
-                    </div>
-                    <strong>Nhập câu hỏi trong Studio</strong>
-                    <p>
-                      Gõ câu hỏi bạn thắc mắc về mã nguồn. Studio sẽ tự động quét dự án và gom <b>12 file quan trọng nhất</b> (tùy chỉnh tối đa 40 file trong Cài đặt) vào bộ nhớ tạm.
-                    </p>
-                    <span className="manual-tag">Tự động gom code</span>
-                  </div>
-                </div>
-
-                <div className="flow-arrow-symbol">➔</div>
-
-                <div className="manual-step-item">
-                  <div className="manual-num">Bước 2</div>
-                  <div className="manual-card">
-                    <div className="manual-icon-orb">
-                      <ExternalLink size={20} />
-                    </div>
-                    <strong>Dán vào Gemini Web (Ctrl+V)</strong>
-                    <p>
-                      Mở tab <b>gemini.google.com</b> trên trình duyệt bất kỳ, ấn <code>Ctrl + V</code> và bấm Gửi để nhận phân tích chuyên sâu từ mô hình AI mạnh mẽ nhất.
-                    </p>
-                    <button
-                      className="outline-button compact"
-                      onClick={() => onOpenGemini('default')}
-                    >
-                      Mở Gemini Web ngay ↗
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flow-arrow-symbol">➔</div>
-
-                <div className="manual-step-item">
-                  <div className="manual-num">Bước 3</div>
-                  <div className="manual-card">
-                    <div className="manual-icon-orb">
-                      <Eye size={20} />
-                    </div>
-                    <strong>Xem phản hồi trong Studio</strong>
-                    <p>
-                      Copy câu trả lời từ Gemini, bấm nút <i>"Dán câu trả lời thủ công"</i> ở góc phải Studio để xem định dạng Code block, Markdown và lưu trữ lịch sử.
-                    </p>
-                    <span className="manual-tag">Định dạng code đẹp</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Tips & Comparison Box */}
-              <div className="cos-features-comparison">
-                <h4>So sánh hai phương thức vận hành:</h4>
-                <div className="comparison-table">
-                  <div className="comp-row head">
-                    <div>Tiêu chí</div>
-                    <div>Dùng Extension (Khuyên dùng)</div>
-                    <div>Chế độ Thủ công</div>
-                  </div>
-                  <div className="comp-row">
-                    <div>Tốc độ &amp; Thao tác</div>
-                    <div className="good">Tự động 100% (1 click gửi &amp; nhận về)</div>
-                    <div>Cần copy và dán tay (Ctrl+C, Ctrl+V)</div>
-                  </div>
-                  <div className="comp-row">
-                    <div>Yêu cầu cài đặt</div>
-                    <div>Cài Extension 1 lần duy nhất</div>
-                    <div className="good">Không cần cài bất kỳ thứ gì</div>
-                  </div>
-                  <div className="comp-row">
-                    <div>Trình duyệt hỗ trợ</div>
-                    <div>Microsoft Edge &amp; Google Chrome</div>
-                    <div className="good">Tất cả trình duyệt (Edge, Chrome, Brave, Firefox,...)</div>
-                  </div>
-                  <div className="comp-row">
-                    <div>Độ an toàn</div>
-                    <div className="good">Duyệt Diff &amp; lệnh 100% có Checkpoint</div>
-                    <div className="good">100% Read-Only (hoặc dán phản hồi Agent)</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 5: SMART PROMPT TEMPLATES */}
-          {activeTab === 'prompts' && (
-            <div className="cos-pane">
-              <div className="prompts-head-bar">
-                <div>
-                  <h4 className="prompts-title">Mẹo đặt câu hỏi thông minh cho người mới</h4>
-                  <p className="prompts-desc">
-                    Không cần rành lập trình! Chọn một mẫu câu bên dưới, Studio sẽ tự động nạp câu hỏi và bắt đầu phân tích:
-                  </p>
-                </div>
-
-                {/* Filter categories */}
-                <div className="prompt-filters">
-                  <button
-                    className={`filter-btn ${promptCategory === 'all' ? 'active' : ''}`}
-                    onClick={() => setPromptCategory('all')}
-                  >
-                    Tất cả
-                  </button>
-                  <button
-                    className={`filter-btn ${promptCategory === 'beginner' ? 'active' : ''}`}
-                    onClick={() => setPromptCategory('beginner')}
-                  >
-                    Người mới
-                  </button>
-                  <button
-                    className={`filter-btn ${promptCategory === 'analysis' ? 'active' : ''}`}
-                    onClick={() => setPromptCategory('analysis')}
-                  >
-                    Phân tích
-                  </button>
-                  <button
-                    className={`filter-btn ${promptCategory === 'docs' ? 'active' : ''}`}
-                    onClick={() => setPromptCategory('docs')}
-                  >
-                    Tài liệu
-                  </button>
-                  <button
-                    className={`filter-btn ${promptCategory === 'refactor' ? 'active' : ''}`}
-                    onClick={() => setPromptCategory('refactor')}
-                  >
-                    Tối ưu
-                  </button>
-                </div>
-              </div>
-
-              {/* Prompt Card Grid */}
-              <div className="cos-prompts-grid">
-                {filteredPrompts.map((item, idx) => (
-                  <div key={idx} className="cos-prompt-card">
-                    <div className="card-top">
-                      <span className={`prompt-tag ${item.tagClass}`}>{item.tag}</span>
-                      <h5>{item.title}</h5>
-                    </div>
-                    <p className="prompt-text">"{item.prompt}"</p>
-                    <div className="card-foot">
-                      <button
-                        className="btn-use-prompt"
-                        onClick={() => {
-                          onSelectPrompt(item.prompt);
-                          onClose();
-                        }}
-                      >
-                        <span>Sử dụng prompt này</span>
-                        <ArrowRight size={14} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 6: SAFETY & PRIVACY COMMITMENTS */}
-          {activeTab === 'safety' && (
-            <div className="cos-pane">
-              <div className="safety-hero-card">
-                <div className="safety-hero-icon">
-                  <ShieldCheck size={36} />
-                </div>
-                <div>
-                  <h3>Cam kết An toàn Tuyệt đối 100% cho Mã Nguồn</h3>
-                  <p>
-                    Gemini Project Studio được thiết kế với tiêu chuẩn an toàn bảo mật nghiêm ngặt nhất. Bạn hoàn toàn yên tâm khi sử dụng với bất kỳ dự án nào.
-                  </p>
-                </div>
-              </div>
-
-              <div className="safety-pillars-grid">
-                <div className="pillar-card">
-                  <div className="pillar-num">01</div>
-                  <div className="pillar-icon"><Shield size={20} /></div>
-                  <h4>Kiểm soát Duyệt 100% &amp; Checkpoint</h4>
-                  <p>
-                    Chế độ Chat mặc định chỉ đọc. Mọi đề xuất sửa file hay lệnh chạy trong Agent luôn yêu cầu bạn duyệt kèm bản xem trước Diff và lưu Checkpoint hoàn tác ngoài thư mục dự án.
-                  </p>
-                </div>
-
-                <div className="pillar-card">
-                  <div className="pillar-num">02</div>
-                  <div className="pillar-icon"><Laptop size={20} /></div>
-                  <h4>Xử lý Local &amp; Chặn File Nhạy cảm</h4>
-                  <p>
-                    Bộ quét chỉ mục chạy hoàn toàn cục bộ trên <code>127.0.0.1</code> và tự động chặn cứng các tệp nhạy cảm (<code>.env</code>, khóa riêng tư <code>.pem</code>/<code>.key</code>, credentials) cũng như chống thoát thư mục qua symlink.
-                  </p>
-                </div>
-
-                <div className="pillar-card">
-                  <div className="pillar-num">03</div>
-                  <div className="pillar-icon"><KeyRound size={20} /></div>
-                  <h4>Không cần API Key / Thẻ Visa</h4>
-                  <p>
-                    Tận dụng trực tiếp tài khoản Google Gemini Web cá nhân của bạn qua cầu nối cục bộ có mã ghép đôi (Bearer Token). Không phát sinh chi phí API hay lộ khóa.
-                  </p>
-                </div>
-
-                <div className="pillar-card">
-                  <div className="pillar-num">04</div>
-                  <div className="pillar-icon"><Eye size={20} /></div>
-                  <h4>Minh bạch Ngữ cảnh &amp; Chống Prompt Injection</h4>
-                  <p>
-                    Bạn luôn kiểm tra được danh sách file ngữ cảnh trước khi gửi. Toàn bộ nội dung file, log và kết quả công cụ đều được đóng khung dữ liệu chưa tin cậy rõ ràng.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Modal Actions Footer */}
-        <div className="cos-footer">
-          <div className="footer-left">
-            <span className="footer-status-indicator">
-              <span className={`dot ${isConnected ? 'online' : 'offline'}`} />
-              {isConnected ? `Bridge đang hoạt động: Đã kết nối (${effectiveBridgeUrl})` : `Bridge: Sẵn sàng kết nối tại ${effectiveBridgeUrl}`}
-            </span>
-          </div>
-
-          <div className="footer-right">
-            <button className="outline-button" onClick={onClose}>
-              Đóng hướng dẫn
-            </button>
-
-            {activeTab === 'quickstart' && (
-              <button className="primary-button" onClick={() => setActiveTab('extension')}>
-                Xem hướng dẫn cài Extension <ChevronRight size={15} />
-              </button>
-            )}
-
-            {activeTab === 'extension' && (
-              <button className="primary-button" onClick={() => setActiveTab('modes-models')}>
-                Xem đổi chế độ &amp; model <ChevronRight size={15} />
-              </button>
-            )}
-
-            {activeTab === 'modes-models' && (
-              <button className="primary-button" onClick={() => setActiveTab('prompts')}>
-                Xem các mẫu câu hỏi hay <ChevronRight size={15} />
-              </button>
-            )}
-
-            {activeTab === 'manual' && (
-              <button className="primary-button" onClick={() => setActiveTab('prompts')}>
-                Chọn câu hỏi mẫu ngay <ChevronRight size={15} />
-              </button>
-            )}
-
-            {activeTab === 'prompts' && (
-              <button className="primary-button" onClick={onClose}>
-                Bắt đầu trò chuyện ngay ➔
-              </button>
-            )}
-
-            {activeTab === 'safety' && (
-              <button className="primary-button" onClick={() => setActiveTab('quickstart')}>
-                Quay lại Bắt đầu nhanh
-              </button>
-            )}
-          </div>
-        </div>
+function Step({ n, title, text, action, done }: { n: number; title: string; text: ReactNode; action?: ReactNode; done?: boolean }) {
+  return (
+    <li className={`guide-step ${done ? 'done' : ''}`}>
+      <span className="guide-step-n" aria-hidden="true">{done ? <Check size={13} strokeWidth={3} /> : n}</span>
+      <div className="guide-step-body">
+        <strong>{title}</strong>
+        <p>{text}</p>
+        {action && <div className="guide-step-action">{action}</div>}
       </div>
+    </li>
+  );
+}
 
-      {/* Fullscreen Enlarged Dialog (Enlarge Shot feature from chat-on-steroids) */}
-      {isEnlarged && (
-        <div className="cos-enlarge-dialog" onClick={() => setIsEnlarged(false)}>
-          <div className="enlarge-panel" onClick={e => e.stopPropagation()}>
-            <div className="enlarge-head">
-              <h3>Mô phỏng chi tiết cài đặt Extension ({browser === 'edge' ? 'Microsoft Edge' : 'Google Chrome'})</h3>
-              <button className="icon-button" onClick={() => setIsEnlarged(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <div className="enlarge-body">
-              <div className="enlarge-stage-wrapper">
-                <div className="enlarge-stage-canvas">
-                  {renderBrowserStage()}
-                </div>
-                <div className="enlarge-legend">
-                  <h4>Danh sách vị trí cần bấm:</h4>
-                  <ol>
-                    {extensionMoves.map((m) => (
-                      <li key={m.id} className={activeSpot === m.id ? 'is-lit' : ''} onClick={() => setActiveSpot(m.id)}>
-                        <span className="legend-pin">{m.id}</span>
-                        <div>
-                          <strong>{m.title}</strong>
-                          <p>{m.description}</p>
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+function Card({ icon, title, tag, children }: { icon: ReactNode; title: string; tag: string; children: ReactNode }) {
+  return (
+    <div className="guide-card">
+      <div className="guide-card-head">{icon}<strong>{title}</strong><span>{tag}</span></div>
+      <p>{children}</p>
     </div>
+  );
+}
+
+function KeyRow({ keys, text }: { keys: string[]; text: string }) {
+  return (
+    <tr>
+      <td>{keys.map((k, i) => <span key={k}>{i > 0 && <i>+</i>}<kbd>{k}</kbd></span>)}</td>
+      <td>{text}</td>
+    </tr>
   );
 }

@@ -9,10 +9,10 @@ function errText(err: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
 }
 
-type NumKey = 'maxTurns' | 'contextBudgetChars' | 'contextFiles' | 'contextChars' | 'bridgePort';
+type NumKey = 'maxTurns' | 'contextBudgetTokens' | 'contextFiles' | 'contextChars' | 'bridgePort';
 const NUM_KEYS: { key: NumKey; hint: string; restart?: boolean }[] = [
   { key: 'maxTurns', hint: 'Agent dừng và hỏi lại sau số lượt này.' },
-  { key: 'contextBudgetChars', hint: 'Khi cuộc trò chuyện Gemini gần ngân sách này, agent tự mở chat mới kèm bản tóm tắt. Ước lượng, chưa kiểm chứng với giới hạn thật của Gemini.' },
+  { key: 'contextBudgetTokens', hint: 'Tính bằng token (ước lượng ~3,5 ký tự/token). Khi cuộc trò chuyện Gemini gần ngân sách này, agent tự mở chat mới kèm bản tóm tắt. Chưa kiểm chứng với giới hạn thật của Gemini.' },
   { key: 'contextFiles', hint: 'Số file tối đa gửi kèm ở chế độ Chat.' },
   { key: 'contextChars', hint: 'Số ký tự tối đa gửi kèm ở chế độ Chat.' },
   { key: 'bridgePort', hint: 'Cổng cầu nối 127.0.0.1. Đổi cổng cần mở lại ứng dụng và ghép nối lại extension.', restart: true }
@@ -66,7 +66,7 @@ export function SettingsPanel() {
   return (
     <div className="settings-panel">
       <h4>Cài đặt</h4>
-      <p className="agent-rules-note">Phiên bản Studio {data.version}. Cài đặt lưu ngoài dự án.</p>
+      <p className="agent-rules-note">Phiên bản Amee {data.version}. Cài đặt lưu ngoài dự án.</p>
       <label className="settings-row settings-toggle" title="Khi bật, Agent tự tạo/sửa/xoá file theo câu trả lời của Gemini (mỗi thay đổi đều có checkpoint để Hoàn tác).">
         <span>{data.labels.autoApplyEdits || 'Agent tự ghi/tạo/xoá file'}</span>
         <input type="checkbox" checked={autoEdits} onChange={e => setAutoEdits(e.target.checked)} />

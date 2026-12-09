@@ -3,16 +3,17 @@ import type { ChangeEvent, ErrorInfo, FormEvent, KeyboardEvent, MouseEvent, Reac
 import {
   ArrowUp, Bot, BrainCircuit,
   Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCopy, Clock,
-  Code2, Copy, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder,
+  Code2, Copy, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder, Image as ImageIcon,
   FolderOpen, Globe2, HelpCircle, History, KeyRound, Layers3,
   Lightbulb, LoaderCircle, LockKeyhole, MessageSquare, PanelLeft, PanelRight, Pin, PlugZap, Plus, RefreshCw, Save, Search,
   Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Square, TerminalSquare, Undo, WandSparkles, Wrench, X, Zap,
   AtSign, Pencil, RotateCcw, Timer
 } from 'lucide-react';
 import type {
+  AgentState,
   CliSessionState,
   BridgeConnection, ChatMessage, ChatSession, GeminiModelState,
-  Job, Prepared, ProjectFile, SearchMatch, SessionInfo, WorkspaceInfo
+  GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { OnboardingModal, type ModelOption, type ModeOption, type TabType } from './components/OnboardingModal';
@@ -20,7 +21,13 @@ import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
 import { AgentPanel } from './components/AgentPanel';
 import './components/AgentPanel.css';
 import { ComposerModelPicker } from './components/ComposerModelPicker';
+import { AmeeLogo } from './components/AmeeLogo';
+import { ContextIndicator } from './components/ContextUsage';
+import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
+import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { CliWorkspace } from './components/CliWorkspace';
+import { GeminiToolsMenu, GeminiToolChip, MEDIA_TOOLS, GEMINI_TOOLS } from './components/GeminiTools';
+import { ReceivedFiles } from './components/ReceivedFiles';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ModelSyncCard, friendlyModelLabel } from './components/ModelSwitcher';
 import {
@@ -203,6 +210,18 @@ function MainApp() {
   const [agentMode, setAgentModeState] = useState<boolean>(() => readBoolPref('gps.agentMode', false));
   const [agentAuto, setAgentAuto] = useState(false);
   const [agentFullAuto, setAgentFullAuto] = useState(false);
+  const [composerFiles, setComposerFiles] = useState<ComposerFile[]>([]);
+  // Công cụ Gemini (menu "+") cho chế độ Chat: giữ đến khi bỏ chọn (giống Gemini). "Trí thông minh cá nhân": vắng = theo Gemini Web.
+  const [geminiTool, setGeminiTool] = useState<GeminiTool | ''>('');
+  const [personalIntel, setPersonalIntelState] = useState<boolean | undefined>(() => {
+    try { const v = localStorage.getItem('gps.personalIntel'); return v === 'true' ? true : v === 'false' ? false : undefined; } catch { return undefined; }
+  });
+  const setPersonalIntel = useCallback((v: boolean) => { setPersonalIntelState(v); try { localStorage.setItem('gps.personalIntel', String(v)); } catch { /* bỏ qua */ } }, []);
+  const [composerDrag, setComposerDrag] = useState(false);
+  const composerFilesRef = useRef<ComposerFile[]>([]);
+  composerFilesRef.current = composerFiles;
+  const planAutoOpenedRef = useRef('');
+  const [agentCtx, setAgentCtx] = useState<{ context: AgentState['context']; status: AgentState['status'] } | null>(null);
   // Phiên CLI (Codex / Antigravity) chạy thẳng trong thư mục project; danh sách id phiên nhớ trong localStorage.
   const [cliMode, setCliModeState] = useState<boolean>(() => readBoolPref('gps.cliMode', false));
   const [cliIds, setCliIds] = useState<string[]>(() => {
@@ -397,6 +416,23 @@ function MainApp() {
       offAttention?.();
     };
   }, [inform, openInspectorTab]);
+  // Ngữ cảnh của phiên Agent đang chọn (vòng % trong khung nhập).
+  useEffect(() => {
+    if (!window.studio?.agentFor) return undefined;
+    let alive = true;
+    const api = window.studio.agentFor(activeAgentId);
+    const take = (st: AgentState) => {
+      if (!alive || !st) return;
+      setAgentCtx({ context: st.context, status: st.status });
+      // Kế hoạch luôn hiện ở tab Agent bên phải: lần đầu một lượt chạy có kế hoạch thì mở bảng phải (mỗi mục tiêu một lần).
+      const planKey = st.plan && st.plan.items.length > 0 ? `${activeAgentId}|${st.goal}` : '';
+      if (planKey && planAutoOpenedRef.current !== planKey) { planAutoOpenedRef.current = planKey; openInspectorTab('agent'); }
+    };
+    setAgentCtx(null);
+    api.state().then(take).catch(() => undefined);
+    const off = api.onState(take);
+    return () => { alive = false; off(); };
+  }, [activeAgentId, openInspectorTab]);
 
   const agentPendingCount = useMemo(
     () => agentSessions.reduce((sum, s) => sum + (s.pending || 0), 0),
@@ -543,8 +579,11 @@ function MainApp() {
                 firstTokenMs: m.firstTokenMs ?? (job.status === 'streaming' && m.timestamp ? now - m.timestamp : undefined),
                 durationMs: job.status === 'final' && m.timestamp && m.durationMs === undefined ? now - m.timestamp : m.durationMs,
                 status: job.status,
+                // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): chỉ metadata, giữ lại cả khi job chưa chốt.
+                files: job.files && job.files.length ? job.files : m.files,
+                fileErrors: job.fileErrors || m.fileErrors,
                 text: (job.status === 'final' || job.status === 'streaming' || job.status === 'error')
-                  ? (job.answer || statusText(job.status))
+                  ? (job.answer || (job.files && job.files.length ? '' : statusText(job.status)))
                   : job.status === 'cancelled'
                   ? (m.text && !m.text.startsWith('Đang ') ? m.text : 'Đã huỷ yêu cầu.')
                   : m.text
@@ -570,11 +609,16 @@ function MainApp() {
     });
 
     const offConn = window.studio.onConnection(setConnection);
+    // Kết quả mở bộ chọn Drive/Photos… trong tab Gemini.
+    const offUi = window.studio.onUi?.(ev => {
+      if (!active) return;
+      inform(ev.ok ? 'Đã mở bộ chọn trong tab Gemini — chọn tệp ở đó, tệp sẽ đi kèm câu hỏi kế tiếp.' : (ev.error || 'Không mở được bộ chọn tệp trong tab Gemini.'));
+    });
     const interval = window.setInterval(() => {
       window.studio.connection().then(setConnection).catch(() => {});
       window.studio.model?.get().then(st => { if (active && st) setModelState(st); }).catch(() => {});
     }, 3000);
-    return () => { active = false; offJob(); offConn(); window.clearInterval(interval); };
+    return () => { active = false; offJob(); offConn(); offUi?.(); window.clearInterval(interval); };
   }, []);
 
   useEffect(() => {
@@ -773,7 +817,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 2. BẮT BUỘC ghi rõ đường dẫn file tương đối ở dòng đầu tiên của mỗi code block theo định dạng chuẩn:
    // FILE: duong_dan/file.ext
    (hoặc # FILE: duong_dan/file.ext đối với python/sh/yaml)
-3. Giải thích ngắn gọn những thay đổi chính để người dùng dễ xem diff và duyệt trong Studio.${modelNote}\n\n${rawQuestion}`;
+3. Giải thích ngắn gọn những thay đổi chính để người dùng dễ xem diff và duyệt trong Amee.${modelNote}\n\n${rawQuestion}`;
       case 'bug-audit':
         return `[Chế độ: Rà soát Bug & Bảo mật] Đóng vai Chuyên gia An ninh & Rà soát Lỗi cấp cao. Hãy kiểm tra kỹ lưỡng các lỗi logic tiềm ẩn, lỗ hổng bảo mật, rò rỉ tài nguyên và các điểm nghẽn hiệu năng kèm vị trí file/hàm cụ thể:${modelNote}\n\n${rawQuestion}`;
       case 'refactor':
@@ -863,8 +907,40 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       .map(m => ({ role: m.role, text: m.text }));
   }, [messages]);
 
+  /* ---------- tệp đính kèm ở khung nhập ---------- */
+  const addComposerFiles = useCallback(async (list: File[]) => {
+    if (!list.length) return;
+    const { added, errors } = await readFiles(list, composerFilesRef.current);
+    if (added.length) setComposerFiles(prev => [...prev, ...added]);
+    if (errors.length) setError(errors.join(' '));
+  }, []);
+  const removeComposerFile = useCallback((id: string) => {
+    setComposerFiles(prev => { revokeAll(prev.filter(f => f.id === id)); return prev.filter(f => f.id !== id); });
+  }, []);
+  const clearComposerFiles = useCallback(() => {
+    setComposerFiles(prev => { revokeAll(prev); return []; });
+  }, []);
+  useEffect(() => () => revokeAll(composerFilesRef.current), []);
+  const onComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const list = filesFromClipboard(e);
+    if (list.length) { e.preventDefault(); void addComposerFiles(list); }
+  }, [addComposerFiles]);
+  const composerDropProps = {
+    onDragEnter: (e: React.DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && workspace && !busy) { e.preventDefault(); setComposerDrag(true); } },
+    onDragOver: (e: React.DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && workspace && !busy) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
+    onDragLeave: (e: React.DragEvent<HTMLDivElement>) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setComposerDrag(false); },
+    onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+      if (!dragHasFiles(e)) return;
+      e.preventDefault();
+      setComposerDrag(false);
+      if (workspace && !busy) void addComposerFiles(Array.from(e.dataTransfer.files || []));
+    }
+  };
+
   const sendMessage = useCallback(async (customPrompt?: string, opts?: { replaceFromId?: string | null }) => {
-    const rawText = (customPrompt || question).trim();
+    // Tệp đính kèm chỉ đi cùng tin nhắn gõ tay (không áp dụng cho Tạo lại / câu hỏi mẫu).
+    const files = customPrompt ? [] : composerFilesRef.current;
+    const rawText = (customPrompt || question).trim() || (files.length ? 'Hãy xem các tệp đính kèm.' : '');
     if (!rawText || !workspace || busy) return;
     // Sửa & gửi lại / Tạo lại: thay các tin nhắn kể từ replaceFromId bằng cặp hỏi-đáp mới.
     const replaceFromId = opts?.replaceFromId !== undefined ? opts.replaceFromId : (!customPrompt ? editingFromId : null);
@@ -881,11 +957,22 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       try {
         const ag = window.studio.agentFor(activeAgentId);
         const st = await ag.state();
+        const busyAgent = !(!st.id || st.status === 'idle' || st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error');
+        if (busyAgent) throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
+        // Đưa tệp vào hàng đính kèm của phiên Agent; lỗi giữa chừng thì gỡ những tệp đã thêm.
+        const addedIds: string[] = [];
+        try {
+          for (const f of files) addedIds.push((await ag.attach(f.name, f.base64)).id);
+        } catch (e) {
+          for (const id of addedIds) await ag.detach(id).catch(() => undefined);
+          throw e;
+        }
         if (!st.id || st.status === 'idle') await ag.start(rawText);
         else if (st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error') await ag.reply(rawText);
         else throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
         setQuestion('');
         setMention(null);
+        if (files.length) clearComposerFiles();
       } catch (err) {
         setError(normalizedError(err));
       } finally {
@@ -895,7 +982,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     }
 
     const isWebSynced = connection.connected;
-    const text = getPromptWithMode(rawText, analysisMode, selectedModel, isWebSynced);
+    // Tạo ảnh/video/nhạc: gửi đúng câu mô tả của người dùng (không kèm chỉ dẫn phân tích/mã nguồn).
+    const tool = connection.connected ? geminiTool : '';
+    const mediaTool = !!tool && MEDIA_TOOLS.has(tool);
+    const text = mediaTool ? rawText : getPromptWithMode(rawText, analysisMode, selectedModel, isWebSynced);
     setBusy(true);
     setError('');
     const uid = `u-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -903,10 +993,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     try {
       const priorMessages = buildPriorChatContext(baseMessages);
       const isFollowUp = priorMessages.length > 0;
-      const sendOpts = { sessionId: activeSession?.id, priorMessages };
+      if (!connection.connected && files.some(f => f.kind === 'image')) throw new Error('Ảnh chỉ gửi được khi extension đã kết nối với Gemini Web. Bỏ ảnh để chép prompt thủ công (tệp văn bản vẫn được chép kèm).');
+      const sendOpts = { sessionId: activeSession?.id, priorMessages, attachments: files.length ? toPayload(files) : undefined, tool, ...(personalIntel === undefined ? {} : { personal: personalIntel }) };
       const context = await window.studio.prepare(text, activeFile, isFollowUp, sendOpts);
       setPrepared(context);
-      const userMessage: Message = { id: uid, role: 'user', text: rawText, timestamp: Date.now() };
+      const userMessage: Message = { id: uid, role: 'user', text: rawText, timestamp: Date.now(), ...(tool ? { tool } : {}), ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}) };
 
       if (connection.connected) {
         const job = await window.studio.send(text, activeFile, isFollowUp, sendOpts);
@@ -935,7 +1026,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             id: `a-${uid}`,
             role: 'assistant',
             status: 'manual',
-            text: `Extension chưa kết nối. Studio đã **tự động sao chép prompt kèm ngữ cảnh** của ${context.included.length} file vào bộ nhớ tạm!\n\n👉 Bạn chỉ cần:\n1. Mở tab **gemini.google.com**\n2. Bấm **Ctrl+V** để dán và hỏi\n3. Copy câu trả lời từ Gemini rồi bấm **"Dán câu trả lời thủ công"** ở bên dưới.`,
+            text: `Extension chưa kết nối. Amee đã **tự động sao chép prompt kèm ngữ cảnh** của ${context.included.length} file vào bộ nhớ tạm!\n\n👉 Bạn chỉ cần:\n1. Mở tab **gemini.google.com**\n2. Bấm **Ctrl+V** để dán và hỏi\n3. Copy câu trả lời từ Gemini rồi bấm **"Dán câu trả lời thủ công"** ở bên dưới.`,
             included: context.included,
             preparedPrompt: context.prompt,
             timestamp: Date.now()
@@ -944,6 +1035,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         inform('Đã copy prompt kèm code dự án vào clipboard!');
       }
       if (!customPrompt) setQuestion('');
+      if (files.length) clearComposerFiles();
       setEditingFromId(null);
       setMention(null);
     } catch (err) {
@@ -951,7 +1043,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     } finally {
       setBusy(false);
     }
-  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId]);
+  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles]);
 
   const handleCancelChatJob = useCallback(async (jobId?: string) => {
     const id = jobId || inFlightChatMsg?.jobId;
@@ -1343,9 +1435,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             <PanelLeft size={16} />
           </button>
 
-          <div className="brand" title={`Gemini Project Studio v${connection.appVersion || ''}`}>
-            <span className="brand-mono" aria-hidden="true">GS</span>
-            <span className="brand-text">Studio</span>
+          <div className="brand" title={`Amee v${connection.appVersion || ''}`}>
+            <AmeeLogo size={22} />
+            <span className="brand-text">Amee</span>
           </div>
 
           <span className="topbar-sep" />
@@ -1788,6 +1880,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 <AgentPanel
                   key={`transcript-${activeAgentId}`}
                   layout="transcript"
+                  hidePlan={rightInspectorOpen && inspectorTab === 'agent'}
                   sessionId={activeAgentId}
                   connected={connected}
                   workspaceOpen={!!workspace}
@@ -1798,6 +1891,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </div>
             ) : messages.length === 0 ? (
               <div className="welcome welcome-plain">
+                <div className="wp-hello"><AmeeLogo size={36} className="wp-logo" /><span>{greeting()}</span></div>
                 <h2 className="wp-title">{workspace ? workspace.name : 'Chưa mở dự án'}</h2>
                 <dl className="wp-status">
                   <div>
@@ -1947,16 +2041,35 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
                       <div className="message-text">
                         {msg.role === 'user' ? (
-                          msg.text
+                          <>
+                            {msg.tool && GEMINI_TOOLS[msg.tool] && (
+                              <span className="msg-tool" title="Công cụ Gemini đã bật khi gửi">{GEMINI_TOOLS[msg.tool].icon}<span>{GEMINI_TOOLS[msg.tool].chip}</span></span>
+                            )}
+                            {msg.text}
+                            {msg.attachments && msg.attachments.length > 0 && (
+                              <span className="msg-atts">
+                                {msg.attachments.map((a, i) => (
+                                  <span key={i} className="msg-att" title={`${a.name} · ${a.kind === 'image' ? 'ảnh' : 'văn bản'}`}>
+                                    {a.kind === 'image' ? <ImageIcon size={11} /> : <FileText size={11} />}<span>{a.name}</span>
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </>
                         ) : (
-                          <MarkdownRenderer
-                            content={msg.text}
-                            activeFile={activeFile}
-                            availableFiles={files}
-                            allowApply
-                            onProposeWrite={handleProposeWriteFromChat}
-                            onOpenFile={p => void openFileAtLine(p)}
-                          />
+                          <>
+                            {msg.text && (
+                              <MarkdownRenderer
+                                content={msg.text}
+                                activeFile={activeFile}
+                                availableFiles={files}
+                                allowApply
+                                onProposeWrite={handleProposeWriteFromChat}
+                                onOpenFile={p => void openFileAtLine(p)}
+                              />
+                            )}
+                            <ReceivedFiles files={msg.files} fileErrors={msg.fileErrors} onNotice={inform} />
+                          </>
                         )}
                       </div>
 
@@ -1993,7 +2106,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
           {/* Unified Scientific Composer */}
           <div className="composer-area">
-            <div className={`composer ${agentMode ? 'is-agent-mode' : ''}`}>
+            <div className={`composer ${agentMode ? 'is-agent-mode' : ''} ${composerDrag ? 'is-dragging' : ''}`} {...composerDropProps}>
+              <DropOverlay show={composerDrag} />
               {/* Top Strip inside Composer: Pinned File & Prepared Context */}
               {editingFromId && (
                 <div className="composer-context-strip editing">
@@ -2080,6 +2194,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   })}
                 </div>
               )}
+              {!agentMode && geminiTool && (
+                <div className="composer-tool-row">
+                  <GeminiToolChip tool={geminiTool} onClear={() => setGeminiTool('')} />
+                  {!connection.connected && <span className="composer-note">Extension chưa kết nối: công cụ chỉ dùng được khi gửi qua Gemini Web.</span>}
+                </div>
+              )}
+              <AttachmentStrip
+                files={composerFiles}
+                onRemove={removeComposerFile}
+                note={!agentMode && !connection.connected && composerFiles.some(f => f.kind === 'image') ? 'Extension chưa kết nối: ảnh chưa gửi được.' : undefined}
+              />
               {mention && mentionResults.length === 0 && (
                 <div className="mention-popup empty">Không có file nào khớp “{mention.query}”</div>
               )}
@@ -2096,6 +2221,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 value={question}
                 onChange={handleQuestionChange}
                 onKeyDown={handleComposerKey}
+                onPaste={onComposerPaste}
                 onClick={e => refreshMention(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
                 onBlur={() => setMention(null)}
                 rows={3}
@@ -2193,6 +2319,36 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 </div>
 
                 <div className="composer-buttons">
+                  {agentMode ? (
+                    <AttachButton
+                      disabled={!workspace || busy}
+                      count={composerFiles.length}
+                      onPick={list => void addComposerFiles(list)}
+                      title="Đính kèm ảnh chụp lỗi hoặc tệp văn bản cho Agent (dán Ctrl+V / kéo thả cũng được)"
+                    />
+                  ) : (
+                    <GeminiToolsMenu
+                      tool={geminiTool}
+                      onTool={setGeminiTool}
+                      personal={personalIntel}
+                      onPersonal={setPersonalIntel}
+                      onPickFiles={list => void addComposerFiles(list)}
+                      onUploadSource={(src: UploadSource) => {
+                        const api = window.studio.uploadSource;
+                        if (!api) { inform('Bản Amee này chưa hỗ trợ mở bộ chọn trong tab Gemini.'); return; }
+                        void api(src).then(r => { if (!r.ok) inform(r.error || 'Không mở được bộ chọn tệp.'); else inform('Đang mở bộ chọn trong tab Gemini…'); }).catch(err => inform(normalizedError(err)));
+                      }}
+                      connected={connection.connected}
+                      disabled={!workspace || busy}
+                    />
+                  )}
+                  {agentMode && agentCtx && agentCtx.context.chatIndex > 0 && (
+                    <ContextIndicator
+                      context={agentCtx.context}
+                      canRotate={agentCtx.status !== 'running' && agentCtx.status !== 'waiting_approval'}
+                      onRotate={() => { void window.studio.agentFor(activeAgentId).rotateNext().then(st => setAgentCtx({ context: st.context, status: st.status })).catch(() => undefined); }}
+                    />
+                  )}
                   <ComposerModelPicker
                     connected={connected}
                     modelState={modelState}
@@ -2486,12 +2642,12 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <span className={'connection-dot ' + (connected ? 'online' : '')} />
                     <strong>{connected ? 'Extension đã kết nối sẵn sàng' : 'Chưa kết nối Extension trình duyệt'}</strong>
                   </div>
-                  <small>{connection.url}{connection.appVersion ? ` · Studio v${connection.appVersion}` : ''}</small>
+                  <small>{connection.url}{connection.appVersion ? ` · Amee v${connection.appVersion}` : ''}</small>
                   {connection.extension && connection.extension.status !== 'unknown' && (
                     <small className={'bridge-compat ' + connection.extension.status} role="status">
                       {connection.extension.status === 'ok' && `Extension khớp phiên bản (v${connection.extension.version}, giao thức ${connection.extension.protocol}) ✓`}
                       {connection.extension.status === 'outdated' && `Extension CŨ${connection.extension.version ? ` (v${connection.extension.version})` : ''}: chạy cap-nhat-extension.bat rồi bấm Reload ở trang extensions của trình duyệt.`}
-                      {connection.extension.status === 'newer' && `Extension mới hơn Studio (v${connection.extension.version}): hãy cập nhật ứng dụng Studio.`}
+                      {connection.extension.status === 'newer' && `Extension mới hơn Amee (v${connection.extension.version}): hãy cập nhật ứng dụng Amee.`}
                     </small>
                   )}
                 </div>
@@ -2576,7 +2732,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             <div className="modal-head">
               <div>
                 <h3>Nhập phản hồi từ Gemini Web</h3>
-                <p>Dùng khi gửi prompt thủ công và muốn lưu câu trả lời về Studio để xem định dạng Markdown hoặc áp dụng code vào file.</p>
+                <p>Dùng khi gửi prompt thủ công và muốn lưu câu trả lời về Amee để xem định dạng Markdown hoặc áp dụng code vào file.</p>
               </div>
               <button className="icon-button" onClick={closeManual} aria-label="Đóng"><X size={18} /></button>
             </div>
@@ -2649,6 +2805,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       />
     </div>
   );
+}
+
+/** Lời chào theo giờ trong ngày cho màn hình chào. */
+function greeting(now = new Date()): string {
+  const h = now.getHours();
+  if (h < 5) return 'Khuya rồi, cùng làm nốt nhé';
+  if (h < 11) return 'Chào buổi sáng';
+  if (h < 14) return 'Chào buổi trưa';
+  if (h < 18) return 'Chào buổi chiều';
+  return 'Chào buổi tối';
 }
 
 export default function App() {

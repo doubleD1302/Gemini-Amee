@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
-import { ArrowUp, ChevronRight, LoaderCircle, LogIn, Plus, RefreshCw, Square, Trash2, Users, X } from 'lucide-react';
+import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
+import { ArrowUp, ChevronRight, FileText, Image as ImageIcon, LoaderCircle, LogIn, Plus, RefreshCw, Square, Trash2, Users, X } from 'lucide-react';
 import type { CliItem, CliKind, CliModels, CliProfile, CliQuota, CliSessionState } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { AttachButton, AttachmentStrip, DropOverlay } from './ComposerAttachments';
+import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from '../utils/attachments';
 import './CliWorkspace.css';
 
 interface Prefs { profileId: string; model: Record<string, string>; effort: Record<string, string>; speed: Record<string, boolean>; }
@@ -68,6 +70,15 @@ function ItemView({ item }: { item: CliItem }) {
       return (
         <div className="cli-item user">
           <div className="cli-user-text">{item.text}</div>
+          {item.attachments && item.attachments.length > 0 && (
+            <div className="msg-atts">
+              {item.attachments.map((a, i) => (
+                <span key={i} className="msg-att" title={`${a.name} · ${a.kind === 'image' ? 'ảnh' : 'văn bản'}`}>
+                  {a.kind === 'image' ? <ImageIcon size={11} /> : <FileText size={11} />}<span>{a.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
           {item.meta && <div className="cli-item-meta">{item.meta}</div>}
         </div>
       );
@@ -183,7 +194,7 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
         <input value={name} onChange={e => setName(e.target.value)} placeholder="tên-profile" maxLength={32} onKeyDown={e => { if (e.key === 'Enter' && name.trim()) void add(); }} aria-label="Tên profile mới" />
         <button type="button" className="cli-text-btn" disabled={!name.trim() || busy === 'add'} onClick={() => void add()}><Plus size={12} /> Thêm</button>
       </div>
-      <p className="cli-profiles-foot">Mỗi profile là một thư mục riêng ({kind === 'codex' ? '~/.codex-<tên>' : '~/.agy-<tên>'}) đăng nhập một tài khoản riêng. Studio không đọc thông tin đăng nhập.</p>
+      <p className="cli-profiles-foot">Mỗi profile là một thư mục riêng ({kind === 'codex' ? '~/.codex-<tên>' : '~/.agy-<tên>'}) đăng nhập một tài khoản riêng. Amee không đọc thông tin đăng nhập.</p>
     </aside>
   );
 }
@@ -257,13 +268,39 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, onToast, onFiles
   const speed = profile?.kind === 'codex' ? (prefs.speed[profileId] ?? profile.defaults.speed) : false;
   const running = state?.status === 'running';
 
+  const [files, setFiles] = useState<ComposerFile[]>([]);
+  const [drag, setDrag] = useState(false);
+  const filesRef = useRef<ComposerFile[]>([]);
+  filesRef.current = files;
+  useEffect(() => () => revokeAll(filesRef.current), []);
+  const addFiles = useCallback(async (list: File[]) => {
+    if (!list.length) return;
+    const { added, errors } = await readFiles(list, filesRef.current);
+    if (added.length) setFiles(prev => [...prev, ...added]);
+    if (errors.length) onToast(errors.join(' '));
+  }, [onToast]);
+  const removeFile = (id: string) => setFiles(prev => { revokeAll(prev.filter(f => f.id === id)); return prev.filter(f => f.id !== id); });
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const list = filesFromClipboard(e);
+    if (list.length) { e.preventDefault(); void addFiles(list); }
+  };
+  const canDrop = workspaceOpen && !running;
+  const dropProps = {
+    onDragEnter: (e: DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && canDrop) { e.preventDefault(); setDrag(true); } },
+    onDragOver: (e: DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && canDrop) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
+    onDragLeave: (e: DragEvent<HTMLDivElement>) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false); },
+    onDrop: (e: DragEvent<HTMLDivElement>) => { if (!dragHasFiles(e)) return; e.preventDefault(); setDrag(false); if (canDrop) void addFiles(Array.from(e.dataTransfer.files || [])); }
+  };
+
   const send = useCallback(async (newThread = false) => {
     const prompt = text.trim();
-    if (!prompt || !profileId || running) return;
+    const att = filesRef.current;
+    if ((!prompt && !att.length) || !profileId || running) return;
     setSending(true);
     try {
-      await window.studio.cli.send(sessionId, prompt, { profileId, model: modelId, effort, speed, newThread });
+      await window.studio.cli.send(sessionId, prompt, { profileId, model: modelId, effort, speed, newThread, attachments: att.length ? toPayload(att) : undefined });
       setText('');
+      if (att.length) setFiles(prev => { revokeAll(prev); return []; });
     } catch (err) { onToast(errText(err)); }
     finally { setSending(false); }
   }, [text, profileId, running, sessionId, modelId, effort, speed, onToast]);
@@ -326,12 +363,15 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, onToast, onFiles
         )}
       </div>
 
-      <div className="cli-composer">
+      <div className={`cli-composer ${drag ? 'is-dragging' : ''}`} {...dropProps}>
+        <DropOverlay show={drag} />
+        <AttachmentStrip files={files} onRemove={removeFile} />
         <textarea
           ref={taRef}
           value={text}
           onChange={e => setText(e.target.value)}
           onKeyDown={onKey}
+          onPaste={onPaste}
           rows={3}
           placeholder={profile ? `Giao việc cho ${KIND_NAME[profile.kind]} (${profile.name})…` : 'Chọn profile CLI…'}
           aria-label="Yêu cầu cho CLI"
@@ -363,11 +403,17 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, onToast, onFiles
             </label>
           )}
           <button type="button" className="cli-icon" onClick={() => profileId && loadModels(profileId, true)} title="Tải lại danh sách model"><RefreshCw size={12} /></button>
+          <AttachButton
+            disabled={!workspaceOpen || running}
+            count={files.length}
+            onPick={list => void addFiles(list)}
+            title={profile?.kind === 'agy' ? 'Đính kèm ảnh hoặc tệp văn bản (Antigravity đọc từ thư mục tạm ngoài dự án)' : 'Đính kèm ảnh (gửi bằng -i) hoặc tệp văn bản (nhúng vào yêu cầu)'}
+          />
           <span className="cli-grow" />
           {running ? (
             <button type="button" className="cli-stop" onClick={() => { void window.studio.cli.cancel(sessionId); }}><Square size={11} /> Dừng</button>
           ) : (
-            <button type="button" className="cli-send" disabled={!text.trim() || !profileId || !workspaceOpen || sending} onClick={() => void send()} title="Gửi (Enter)">
+            <button type="button" className="cli-send" disabled={(!text.trim() && !files.length) || !profileId || !workspaceOpen || sending} onClick={() => void send()} title="Gửi (Enter)">
               {sending ? <LoaderCircle size={14} className="spin" /> : <ArrowUp size={14} />}
             </button>
           )}

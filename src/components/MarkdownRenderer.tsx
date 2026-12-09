@@ -122,7 +122,7 @@ function CodeBlock({
       } else if (window.studio?.proposeWrite) {
         await window.studio.proposeWrite(target, cleanCode);
       } else {
-        throw new Error('Chức năng đề xuất ghi file cần chạy trong ứng dụng Gemini Project Studio.');
+        throw new Error('Chức năng đề xuất ghi file cần chạy trong ứng dụng Amee.');
       }
       setProposed(true);
       setShowInput(false);

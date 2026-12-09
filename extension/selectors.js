@@ -141,7 +141,33 @@
       '[role="menu"] [role="menuitemradio"]',
       '[role="menu"] [role="menuitem"]',
       '[role="listbox"] [role="option"]'
-    ]
+    ],
+    // Nút "+" (đã xác nhận 2026-12-09, tiếng Việt): <gem-icon-button class="menu-button gem-menu-button"><button aria-label="Nội dung tải lên và công cụ" aria-haspopup="menu">.
+    // Menu: <gem-menu role="menu" aria-label="Tuỳ chọn trình đơn"> (không có data-test-id), mục gem-menu-item role menuitem/menuitemcheckbox
+    // (".label", aria-description). Hai menu con ("Lựa chọn tải lên khác", "Các công cụ khác") là gem-menu.submenu-gem-menu trong overlay RIÊNG,
+    // mở bằng sự kiện hover (pointerover/mouseover/mouseenter…). Công tắc "Trí thông minh cá nhân" là <personalization-toggle> chứa button[role=switch].
+    toolsButton: [
+      'gem-icon-button.menu-button button[aria-haspopup="menu"]',
+      'button[aria-label="Nội dung tải lên và công cụ"]',
+      'button[aria-haspopup="menu"][aria-label*="tải lên" i]',
+      'button[aria-haspopup="menu"][aria-label*="upload" i]',
+      'button[aria-haspopup="menu"][aria-label*="tools" i]'
+    ],
+    // Công cụ đang chọn hiện thành nút trong ô nhập: <gem-button data-test-id="deselect-drawer-item-gem-button"><button aria-label="Bỏ chọn Hình ảnh">.
+    toolChip: [
+      '[data-test-id="deselect-drawer-item-gem-button"] button',
+      'toolbox-drawer gem-button.selected-item-gem-button button',
+      '.toolbox-drawer-container button[aria-label^="Bỏ chọn"]',
+      '.toolbox-drawer-container button[aria-label^="Deselect" i]'
+    ],
+    personalToggle: ['personalization-toggle button[role="switch"]', 'personalization-toggle [role="switch"]'],
+    // Media trong câu trả lời. ĐÃ thấy thật: ảnh GIF = generated-video > .gif-container > img.gif-image (src blob:https://gemini…),
+    // nút "Tải ảnh GIF xuống". PHỎNG ĐOÁN (chưa có mẫu thật): generated-image/single-image img, <video>, <audio>, liên kết tải tệp.
+    responseMedia: [
+      'generated-image img', 'single-image img', 'generated-video img', 'generated-video video', 'generated-music audio',
+      'video', 'audio', 'response-element img', '.attachment-container img'
+    ],
+    responseFileLink: ['a[download]', 'a[href^="blob:"]']
   };
 
   // Mô tả từng mục để HUD giải thích khi không tìm thấy.
@@ -252,7 +278,7 @@
     return out;
   }
 
-  // ---- Đọc & chuyển đổi Model trên Gemini Web (đồng bộ 2 chiều với Studio) ----
+  // ---- Đọc & chuyển đổi Model trên Gemini Web (đồng bộ 2 chiều với Amee) ----
 
   const ICON_LIGATURE_RE = /^(?:keyboard_arrow_down|keyboard_arrow_up|expand_more|expand_less|arrow_drop_down|arrow_drop_up|check_circle|radio_button_checked|radio_button_unchecked|auto_awesome|spark|bolt|psychology|check|done|lock)\b/gi;
   const UPGRADE_ITEM_RE = /^(?:nâng cấp|upgrade|get gemini advanced|dùng thử|try gemini|tìm hiểu thêm|learn more|quản lý gói|manage subscription)\b/i;
@@ -808,7 +834,144 @@
     };
   }
 
+  // ---- Menu "+" của Gemini Web: công cụ (Tạo hình ảnh/video/nhạc, Canvas, Deep Research…) và nguồn tải lên ----
+
+  /** Công cụ Amee hỗ trợ: id ổn định ↔ nhãn trong menu (không dấu) ↔ nhãn trên nút "Bỏ chọn …" trong ô nhập. */
+  const TOOL_DEFS = {
+    search: { menu: ['tim kiem tren google', 'google search', 'search'], chip: ['tim kiem', 'search'] },
+    image: { menu: ['tao hinh anh', 'create image', 'create images', 'images', 'image'], chip: ['hinh anh', 'image'] },
+    video: { menu: ['tao video', 'create video', 'create videos', 'videos', 'video'], chip: ['video'] },
+    music: { menu: ['tao nhac', 'create music', 'music'], chip: ['nhac', 'music', 'am thanh', 'audio'] },
+    canvas: { menu: ['canvas'], chip: ['canvas'] },
+    deep_research: { menu: ['deep research', 'nghien cuu sau'], chip: ['deep research', 'nghien cuu'] },
+    guided: { menu: ['hoc co huong dan', 'guided learning'], chip: ['hoc co huong dan', 'guided learning', 'hoc tap'] }
+  };
+  const TOOL_IDS = Object.keys(TOOL_DEFS);
+  const UPLOAD_DEFS = {
+    drive: ['them tu drive', 'add from drive', 'drive'],
+    photos: ['google photos', 'photos'],
+    notebook: ['so ghi chu', 'notebook', 'notebooks'],
+    code: ['nhap ma', 'import code']
+  };
+  const MORE_TOOLS_RE = /^(?:cac cong cu khac|more tools|cong cu khac)$/;
+  const MORE_UPLOADS_RE = /^(?:lua chon tai len khac|more upload options|tai len khac)$/;
+
+  function findToolsButton(doc, opts = {}) {
+    return findFirst(doc, SELECTORS.toolsButton, { isVisible: opts.isVisible || defaultVisible, accept: el => (el.getAttribute && el.getAttribute('data-test-id')) !== 'bard-mode-menu-button' });
+  }
+
+  /** Mục của menu "+" và menu con đang mở (bỏ menu chọn chế độ). [{ el, label, description, role, checked, submenu: 'tools'|'uploads'|'', inSubmenu }] */
+  function findToolMenuItems(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    const modeRoot = findModeMenuRoot(doc, { isVisible });
+    const menus = safeAll(doc, 'gem-menu').list.filter(m => m !== modeRoot && !isOwnUi(m) && isVisible(m) && !(m.getAttribute && m.getAttribute('data-test-id') === 'gem-mode-menu'));
+    const out = [];
+    for (const menu of menus) {
+      const inSubmenu = String((menu.getAttribute && menu.getAttribute('class')) || '').includes('submenu-gem-menu');
+      for (const item of directMenuItems(menu, isVisible)) {
+        const g = n => (item.getAttribute && item.getAttribute(n)) || '';
+        const { label } = itemTexts(item);
+        if (!label) continue;
+        const fold = normalizeFold(label);
+        const submenu = g('aria-haspopup') === 'menu' || g('aria-haspopup') === 'true' ? (MORE_TOOLS_RE.test(fold) ? 'tools' : MORE_UPLOADS_RE.test(fold) ? 'uploads' : 'other') : '';
+        out.push({ el: item, label, description: cleanModelLabel(g('aria-description'), 140), role: g('role'), checked: g('aria-checked') === 'true', submenu, inSubmenu });
+      }
+    }
+    return out;
+  }
+
+  function foldMatches(label, keys) {
+    const f = normalizeFold(label);
+    return keys.some(k => f === k) || keys.some(k => k.length > 5 && f.includes(k));
+  }
+
+  /** Mục công cụ (menuitemcheckbox) ứng với id công cụ Amee; null nếu không có trong các menu đang mở. */
+  function matchToolOption(items, toolId) {
+    const def = TOOL_DEFS[toolId];
+    if (!def || !Array.isArray(items)) return null;
+    const cands = items.filter(i => !i.submenu && (i.role === 'menuitemcheckbox' || i.role === 'menuitem' || !i.role));
+    return cands.find(i => def.menu.includes(normalizeFold(i.label))) || cands.find(i => i.role === 'menuitemcheckbox' && foldMatches(i.label, def.menu)) || null;
+  }
+
+  function matchUploadOption(items, target) {
+    const keys = UPLOAD_DEFS[target];
+    if (!keys || !Array.isArray(items)) return null;
+    return items.find(i => !i.submenu && keys.includes(normalizeFold(i.label))) || items.find(i => !i.submenu && foldMatches(i.label, keys)) || null;
+  }
+
+  /** Nút "Bỏ chọn <công cụ>" trong ô nhập: [{ el, label }] (label đã bỏ tiền tố "Bỏ chọn"/"Deselect"). */
+  function findToolChips(doc, opts = {}) {
+    const isVisible = opts.isVisible || defaultVisible;
+    for (const sel of SELECTORS.toolChip) {
+      const list = safeAll(doc, sel).list.filter(e => !isOwnUi(e) && isVisible(e));
+      if (list.length) {
+        return list.map(el => {
+          const aria = String((el.getAttribute && el.getAttribute('aria-label')) || '').replace(/^\s*(?:bỏ chọn|deselect|remove)\s*/i, '');
+          const text = String((el.innerText !== undefined ? el.innerText : el.textContent) || '');
+          return { el, label: cleanModelLabel(aria || text, 60) };
+        });
+      }
+    }
+    return [];
+  }
+
+  /** Nút công cụ trong ô nhập có ứng với id công cụ không. */
+  function chipMatchesTool(label, toolId) {
+    const def = TOOL_DEFS[toolId];
+    return !!def && foldMatches(label, def.chip.concat(def.menu));
+  }
+
+  function findPersonalToggle(doc, opts = {}) {
+    const hit = findFirst(doc, SELECTORS.personalToggle, { isVisible: opts.isVisible || defaultVisible, requireVisible: opts.requireVisible !== false });
+    if (!hit) return null;
+    return { el: hit.el, checked: (hit.el.getAttribute && hit.el.getAttribute('aria-checked')) === 'true' };
+  }
+
+  const MEDIA_SKIP = 'user-query, .thoughts, thinking-overlay, source-footnote, sources-list, .sources, .source-inline-chip, .avatar, [class*="favicon"], [class*="avatar"]';
+  /**
+   * Ảnh/video/âm thanh/tệp do Gemini tạo trong MỘT khối trả lời: [{ kind: 'image'|'video'|'audio'|'file', url, name, el }].
+   * Bỏ avatar/biểu tượng nguồn/ảnh rất nhỏ; ảnh chỉ nhận khi nằm trong khối media của Gemini hoặc đủ lớn (≥ 160px).
+   */
+  function findResponseMedia(responseEl, opts = {}) {
+    if (!responseEl) return [];
+    const out = [];
+    const seen = new Set();
+    const add = (kind, url, name, el) => {
+      const u = String(url || '').trim();
+      if (!u || seen.has(u) || !/^(?:https:|blob:)/i.test(u)) return;
+      seen.add(u);
+      out.push({ kind, url: u, name: cleanModelLabel(name || '', 120), el });
+    };
+    const srcOf = el => (el.currentSrc || (el.getAttribute && (el.getAttribute('src') || '')) || (el.querySelector && el.querySelector('source') ? el.querySelector('source').getAttribute('src') : '') || '');
+    const skip = el => { try { return isOwnUi(el) || !!(el.closest && el.closest(MEDIA_SKIP)); } catch (_) { return false; } };
+    for (const sel of SELECTORS.responseMedia) {
+      for (const el of safeAll(responseEl, sel).list) {
+        if (skip(el)) continue;
+        const tag = String(el.tagName || '').toLowerCase();
+        if (tag === 'video') add('video', srcOf(el), 'video.mp4', el);
+        else if (tag === 'audio') add('audio', srcOf(el), 'audio.mp3', el);
+        else if (tag === 'img') {
+          const inMedia = !!(el.closest && el.closest('generated-image, single-image, generated-video, generated-music, .attachment-container'));
+          const w = Number(el.naturalWidth || el.width || 0);
+          if (!inMedia && !(w >= 160)) continue;
+          const gif = String((el.getAttribute && el.getAttribute('class')) || '').includes('gif');
+          add('image', srcOf(el), gif ? 'gemini.gif' : (el.getAttribute && el.getAttribute('alt')) || 'gemini-image', el);
+        }
+      }
+    }
+    for (const sel of SELECTORS.responseFileLink) {
+      for (const a of safeAll(responseEl, sel).list) {
+        if (skip(a)) continue;
+        const href = (a.getAttribute && a.getAttribute('href')) || '';
+        const name = (a.getAttribute && a.getAttribute('download')) || String(a.textContent || '').trim() || 'tep-tu-gemini';
+        add('file', href, name, a);
+      }
+    }
+    return out.slice(0, opts.max || 8);
+  }
+
   const api = {
+    TOOL_DEFS, TOOL_IDS, UPLOAD_DEFS, findToolsButton, findToolMenuItems, matchToolOption, matchUploadOption, findToolChips, chipMatchesTool, findPersonalToggle, findResponseMedia,
     SELECTORS, TARGETS, findFirst, findComposer, findResponses, findResponseContent, findStopButton, findNewChat,
     findCodeBlocks, findSendButton, countAttachmentPreviews, findFileInputs,
     findModelSwitcher, extractModelNameFromLabel, readCurrentModel, findModelMenuItems, matchModelOption,

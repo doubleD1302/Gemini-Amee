@@ -20,9 +20,9 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 test('sanitize clamps every value into its safe range and ignores junk', () => {
   assert.deepEqual(sanitize(null), { ...DEFAULTS });
   assert.deepEqual(sanitize('x'), { ...DEFAULTS });
-  const s = sanitize({ maxTurns: 100000, contextBudgetChars: -5, contextFiles: '7', contextChars: 'abc', bridgePort: 80, checkpointDir: 42, extra: 'x' });
+  const s = sanitize({ maxTurns: 100000, contextBudgetTokens: -5, contextFiles: '7', contextChars: 'abc', bridgePort: 80, checkpointDir: 42, extra: 'x' });
   assert.equal(s.maxTurns, RANGES.maxTurns[1]);
-  assert.equal(s.contextBudgetChars, RANGES.contextBudgetChars[0]);
+  assert.equal(s.contextBudgetTokens, RANGES.contextBudgetTokens[0]);
   assert.equal(s.contextFiles, 7);
   assert.equal(s.contextChars, DEFAULTS.contextChars);
   assert.equal(s.bridgePort, RANGES.bridgePort[0], 'privileged ports are never used');
@@ -46,7 +46,7 @@ test('SettingsStore: strict validation on set, atomic persistence, restart flags
   assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.tmp')), [], 'atomic write leaves no temp file');
   assert.deepEqual(st.set({ bridgePort: 50000 }).restartRequired, ['bridgePort']);
   assert.deepEqual(st.set({ bridgePort: 50000 }).restartRequired, [], 'unchanged value needs no restart');
-  for (const bad of [{ maxTurns: 1 }, { maxTurns: 1000 }, { maxTurns: 'abc' }, { maxTurns: 12.5 }, { maxTurns: null }, { bridgePort: 80 }, { bridgePort: 70000 }, { contextBudgetChars: 10 }, { nope: 1 }]) {
+  for (const bad of [{ maxTurns: 1 }, { maxTurns: 1000 }, { maxTurns: 'abc' }, { maxTurns: 12.5 }, { maxTurns: null }, { bridgePort: 80 }, { bridgePort: 70000 }, { contextBudgetTokens: 10 }, { contextBudgetChars: 400000 }, { nope: 1 }]) {
     assert.throws(() => st.set(bad), /phải là số nguyên từ|Cài đặt không tồn tại/, JSON.stringify(bad));
   }
   assert.equal(st.get().maxTurns, 40, 'a rejected patch changes nothing');
@@ -196,4 +196,21 @@ test('packaging config: only app code is bundled, nothing is auto-published, nam
   assert.ok(!/BEGIN (RSA |EC )?PRIVATE KEY|\.pfx['"]?\s*:\s*['"][A-Za-z0-9+/=]{40,}/.test(doc), 'no secrets in the docs');
   const main = read('desktop/main.cjs');
   assert.match(main, /require\('\.\.\/package\.json'\)\.version/);
+});
+
+test('context budget is set in TOKENS; an old character-based value is migrated and the meter gets tokens × 3.5 characters', () => {
+  const { budgetCharsFromSettings } = require('../desktop/settings.cjs');
+  assert.equal(DEFAULTS.contextBudgetTokens, 70000);
+  assert.equal('contextBudgetChars' in DEFAULTS, false);
+  assert.equal(sanitize({ contextBudgetChars: 400000 }).contextBudgetTokens, 114286, 'old chars value → tokens');
+  assert.equal(sanitize({ contextBudgetChars: 400000, contextBudgetTokens: 400000 }).contextBudgetTokens, 400000, 'new key wins');
+  assert.equal(sanitize({ contextBudgetTokens: 5_000_000 }).contextBudgetTokens, RANGES.contextBudgetTokens[1]);
+  assert.equal(budgetCharsFromSettings({ contextBudgetTokens: 400000 }), 1_400_000);
+  const dir = tmp('gps-set-tok-'); const file = path.join(dir, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ contextBudgetChars: 240000 }));
+  const st = new SettingsStore(file);
+  assert.equal(st.get().contextBudgetTokens, 68571);
+  st.set({ contextBudgetTokens: 400000 });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).contextBudgetTokens, 400000);
+  assert.equal(new SettingsStore(file).get().contextBudgetTokens, 400000);
 });

@@ -5,7 +5,7 @@ import type { GeminiModelState } from '../types';
 /**
  * Chọn model + cấp độ tư duy NGAY TRONG khung nhập (kiểu app Claude).
  * Danh sách lấy THẬT từ menu chế độ của Gemini Web (Tự động / Hydrogen / Neon / Carbon … và Thấp / Trung bình / Cao);
- * chọn ở đây thì extension đổi luôn trên Gemini Web, đổi tay trên Gemini Web thì Studio cập nhật theo.
+ * chọn ở đây thì extension đổi luôn trên Gemini Web, đổi tay trên Gemini Web thì Amee cập nhật theo.
  */
 export function ComposerModelPicker({ connected, modelState, onSelectModel, onSelectThinking, onScan }: {
   connected: boolean;

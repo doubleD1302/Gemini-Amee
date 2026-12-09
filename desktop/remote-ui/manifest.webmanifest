@@ -1,6 +1,6 @@
 {
-  "name": "Studio Remote",
-  "short_name": "Studio",
+  "name": "Amee Remote",
+  "short_name": "Amee",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

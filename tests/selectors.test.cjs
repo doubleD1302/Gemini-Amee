@@ -239,7 +239,7 @@ test('manifest loads selectors.js before content.js and content.js no longer har
 
 test('REGRESSION: the extension HUD button is never mistaken for the Gemini send button', () => {
   const hud = el({ tag: 'div' });
-  const hudBtn = el({ tag: 'button', attrs: { title: 'Gửi câu trả lời Gemini gần nhất về Studio' }, closest: { '#gps-bridge-hud': hud } });
+  const hudBtn = el({ tag: 'button', attrs: { title: 'Gửi câu trả lời Gemini gần nhất về Amee' }, closest: { '#gps-bridge-hud': hud } });
   const sel = 'button[title*="Gửi" i]';
   assert.ok(S.SELECTORS.sendButton.includes(sel));
   assert.equal(S.findSendButton(doc({ [sel]: [hudBtn] }), { composer: null }), null);

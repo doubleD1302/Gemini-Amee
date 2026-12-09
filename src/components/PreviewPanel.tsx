@@ -39,7 +39,7 @@ export function PreviewPanel({ sessionId, onToast, defaultOpen = false }: { sess
       {open && (
         <div className="agent-rules-body">
           <p className="agent-rules-note">
-            Mở dev server của project (chỉ <code>localhost</code>/<code>127.0.0.1</code>) trong cửa sổ riêng, tách biệt khỏi Studio (không dùng chung cookie, mọi quyền camera/vị trí bị từ chối).
+            Mở dev server của project (chỉ <code>localhost</code>/<code>127.0.0.1</code>) trong cửa sổ riêng, tách biệt khỏi Amee (không dùng chung cookie, mọi quyền camera/vị trí bị từ chối).
             Ảnh chụp được đính kèm vào tin nhắn kế tiếp; gửi ảnh qua extension chưa được kiểm chứng trên Gemini thật.
           </p>
           <div className="agent-row">

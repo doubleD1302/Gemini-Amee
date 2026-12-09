@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 const { clip } = require('./agent-protocol.cjs');
 const { diffExtras } = require('./diff.cjs');
 const { sanitizePlan } = require('./plan.cjs');
+const { normalizeParts } = require('./context.cjs');
 
 const VERSION = 1;
 const MAX_STEPS = 400;
@@ -61,7 +62,8 @@ function sanitizeSession(raw) {
     digest: strs(raw.digest, 80, 300),
     meter: {
       chars: Math.max(0, num(raw.meter && raw.meter.chars)), turns: Math.max(0, num(raw.meter && raw.meter.turns)),
-      chatIndex: Math.max(0, Math.floor(num(raw.meter && raw.meter.chatIndex))), rotations: Math.max(0, Math.floor(num(raw.meter && raw.meter.rotations)))
+      chatIndex: Math.max(0, Math.floor(num(raw.meter && raw.meter.chatIndex))), rotations: Math.max(0, Math.floor(num(raw.meter && raw.meter.rotations))),
+      parts: normalizeParts(raw.meter && raw.meter.parts, num(raw.meter && raw.meter.chars))
     },
     ledger: {
       changed: arr(ledger.changed).filter(e => Array.isArray(e) && typeof e[0] === 'string' && e[1] && typeof e[1] === 'object').slice(-40)

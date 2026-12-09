@@ -1,8 +1,8 @@
 'use strict';
 /**
- * Thông báo hệ thống (Windows/macOS/Linux) khi người dùng KHÔNG nhìn cửa sổ Studio:
+ * Thông báo hệ thống (Windows/macOS/Linux) khi người dùng KHÔNG nhìn cửa sổ Amee:
  * Gemini trả lời xong một câu hỏi Chat, hoặc Agent cần duyệt / cần câu trả lời.
- * - Chỉ hiện khi cửa sổ không được focus; bấm vào thông báo sẽ đưa Studio lên trước.
+ * - Chỉ hiện khi cửa sổ không được focus; bấm vào thông báo sẽ đưa Amee lên trước.
  * - Nội dung được rút gọn, bỏ ký tự điều khiển; không bao giờ chứa nội dung file hay prompt đầy đủ.
  * - Chống spam: cùng một khóa (key) chỉ báo một lần trong cooldownMs.
  */
@@ -49,7 +49,7 @@ class Notifier {
     const win = this.getWindow();
     try { if (win && typeof win.flashFrame === 'function') win.flashFrame(true); } catch { /* bỏ qua */ }
     try {
-      const n = new this.Notification({ title: clip(title, 64) || 'Gemini Project Studio', body: clip(body, 180), silent: false });
+      const n = new this.Notification({ title: clip(title, 64) || 'Amee', body: clip(body, 180), silent: false });
       if (n && typeof n.on === 'function') {
         n.on('click', () => {
           const w = this.getWindow();
@@ -67,8 +67,8 @@ class Notifier {
   /** Câu hỏi Chat đã có câu trả lời cuối (hoặc lỗi). */
   chatDone(job, question) {
     if (!job) return false;
-    if (job.status === 'final') return this.notify({ key: `chat:${job.id}`, title: 'Gemini đã trả lời', body: question ? `“${clip(question, 120)}”` : 'Câu trả lời đã về Studio.' });
-    if (job.status === 'error') return this.notify({ key: `chat:${job.id}`, title: 'Gemini không trả lời được', body: clip(job.answer || 'Mở Studio để xem chi tiết.', 160) });
+    if (job.status === 'final') return this.notify({ key: `chat:${job.id}`, title: 'Gemini đã trả lời', body: question ? `“${clip(question, 120)}”` : 'Câu trả lời đã về Amee.' });
+    if (job.status === 'error') return this.notify({ key: `chat:${job.id}`, title: 'Gemini không trả lời được', body: clip(job.answer || 'Mở Amee để xem chi tiết.', 160) });
     return false;
   }
 
@@ -76,9 +76,9 @@ class Notifier {
   agentAttention(info = {}, sessionLabel = '') {
     const where = sessionLabel ? ` (${sessionLabel})` : '';
     if (info.kind === 'proposal') return this.notify({ key: `agent:${info.id || ''}`, title: `Agent cần bạn duyệt${where}`, body: info.path ? `Thay đổi: ${clip(info.path, 140)}` : 'Có thao tác đang chờ duyệt.' });
-    if (info.kind === 'question') return this.notify({ key: `agentq:${info.id || ''}`, title: `Agent đang hỏi bạn${where}`, body: clip(info.text || 'Mở Studio để trả lời.', 160) });
+    if (info.kind === 'question') return this.notify({ key: `agentq:${info.id || ''}`, title: `Agent đang hỏi bạn${where}`, body: clip(info.text || 'Mở Amee để trả lời.', 160) });
     if (info.kind === 'done') return this.notify({ key: `agentd:${info.id || ''}`, title: `Agent đã xong${where}`, body: clip(info.text || 'Xem kết quả trong tab Agent.', 160) });
-    return this.notify({ key: `agent:${info.id || ''}`, title: `Agent cần bạn${where}`, body: 'Mở Studio để xem.' });
+    return this.notify({ key: `agent:${info.id || ''}`, title: `Agent cần bạn${where}`, body: 'Mở Amee để xem.' });
   }
 }
 

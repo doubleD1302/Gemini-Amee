@@ -5,7 +5,7 @@
  * An toàn (tùy chọn và luôn hỏi quyền):
  *  - CHỈ http(s) tới localhost / 127.0.0.1 / [::1] / *.localhost; không file:, data:, javascript:, không có user:pass@ trong URL,
  *    không chuyển hướng sang host khác (will-navigate/will-redirect bị chặn), không mở cửa sổ phụ, không tải xuống.
- *  - Cửa sổ sandbox, contextIsolation, KHÔNG nodeIntegration, phiên (partition) trong bộ nhớ tách khỏi giao diện Studio:
+ *  - Cửa sổ sandbox, contextIsolation, KHÔNG nodeIntegration, phiên (partition) trong bộ nhớ tách khỏi giao diện Amee:
  *    không dùng chung cookie/localStorage; mọi quyền (camera, vị trí, thông báo...) bị từ chối.
  *  - Mở trang và chụp màn hình do NGƯỜI DÙNG bấm, hoặc do agent đề xuất qua tool `preview_open` / `preview_screenshot` (kind 'exec' ⇒ luôn
  *    qua thẻ duyệt, không có chế độ tự duyệt). Ảnh chụp có thể chứa dữ liệu nhạy cảm của ứng dụng nên chỉ rời máy khi đã được duyệt.
@@ -73,7 +73,7 @@ class WebPreview {
 
   _create() {
     const win = this.createWindow({
-      width: 1100, height: 760, title: 'Xem trước web · Gemini Project Studio', autoHideMenuBar: true, show: true,
+      width: 1100, height: 760, title: 'Xem trước web · Amee', autoHideMenuBar: true, show: true,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, partition: PARTITION, spellcheck: false }
     });
     const wc = win.webContents;
