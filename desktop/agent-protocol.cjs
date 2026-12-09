@@ -128,12 +128,30 @@ function fenceFor(text) {
   return '`'.repeat(longest + 1);
 }
 
+/**
+ * Chia ngân sách ký tự cho các kết quả trong một tin nhắn theo kiểu "rót nước": kết quả ngắn lấy đúng phần nó cần,
+ * phần dư dồn cho kết quả dài. (Chia đều làm một file 6k ký tự bị cắt giữa chỉ vì đi cùng 5 kết quả ngắn.)
+ * Mỗi kết quả vẫn được ít nhất `minEach` ký tự nên tổng có thể vượt `maxChars` khi có rất nhiều kết quả, như trước.
+ */
+function allocateBudget(lengths, maxChars, minEach = 1500) {
+  const caps = new Array(lengths.length).fill(0);
+  const order = lengths.map((len, i) => i).sort((a, b) => lengths[a] - lengths[b]);
+  let remaining = maxChars;
+  for (let k = 0; k < order.length; k++) {
+    const i = order[k];
+    const share = Math.max(minEach, Math.floor(remaining / (order.length - k)));
+    caps[i] = Math.min(lengths[i], share);
+    remaining = Math.max(0, remaining - caps[i]);
+  }
+  return caps;
+}
+
 /** Thông điệp gửi lại cho Gemini sau khi chạy tool. */
 function formatToolResults(results, { maxChars = 28000 } = {}) {
-  const per = Math.max(1500, Math.floor(maxChars / Math.max(1, results.length)));
+  const caps = allocateBudget(results.map(r => String(r.output == null ? '' : r.output).length), maxChars);
   const parts = results.map((r, i) => {
     const head = `[TOOL RESULT ${i + 1}/${results.length}] tool=${r.tool} status=${r.status}${r.label ? ` target=${r.label}` : ''}`;
-    const body = clip(r.output, per);
+    const body = clip(r.output, Math.max(caps[i], 1500));
     const f = fenceFor(body);
     return `${head}\n${f}text\n${body}\n${f}\n[/TOOL RESULT]`;
   });
@@ -216,4 +234,4 @@ function buildRecap({ systemPrompt, goal, steps, followUp, ledgerText, maxFollow
   ].filter(Boolean).join('\n\n');
 }
 
-module.exports = { describeTools, describeChecks, parseToolCalls, formatToolResults, buildSystemPrompt, buildKickoff, buildRecap, fenceFor, clip, topLevelFences };
+module.exports = { describeTools, describeChecks, parseToolCalls, formatToolResults, allocateBudget, buildSystemPrompt, buildKickoff, buildRecap, fenceFor, clip, topLevelFences };

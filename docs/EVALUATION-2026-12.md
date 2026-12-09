@@ -108,7 +108,42 @@ Mốc thời gian (lấy từ phiên đã lưu, tính từ lúc giao việc):
 - `process_start` (mục 2.2): chờ tới dòng "sẵn sàng" hoặc tới khi đầu ra lặng.
 - **Chưa làm:** lỗi 2 (tab nền) và lỗi 3 (lệch cuộc trò chuyện ở lượt đầu) cần đo lại trên Gemini thật. Extension 0.12.1 cần được nạp lại trong Chrome.
 
-### 2.6 Vẫn CHƯA kiểm được
+### 2.6 Tác vụ dài (SPEC.md) — sau khi sửa P0
+
+Tác vụ: nâng dự án todo thành ứng dụng hoàn chỉnh theo một `SPEC.md` khoảng 5,8k ký tự:
+- `TodoList` có mức ưu tiên, hạn chót, tag, lọc/sắp xếp, việc quá hạn, thống kê, lưu/khôi phục JSON, 6 loại lỗi với thông điệp chính xác;
+- lưu file nguyên tử;
+- API HTTP 8 route;
+- CLI;
+- ít nhất 20 test, README, `.gitignore`.
+
+Prompt giống nhau cho mọi backend: *"Thực hiện toàn bộ yêu cầu trong SPEC.md… Làm cho tới khi npm test qua hết. Không commit."* Chấm bằng **24 test ẩn** (agent không thấy). Dự án gốc được 1/24, bản cài đặt mẫu 24/24.
+
+| Backend | Thời gian | Điểm ẩn | `npm test` của agent | Ghi chú |
+|---|---|---|---|---|
+| Codex CLI (`dev`, effort low) | **163 s** | **24/24** | 26 pass | 13 lượt dùng tool |
+| agy CLI (`account1`) | **234 s** | **24/24** | 22 pass | 18 lượt dùng tool |
+| **Amee → Gemini Web** (Carbon, tư duy Trung bình, tab ở cửa sổ riêng) | **459 s** | **24/24** | 25 pass | 7 lượt Gemini, 0 lỗi định dạng, 0 lần mất kết nối, 0 lần mở chat mới, ngữ cảnh 86k ký tự ≈ 25k token (6% ngân sách) |
+
+Diễn biến phía Gemini Web (giây tính từ lúc giao việc):
+
+| Mốc | Diễn biến |
+|---|---|
+| 14 s | Lập kế hoạch + đọc 5 tệp |
+| 32 s | Đọc lại `SPEC.md`, vì kết quả lần đầu bị cắt (xem phát hiện bên dưới) |
+| 245 s | Một tin nhắn ghi cả 4 tệp nguồn + `.gitignore` + `package.json` (lượt dài nhất, 213 s) |
+| 358 s | README + 4 tệp test |
+| 416 s | Bổ sung test, chạy `npm test` |
+| 429 s | Tự sửa script test (lỗi `node --test test` trên Windows), chạy lại |
+| 459 s | `finish` |
+
+**Kết luận:** với tác vụ cỡ này, chất lượng **ngang** agy và Codex (cùng 24/24). Tốc độ **chậm hơn agy khoảng 2 lần, chậm hơn Codex khoảng 2,8 lần**. Lần chạy ngắn trước chậm 4–8 lần chủ yếu vì tab nền và lỗi kết nối, giờ đã hết.
+
+Chưa kiểm được: một phiên thật sự dài, hàng chục lượt có mở chat mới kèm recap. Gemini gom thao tác rất mạnh nên xong tác vụ này chỉ trong 7 lượt.
+
+**Phát hiện mới — kết quả tool bị chia đều ngân sách.** `formatToolResults` ([desktop/agent-protocol.cjs:132](../desktop/agent-protocol.cjs:132)) chia đều 28 000 ký tự cho mọi kết quả trong một tin nhắn. Lượt đầu có 6 kết quả nên mỗi cái chỉ được ~4 600 ký tự. `SPEC.md` (5,8k ký tự kèm số dòng) bị cắt mất phần giữa, dù các kết quả khác rất ngắn, và Gemini phải tốn thêm một lượt để đọc lại. **Đã sửa** (`allocateBudget`, kiểu "rót nước"): kết quả ngắn lấy đúng phần cần, phần dư dồn cho kết quả dài. Có test hồi quy: một tệp 6,5k ký tự đi cùng 5 kết quả ngắn không còn bị cắt.
+
+### 2.7 Vẫn CHƯA kiểm được
 
 - Hộp thoại ghép nối extension (lần này extension đã ghép sẵn), điều khiển từ điện thoại, thông báo Windows.
 - Đổi model/cấp độ tư duy bằng extension, công cụ tạo ảnh/video, tải ảnh lên Gemini.
@@ -124,7 +159,7 @@ Mốc thời gian (lấy từ phiên đã lưu, tính từ lúc giao việc):
 | Khía cạnh | Antigravity / Cursor / Claude Code | Amee (Gemini Web) | Mức thiệt |
 |---|---|---|---|
 | Đường truyền model | API, function calling gốc | Tự động hoá DOM + giao thức văn bản; dễ vỡ khi Gemini đổi giao diện, có rủi ro ToS | **Cao** |
-| Độ trễ mỗi bước | Một lần gọi API | Đã đo: tác vụ chuẩn ≈ 285 s qua Gemini Web, so với 37 s (Codex) / 75 s (agy); 70–190 s/lượt ở tư duy Cao, tab nền | **Cao** (đã đo) |
+| Độ trễ | Một lần gọi API | Đã đo, tác vụ dài (24 test ẩn): Gemini Web 459 s so với agy 234 s, Codex 163 s. Cùng 24/24, chậm hơn agy ~2 lần. Lần đo ngắn trước (tab nền, tư duy Cao) chậm 4–8 lần | **Trung bình** (đã đo) |
 | Bám định dạng tool | Có cấu trúc, gần như không lỗi | Phụ thuộc model tự viết khối `gps-tool`, chồng lên system prompt riêng của Gemini Web; có retry ≤2 | Trung bình–cao |
 | Nhiều tool/lượt | Có | **Có** (đã kiểm) | Ngang |
 | Checkpoint/hoàn tác | Có | Có, mỗi thay đổi một checkpoint | Ngang |
@@ -140,7 +175,7 @@ Mốc thời gian (lấy từ phiên đã lưu, tính từ lúc giao việc):
 | Chi phí | Gói trả phí / API | Dùng gói Gemini Web sẵn có, Google Search sẵn trong Gemini | **Amee lợi** |
 | Gom nhiều backend | Mỗi app một hệ | Gemini Web + Codex + agy, nhiều profile, điều khiển từ điện thoại | **Amee lợi** |
 
-**Tóm lại:** ở chế độ CLI, Amee mạnh ngang Codex/agy (đã đo). Chế độ Gemini Web đã chứng minh làm được việc thật (hoàn thành đúng tác vụ chuẩn), nhưng chậm hơn 4–8 lần và kết nối còn chập chờn. Ở chế độ Gemini Web, khoảng cách với Antigravity nằm ở đường truyền và khả năng mở rộng (MCP, song song, trình duyệt), không nằm ở các tính năng an toàn hay hoàn tác. Hai mảng này Amee đã ngang hoặc tốt hơn.
+**Tóm lại:** ở chế độ CLI, Amee mạnh ngang Codex/agy (đã đo). Chế độ Gemini Web đã làm đúng cả tác vụ dài (24/24 test ẩn, ngang agy và Codex), chậm hơn agy khoảng 2 lần khi tab Gemini ở cửa sổ riêng. Ở chế độ Gemini Web, khoảng cách với Antigravity nằm ở đường truyền và khả năng mở rộng (MCP, song song, trình duyệt), không nằm ở các tính năng an toàn hay hoàn tác. Hai mảng này Amee đã ngang hoặc tốt hơn.
 
 ## 4. Hướng nâng cấp (theo thứ tự ưu tiên)
 

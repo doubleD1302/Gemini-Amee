@@ -42,7 +42,7 @@ Giao diện mặc định bằng **tiếng Việt**, có thể đổi phần gia
     - Mọi tệp có Lưu thành… (`received:save`, hộp thoại hệ thống), Mở (`shell.openPath`), Hiện trong thư mục.
     - Byte đọc qua `received:read` theo id rồi tạo blob URL.
 - `desktop/agent.cjs` – `AgentRunner`: vòng lặp (mặc định 25 lượt, chỉnh được ở Cài đặt), retry định dạng ≤2, câu trả lời trùng từng chữ với lượt trước ⇒ KHÔNG chạy lại tool, nhắc Gemini tiếp tục (lặp lần 2 ⇒ dừng lỗi), duyệt từng bước, policy `{autoEdits}`, `reset({ clearSaved })` & `resetForWorkspaceChange()`. `prepare` được `await` (tool git cần async). Mỗi runner có `slot` ('' = phiên chính) và `isMulti()`.
-- `desktop/agent-protocol.cjs` – parse/format khối gps-tool, system prompt (có phần quy tắc project khi đã duyệt), kickoff, recap.
+- `desktop/agent-protocol.cjs` – parse/format khối gps-tool, system prompt (có phần quy tắc project khi đã duyệt), kickoff, recap. `formatToolResults` chia ngân sách 28k ký tự cho các kết quả trong một tin nhắn kiểu "rót nước" (`allocateBudget`: kết quả ngắn lấy đúng phần cần, dư dồn cho kết quả dài, tối thiểu 1500/kết quả).
 - `desktop/context.cjs` – `ContextMeter` (ước lượng ký tự/token của chat Gemini hiện tại; ngân sách mặc định 240k ký tự CHƯA kiểm chứng với giới hạn thật) và `Ledger` (sổ tiến độ do ỨNG DỤNG ghi từ các tool đã chạy: file đã sửa, lệnh, việc còn dở). Agent tự mở chat mới kèm recap khi vượt ngân sách hoặc khi người dùng bấm "Chat mới ở lượt sau". ContextMeter còn ghi **phân bổ theo nguồn** (`CONTEXT_PARTS`: system/toolDefs/tree/rules/user/attachments/tools/recap/assistant/other; `normalizeParts` giữ tổng = chars, phần chưa phân loại vào `other`): agent truyền `parts` cho mỗi lần gửi (`_withSystem` tách system prompt bằng `_sysParts` đo lúc dựng), câu trả lời tính vào `assistant`, chat mới đặt lại; lưu/khôi phục qua sessions (đã chuẩn hoá). UI `src/components/ContextUsage.tsx`: bảng "Ngữ cảnh" kiểu Claude (thanh màu, % đã dùng, ngưỡng tự mở chat mới, từng dòng token + %, Còn trống) — vòng % trong khung nhập ở chế độ Agent (popover) và nút "Chi tiết" ở dòng ngữ cảnh của transcript. Vẫn là ƯỚC LƯỢNG ký tự/3,5.
 - `desktop/sessions.cjs` – `SessionStore`: lưu bền phiên Agent theo project + **slot** (slot '' = đường dẫn cũ; `s2`,`s3` = phiên song song) trong userData (NGOÀI project, ghi nguyên tử, đọc lên được kiểm tra kiểu/độ dài). Lưu: mục tiêu, timeline, nhật ký, sổ tiến độ, kế hoạch (plan), số liệu ngữ cảnh. KHÔNG lưu/khôi phục: yêu cầu duyệt đang chờ (đánh dấu HẾT HẠN, không bao giờ tự chạy), chính sách tự duyệt (luôn tắt sau khi mở lại), system prompt (dựng lại), tệp đính kèm. Khôi phục luôn mở chat Gemini MỚI kèm recap.
 - `desktop/editor.cjs` – mở file project trong editor tại dòng thay đổi: realpath qua `resolveInside`, KHÔNG spawn/shell; chỉ URL theo bảng scheme cố định hoặc `shell.openPath` làm dự phòng. Định dạng URL của từng editor CHƯA kiểm chứng trên máy thật.
@@ -81,7 +81,7 @@ Giao diện mặc định bằng **tiếng Việt**, có thể đổi phần gia
 
 ## Lệnh
 ```
-npm test                 # node --test tests/*.test.cjs  (408 test; KHÔNG dùng `node --test tests/`)
+npm test                 # node --test tests/*.test.cjs  (410 test; KHÔNG dùng `node --test tests/`)
 npx tsc --noEmit         # strict, phải exit 0
 npx vite build
 npm run package:win      # build bản Windows; xem docs/PACKAGING.md (ký mã, phát hành)

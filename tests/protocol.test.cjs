@@ -74,6 +74,24 @@ test('formatToolResults truncates huge outputs with a marker',()=>{
   assert(out.length<9000);assert.match(out,/đã cắt/);
 });
 
+test('formatToolResults gives unused budget of short results to long ones (a 6k file next to 5 tiny results is not cut)',()=>{
+  const spec='S'.repeat(6500);
+  const tiny=n=>({tool:'read_file',status:'ok',label:'f'+n,output:'short '+n});
+  const out=formatToolResults([tiny(1),tiny(2),{tool:'read_file',status:'ok',label:'SPEC.md',output:spec},tiny(3),tiny(4),tiny(5)]);
+  assert.doesNotMatch(out,/đã cắt/);assert(out.includes(spec));
+  for(let i=1;i<=5;i++) assert(out.includes('short '+i));
+});
+
+test('allocateBudget: water-fill keeps the total within budget and splits evenly among long results',()=>{
+  const {allocateBudget}=require('../desktop/agent-protocol.cjs');
+  assert.deepEqual(allocateBudget([100,200,50000],28000),[100,200,27700]);
+  assert.deepEqual(allocateBudget([30000,30000],28000),[14000,14000]);
+  assert.deepEqual(allocateBudget([10,30000,20000,10],28000),[10,13990,13990,10]);
+  // nhiều kết quả: mỗi cái vẫn có tối thiểu 1500 như trước
+  assert(allocateBudget(new Array(30).fill(5000),28000).every(c=>c===1500));
+  assert.deepEqual(allocateBudget([],28000),[]);
+});
+
 test('system prompt documents every tool and the safety rules',()=>{
   const {specs}=require('../desktop/tools.cjs');
   const sys=buildSystemPrompt({specs:specs(),projectName:'demo',tree:'a.ts',fileCount:1,truncated:false});
