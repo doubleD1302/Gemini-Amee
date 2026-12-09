@@ -123,15 +123,18 @@ async function fetchMedia(raw) {
   }
   throw new Error('Không tải được tệp từ Gemini (URL không hợp lệ hoặc không truy cập được).');
 }
+/** Mã thuê của lượt giao job (bridge cấp): chỉ chữ số hex, để bridge từ chối kết quả của một lượt giao cũ. */
+function cleanLease(v) { return typeof v === 'string' && /^[0-9a-f]{8,40}$/.test(v) ? v : ''; }
 function base64ToBytes(b64) {
   const bin = atob(String(b64 || ''));
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes;
 }
-async function uploadFile(jobId, name, kind, bytes) {
+async function uploadFile(jobId, name, kind, bytes, lease) {
   const { base, token } = await getPairing();
   const qs = new URLSearchParams({ job: jobId, name: String(name || 'tep').slice(0, 120), kind: String(kind || '').slice(0, 10) });
+  if (lease) qs.set('lease', lease);
   const res = await fetch(base + '/v1/file?' + qs.toString(), {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'X-GPS-Extension-Version': chrome.runtime.getManifest().version, 'X-GPS-Protocol': String(GPS_PROTOCOL) },
@@ -204,7 +207,8 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         };
       }
       if (message.type==='GPS_REPORT') {
-        if (!['sent','streaming','final','error'].includes(message.status)) throw new Error('Invalid status');
+        if (!['claim','sent','streaming','final','error'].includes(message.status)) throw new Error('Invalid status');
+        const lease = cleanLease(message.lease);
         if (typeof message.id!=='string'||typeof message.text!=='string') throw new Error('Invalid job result');
         const fileErrors = Number.isInteger(message.fileErrors) && message.fileErrors > 0 ? Math.min(message.fileErrors, 8) : 0;
         // Tiến trình suy nghĩ + gợi ý bước tiếp theo: chỉ là chữ hiển thị; bridge làm sạch lại.
@@ -214,7 +218,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         const suggestions = sg && typeof sg === 'object' && Array.isArray(sg.items)
           ? { title: typeof sg.title === 'string' ? sg.title.slice(0, 300) : '', items: sg.items.filter(t => typeof t === 'string').slice(0, 6).map(t => t.slice(0, 200)) }
           : undefined;
-        return {data:await request('/v1/result','POST',{id:message.id,status:message.status,text:message.text.slice(0,180000),conversationUrl:typeof message.conversationUrl==='string'?message.conversationUrl.slice(0,300):'',code:typeof message.code==='string'?message.code.slice(0,40):'',...(fileErrors?{fileErrors}:{}),...(thoughts&&thoughts.length?{thoughts}:{}),...(thinkingMs?{thinkingMs}:{}),...(suggestions&&suggestions.items.length?{suggestions}:{})})};
+        return {data:await request('/v1/result','POST',{id:message.id,status:message.status,text:message.text.slice(0,180000),conversationUrl:typeof message.conversationUrl==='string'?message.conversationUrl.slice(0,300):'',code:typeof message.code==='string'?message.code.slice(0,40):'',...(lease?{lease}:{}),...(fileErrors?{fileErrors}:{}),...(thoughts&&thoughts.length?{thoughts}:{}),...(thinkingMs?{thinkingMs}:{}),...(suggestions&&suggestions.items.length?{suggestions}:{})})};
       }
       if (message.type==='GPS_FILE') {
         if (typeof message.id!=='string'||!message.id) throw new Error('Invalid file payload');
@@ -226,7 +230,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         } else if (typeof message.url === 'string') {
           bytes = new Uint8Array(await fetchMedia(message.url));
         } else throw new Error('Invalid file payload');
-        return {data: await uploadFile(message.id, typeof message.name === 'string' ? message.name : '', kind, bytes)};
+        return {data: await uploadFile(message.id, typeof message.name === 'string' ? message.name : '', kind, bytes, cleanLease(message.lease))};
       }
       if (message.type==='GPS_UI_REPORT') {
         return {data: await request('/v1/ui','POST',{actionId:typeof message.actionId==='string'?message.actionId.slice(0,40):'',ok:message.ok===true,error:typeof message.error==='string'?message.error.slice(0,200):''})};

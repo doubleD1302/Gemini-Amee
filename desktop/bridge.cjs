@@ -174,10 +174,12 @@ class Bridge extends EventEmitter {
     if (job) {
       job.attempts++;
       job.dispatchedAt = Date.now();
-      this.setJob(job, { status: 'dispatched' });
+      // Mã thuê của lượt giao này: mọi kết quả phải mang đúng mã, nên một tab cũ nhận job trước khi bị giao lại không ghi đè được.
+      this.setJob(job, { status: 'dispatched', lease: crypto.randomBytes(8).toString('hex') });
       return {
         job: {
           id: job.id,
+          lease: job.lease,
           prompt: job.prompt,
           newChat: job.newChat,
           expectConversation: job.expectConversation,
@@ -436,7 +438,7 @@ class Bridge extends EventEmitter {
   }
 
   // Không bao giờ phát dữ liệu ảnh (base64) ra ngoài bridge/giao diện: chỉ số lượng.
-  publicJob(job) { return { ...job, prompt: undefined, attachments: undefined, attachmentCount: (job.attachments || []).length }; }
+  publicJob(job) { return { ...job, prompt: undefined, attachments: undefined, lease: undefined, attachmentCount: (job.attachments || []).length }; }
 
   enqueue(question, prompt, included, opts = {}) {
     const job = {
@@ -464,6 +466,8 @@ class Bridge extends EventEmitter {
   getPrompt(id) { const j = this.getJob(id); return j ? j.prompt : null; }
 
   setJob(job, patch) {
+    // Job quay lại hàng đợi ⇒ lượt giao cũ hết hiệu lực: tab đã nhận nó trước đó (có thể đang bị Chrome đóng băng) không được báo kết quả nữa.
+    if (patch.status === 'queued') patch = { ...patch, lease: '' };
     Object.assign(job, patch, { updatedAt: Date.now() });
     this.emit('job', this.publicJob(job));
     if (patch.status === 'queued') this.wakeWaiters();
@@ -590,6 +594,8 @@ class Bridge extends EventEmitter {
       const route = parsedUrl.pathname;
       // Extension tự khai phiên bản/giao thức; extension cũ không gửi header → protocol 0 → 'outdated'.
       if (route === '/v1/health' || route === '/v1/next' || req.headers['x-gps-extension-version']) this.noteExtension(req.headers);
+      // Mọi yêu cầu của extension (kể cả /v1/result khi Gemini đang trả lời lâu và extension tạm ngừng long-poll) chứng tỏ tab còn sống.
+      if (req.headers['x-gps-extension-version']) this.lastSeen = Date.now();
       if (req.method === 'GET' && route === '/v1/health') {
         this.lastSeen = Date.now();
         return this.json(res, 200, { ok: true, app: 'Amee', version: VERSION, protocol: PROTOCOL });
@@ -636,8 +642,17 @@ class Bridge extends EventEmitter {
         const body = await this.body(req);
         const job = this.getJob(body.id);
         if (!job) return this.json(res, 404, { error: 'Job not found' });
-        if (!['sent', 'streaming', 'final', 'error'].includes(body.status)) return this.json(res, 400, { error: 'Bad status' });
+        if (!['claim', 'sent', 'streaming', 'final', 'error'].includes(body.status)) return this.json(res, 400, { error: 'Bad status' });
         if (typeof body.text !== 'string') return this.json(res, 400, { error: 'Text must be a string' });
+        // Kết quả từ một lượt giao cũ (job đã được giao lại cho tab khác): bỏ qua và bảo tab đó dừng. Extension cũ không gửi mã thuê → vẫn nhận.
+        if (typeof body.lease === 'string' && body.lease !== (job.lease || '')) return this.json(res, 200, { ok: true, stale: true });
+        // "claim": tab hỏi lại ngay trước khi điền prompt xem mình còn giữ job không (không đổi trạng thái job).
+        if (body.status === 'claim') {
+          if (job.status === 'cancelled') return this.json(res, 200, { ok: true, cancelled: true });
+          if (job.status !== 'dispatched') return this.json(res, 200, { ok: true, stale: true });
+          job.dispatchedAt = Date.now();
+          return this.json(res, 200, { ok: true });
+        }
         // Extension phải chuyển sang đúng cuộc trò chuyện của phiên này (nhiều phiên song song): xếp hàng lại, tối đa 3 lần.
         if (body.status === 'error' && body.code === 'navigating' && job.status !== 'cancelled' && job.navigations < 3) {
           this.setJob(job, { status: 'queued', navigations: job.navigations + 1, attempts: 0, code: '' });
@@ -662,6 +677,8 @@ class Bridge extends EventEmitter {
         const job = this.getJob(parsedUrl.searchParams.get('job'));
         if (!job) return this.json(res, 404, { error: 'Job not found' });
         if (job.status === 'cancelled' || (TERMINAL.has(job.status) && Date.now() - job.updatedAt > 5 * 60_000)) return this.json(res, 409, { error: 'Job đã kết thúc.' });
+        const fileLease = parsedUrl.searchParams.get('lease');
+        if (fileLease !== null && fileLease !== (job.lease || '')) return this.json(res, 409, { error: 'Job đã được giao cho tab Gemini khác.' });
         if (typeof this.onReceiveFile !== 'function') return this.json(res, 503, { error: 'Amee chưa sẵn sàng nhận tệp.' });
         if ((job.files || []).length >= this.maxFilesPerJob) return this.json(res, 429, { error: 'Quá nhiều tệp cho một câu trả lời.' });
         const declared = parseInt(String(req.headers['content-length'] || '0'), 10) || 0;

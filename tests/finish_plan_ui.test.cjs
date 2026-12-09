@@ -32,3 +32,13 @@ test('plan is always shown in the right-hand Agent tab and not duplicated in the
   assert.match(app, /hidePlan=\{rightInspectorOpen && inspectorTab === 'agent'\}/);
   assert.match(app, /planAutoOpenedRef\.current !== planKey/);
 });
+
+test('agent intro matches the "run commands" switch, and an unresponsive extension shows a notice with an "open Gemini" button', () => {
+  const panel = read('src/components/AgentPanel.tsx');
+  assert.doesNotMatch(panel, /hoàn tác được<\/b>; lệnh terminal luôn hỏi bạn trước\.<\/p>/, 'the intro must not claim commands always ask while full-auto is on');
+  assert.match(panel, /state\.policy\.autoExec \? 'lệnh terminal tự chạy, lệnh nguy hiểm vẫn hỏi bạn trước\.' : 'lệnh terminal luôn hỏi bạn trước\.'/);
+  const live = panel.slice(panel.indexOf('{waitingForGemini && ('), panel.indexOf('{waitingForGemini && (!connected || forceManual)'));
+  assert.match(live, /\{!connected && \(/);
+  assert.match(live, /Extension không phản hồi/);
+  assert.match(live, /window\.studio\.openGemini\('default'\)/);
+});

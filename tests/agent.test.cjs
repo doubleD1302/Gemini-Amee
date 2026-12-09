@@ -285,3 +285,24 @@ test('vibe proposal step records diff view + line, and reset/resetForWorkspaceCh
   assert.equal(resetSnap.goal,'');
   assert.equal(resetSnap.steps.length,0);
 });
+
+test('REGRESSION: an answer identical to the previous one (stale capture) is never executed twice; a second repeat stops the run', async () => {
+  const edit = `Sửa.\n${call('tool: edit_file\npath: src/a.ts\n<<<<<<< SEARCH\nexport const a = 1;\n=======\nexport const a = 2;\n>>>>>>> REPLACE')}`;
+  const env = setup(async (t, i) => (i <= 1 ? edit : call('tool: finish\n---\nXong.')));
+  env.runner.setPolicy({ autoEdits: true });
+  env.runner.start('Đổi a');
+  const done = await until(env.runner, s => s.status === 'done' || s.status === 'error');
+  assert.equal(done.status, 'done');
+  assert.equal(env.runner.listCheckpoints().length, 1, 'the duplicated edit ran exactly once');
+  assert.equal(done.steps.filter(s => s.type === 'tool' && s.tool === 'edit_file').length, 1);
+  assert.match(env.turns[2].prompt, /trùng hệt tin nhắn trước/);
+  assert.equal(env.turns[2].newChat, false);
+
+  const env2 = setup(async () => edit);   // Gemini/tab cứ trả lại đúng câu cũ
+  env2.runner.setPolicy({ autoEdits: true });
+  env2.runner.start('Đổi a');
+  const err = await until(env2.runner, s => s.status === 'error' || s.status === 'done');
+  assert.equal(err.status, 'error');
+  assert.equal(env2.runner.listCheckpoints().length, 1);
+  assert(err.steps.some(s => s.type === 'error' && /dừng để tránh chạy lặp/.test(s.text)));
+});

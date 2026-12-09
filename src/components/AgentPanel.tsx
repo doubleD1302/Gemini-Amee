@@ -684,7 +684,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         {!hasRun && state.pending.length === 0 && (
           <div className="agent-intro">
             <Bot size={22} />
-            <p>Giao một mục tiêu{isTranscript ? ' ở khung nhập bên dưới' : ''}: Gemini sẽ tự đọc code, lập kế hoạch, {state.policy.autoEdits ? <b>tự tạo/sửa file</b> : 'đề xuất sửa file'} và chạy kiểm tra qua Amee. Mọi thay đổi đều kèm diff và <b>hoàn tác được</b>; lệnh terminal luôn hỏi bạn trước.</p>
+            <p>Giao một mục tiêu{isTranscript ? ' ở khung nhập bên dưới' : ''}: Gemini sẽ tự đọc code, lập kế hoạch, {state.policy.autoEdits ? <b>tự tạo/sửa file</b> : 'đề xuất sửa file'} và chạy kiểm tra qua Amee. Mọi thay đổi đều kèm diff và <b>hoàn tác được</b>; {state.policy.autoExec ? 'lệnh terminal tự chạy, lệnh nguy hiểm vẫn hỏi bạn trước.' : 'lệnh terminal luôn hỏi bạn trước.'}</p>
             {!connected && <p className="agent-warn">Extension chưa kết nối. Vẫn dùng được 100% ở chế độ thủ công: Amee tạo prompt cho từng lượt, bạn dán sang Gemini rồi dán câu trả lời về.</p>}
           </div>
         )}
@@ -711,6 +711,12 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
                 </button>
               )}
             </div>
+            {!connected && (
+              <div className="agent-warn agent-offline">
+                <span>Extension không phản hồi: mở hoặc tải lại tab gemini.google.com/app. Amee tự gửi tiếp khi tab kết nối lại, hoặc chép/dán thủ công bên dưới.</span>
+                <button type="button" className="agent-link" onClick={() => { void window.studio.openGemini('default'); }}>Mở tab Gemini</button>
+              </div>
+            )}
             {showLiveStream && liveSummary && (liveSummary.prose || liveSummary.tools.length > 0) && (
               <div className="agent-live-preview">
                 {liveSummary.prose && <div className="agent-live-prose">{liveSummary.prose.slice(-900)}</div>}

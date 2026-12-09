@@ -476,7 +476,8 @@ class AgentRunner extends EventEmitter {
   /* ---------- vòng lặp ---------- */
   async _loop(firstPrompt, firstOpts) {
     let prompt = firstPrompt, opts = firstOpts;
-    let formatRetries = 0, mismatchRetries = 0;
+    let formatRetries = 0, mismatchRetries = 0, duplicateRetries = 0;
+    let prevAnswer = '';
     try {
       while (!this._cancelled) {
         if (this.run.turn >= this.maxTurns) {
@@ -526,6 +527,23 @@ class AgentRunner extends EventEmitter {
           this.setStatus('error', { error: job.answer || 'Lỗi', liveText: '' });
           return;
         }
+        // Câu trả lời trùng TỪNG CHỮ với lượt ngay trước: gần như chắc chắn là extension bắt nhầm câu cũ (tab bị đóng băng rồi
+        // tỉnh lại, hoặc DOM của chat trước chưa kịp biến mất). KHÔNG chạy lại các tool (tránh ghi file/chạy lệnh hai lần).
+        const answerKey = String(job.answer || '').trim();
+        if (answerKey.length >= 40 && answerKey === prevAnswer) {
+          if (duplicateRetries >= 1) {
+            this.pushStep({ type: 'error', text: 'Gemini lại trả về đúng câu trả lời trước đó. Amee dừng để tránh chạy lặp thao tác; hãy kiểm tra tab Gemini rồi bấm "Thử lại".' });
+            this.setStatus('error', { error: 'Câu trả lời bị lặp', liveText: '' });
+            return;
+          }
+          duplicateRetries++;
+          this.pushStep({ type: 'info', text: 'Nhận được câu trả lời trùng hệt lượt trước (có thể do tab Gemini) → không chạy lại các thao tác, yêu cầu Gemini tiếp tục.' });
+          prompt = 'Amee nhận được tin nhắn trùng hệt tin nhắn trước của bạn nên KHÔNG chạy lại các tool trong đó; kết quả của chúng đã được gửi cho bạn ở trên. Hãy tiếp tục bước kế tiếp của kế hoạch.';
+          opts = { newChat: false };
+          continue;
+        }
+        prevAnswer = answerKey;
+        duplicateRetries = 0;
         const { calls, text } = protocol.parseToolCalls(job.answer || '');
         this.run.liveText = '';
         if (text) { this.pushStep({ type: 'assistant', text: clip(text, 6000) }); this.ledger.recordNote(text); }

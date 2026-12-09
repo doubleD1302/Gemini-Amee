@@ -8,6 +8,8 @@
   try { document.getElementById('gps-bridge-hud')?.remove(); document.getElementById('gps-bridge-diag')?.remove(); } catch (_) { /* bỏ qua */ }
   let active = null;
   let seenCount = 0;
+  // Các khối trả lời đã có trên trang lúc gửi prompt: không bao giờ coi là câu trả lời của job hiện tại (chống bắt nhầm câu cũ).
+  let preSendEls = new WeakSet();
   let lastText = '';
   let lastTextChangedAt = 0;
   let polling = false;
@@ -437,7 +439,9 @@
 
   function lastResponseEl() {
     const els = responses();
-    return els.length > seenCount ? els[els.length - 1] : null;
+    if (els.length <= seenCount) return null;
+    const last = els[els.length - 1];
+    return preSendEls.has(last) ? null : last;
   }
 
   function bytesToBase64(buf) {
@@ -458,9 +462,9 @@
           const res = await fetch(m.url);
           const buf = await res.arrayBuffer();
           if (buf.byteLength > 40 * 1024 * 1024) throw new Error('Tệp quá lớn để chuyển từ trang (> 40MB).');
-          msg = { type: 'GPS_FILE', id: jobId, name: m.name, kind: m.kind, data: bytesToBase64(buf) };
+          msg = { type: 'GPS_FILE', id: jobId, lease: active?.lease || '', name: m.name, kind: m.kind, data: bytesToBase64(buf) };
         } else {
-          msg = { type: 'GPS_FILE', id: jobId, name: m.name, kind: m.kind, url: m.url };
+          msg = { type: 'GPS_FILE', id: jobId, lease: active?.lease || '', name: m.name, kind: m.kind, url: m.url };
         }
         const r = await api(msg);
         if (r && r.error) throw new Error(r.error);
@@ -621,8 +625,14 @@
 
   async function report(status, text, extra = {}) {
     if (!active) return;
-    const result = await api({ type: 'GPS_REPORT', id: active.id, status, text, conversationUrl: conversationUrlNow(), ...extra });
+    const result = await api({ type: 'GPS_REPORT', id: active.id, ...(active.lease ? { lease: active.lease } : {}), status, text, conversationUrl: conversationUrlNow(), ...extra });
     if (result?.error) throw new Error(result.error);
+    // Job đã được Amee giao lại cho tab Gemini khác (tab này từng bị đóng băng/nằm nền): dừng hẳn, không báo gì thêm.
+    if (result?.data?.stale) {
+      active = null;
+      setBadge('Việc này đã được giao cho tab Gemini khác', 'ready');
+      return 'stale';
+    }
     // Amee đã huỷ job này: dừng tạo trên Gemini (nếu đang chạy) và ngừng chờ câu trả lời.
     if (result?.data?.cancelled) {
       active = null;
@@ -639,7 +649,7 @@
   }
 
   async function processJob(job) {
-    active = { id: job.id, started: Date.now(), completed: false, lastReportedStreaming: 0, lastKeepAlive: Date.now(), sawBusy: false };
+    active = { id: job.id, lease: typeof job.lease === 'string' ? job.lease : '', started: Date.now(), completed: false, lastReportedStreaming: 0, lastKeepAlive: Date.now(), sawBusy: false };
     try {
       // Long-poll có thể trả job đúng lúc người dùng đang tự chat trên Gemini: đợi lượt đó xong rồi mới điền prompt.
       if (busyGenerating()) {
@@ -688,7 +698,15 @@
       }
       if (typeof job.personal === 'boolean') await ensurePersonal(job.personal);
       active.tool = typeof job.tool === 'string' ? job.tool : '';
-      seenCount = responses().length;
+      // Hỏi lại Amee ngay trước khi điền prompt: nếu tab này nằm nền quá lâu, job có thể đã được giao cho tab khác.
+      // Không bao giờ gửi cùng một prompt từ hai tab (sẽ sinh hai câu trả lời và thao tác bị chạy hai lần).
+      if (active.lease) {
+        try { await report('claim', ''); } catch (_) { /* Amee cũ không hiểu "claim": vẫn gửi như trước */ }
+        if (!active) return;
+      }
+      const before = responses();
+      seenCount = before.length;
+      preSendEls = new WeakSet(before);
       lastText = '';
       lastTextChangedAt = Date.now();
       active.started = Date.now();
@@ -727,7 +745,7 @@
         await report('sent', 'Prompt đã được điền vào Gemini Web. Vui lòng bấm nút Gửi trên tab Gemini nếu câu hỏi chưa tự động gửi.');
       } else {
         await report('sent', 'Đã gửi prompt. Đang chờ Gemini phản hồi…');
-        setBadge('Đang đợi Gemini trả lời…', 'working');
+        if (active) setBadge('Đang đợi Gemini trả lời…', 'working');
       }
     } catch (err) {
       await report('error', String(err.message || err), err && err.code ? { code: String(err.code).slice(0, 40) } : {}).catch(() => {});

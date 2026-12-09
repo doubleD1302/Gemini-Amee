@@ -220,3 +220,21 @@ test('agent: process_logs output is fenced as untrusted data even if the process
   assert.equal(env.runner.snapshot().pending.length, 0);
   env.runner.dispose();
 });
+
+test('REGRESSION: process_start waits past an npm-style banner until the server prints its ready line (or output goes quiet)', async () => {
+  const root = tmp('gps-term-');
+  const m = manager();
+  // dòng giới thiệu trước, dòng "listening" đến sau ~0,7s (giống `npm run dev`)
+  const a = m.start(root, `node -e "console.log('> sample@1.0.0 dev');setTimeout(()=>console.log('listening on http://localhost:5179'),700);setInterval(()=>{},1000)"`);
+  let t0 = Date.now();
+  await m.waitForOutput(a.id, 8000);
+  assert.match(m.read(a.id).text, /listening on http:\/\/localhost:5179/, 'the ready line is part of the initial output');
+  assert(Date.now() - t0 < 4000, 'returns soon after the ready line, not at the deadline');
+  // chỉ có dòng giới thiệu rồi im lặng: trả về khi đầu ra lặng ~1,5s, không chờ tới hạn
+  const b = m.start(root, `node -e "console.log('> banner only');setInterval(()=>{},1000)"`);
+  t0 = Date.now();
+  await m.waitForOutput(b.id, 8000);
+  const took = Date.now() - t0;
+  assert.match(m.read(b.id).text, /banner only/);
+  assert(took < 6000, `quiet output ends the wait (${took}ms)`);
+});

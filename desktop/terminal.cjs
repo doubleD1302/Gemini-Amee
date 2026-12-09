@@ -19,6 +19,8 @@ const MAX_COMMAND = 1000;
 const MAX_LOG_CHARS = 200_000;
 const MAX_INPUT = 4000;
 const MAX_KEPT = 12;       // số tiến trình (kể cả đã kết thúc) giữ trong danh sách
+// Dấu hiệu dev server đã sẵn sàng trong đầu ra (Vite, Next, Express, http-server…).
+const READY_RE = /https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:\d+)?|\blistening\b|\bready\b|\bcompiled\b|\bstarted (server|on)\b/i;
 
 function killTree(child) {
   if (!child || !child.pid) return;
@@ -137,14 +139,26 @@ class TerminalManager extends EventEmitter {
     return this._pub(p);
   }
 
-  /** Chờ tới khi có log mới, tiến trình kết thúc, hoặc hết `ms`. Dùng cho process_start (xem đầu ra ban đầu). */
-  waitForOutput(id, ms) {
+  /**
+   * Chờ đầu ra ban đầu cho process_start. Trả về khi: tiến trình kết thúc; đã thấy dòng "sẵn sàng" (URL localhost, listening,
+   * ready…) và đầu ra lặng `settleMs`; đầu ra lặng `quietMs` sau khi đã có chữ; hoặc hết `ms`.
+   * Không dừng ngay sau dòng đầu tiên: `npm run dev` in dòng giới thiệu của npm trước, dòng "listening" của server đến sau.
+   */
+  waitForOutput(id, ms, { quietMs = 1500, settleMs = 250 } = {}) {
     const p = this._get(id);
     const start = p.total;
     return new Promise(resolve => {
       const t0 = Date.now();
+      let seen = start, lastChange = t0;
       const tick = () => {
-        if (p.status !== 'running' || p.total > start && Date.now() - t0 > 400 || Date.now() - t0 >= ms) return resolve();
+        const now = Date.now();
+        if (p.total !== seen) { seen = p.total; lastChange = now; }
+        const got = p.total > start;
+        const fresh = got ? p.log.slice(Math.max(0, p.log.length - (p.total - start))) : '';
+        const quiet = now - lastChange;
+        if (p.status !== 'running' || now - t0 >= ms) return resolve();
+        if (got && READY_RE.test(fresh) && quiet >= settleMs) return resolve();
+        if (got && quiet >= quietMs) return resolve();
         setTimeout(tick, 80);
       };
       tick();
