@@ -334,9 +334,9 @@
     <div class="hero-banner">
       <div class="hero-icon">🛡️</div>
       <div>
-        <strong>Cam Kết An Toàn Tuyệt Đối (Chế Độ Chỉ Đọc - Read-Only)</strong>
+        <strong>Cam Kết An Toàn Đa Lớp (Chat Chỉ Đọc + Agent Duyệt Diff &amp; Checkpoint)</strong>
         <p>
-          Bạn có thể hoàn toàn yên tâm khi mở bất kỳ thư mục dự án nào: Studio <b>chỉ đọc văn bản</b> để giúp Gemini hiểu dự án, tuyệt đối <b>không sửa, không xóa và không ghi đè</b> bất kỳ dữ liệu nào trên máy tính của bạn.
+          Ở chế độ <b>Chat</b>, Studio <b>chỉ đọc văn bản</b> để giúp Gemini hiểu dự án. Khi dùng <b>Agent</b> hoặc đề xuất sửa code, mọi thay đổi file và lệnh chạy đều phải qua <b>bước duyệt kèm Diff</b> của bạn và có <b>Checkpoint</b> hoàn tác an toàn ngoài thư mục dự án.
         </p>
       </div>
     </div>
@@ -384,8 +384,8 @@
       </div>
 
       <div class="tab-header">
-        <button class="tab-btn active" onclick="switchTab('tab-ext')">Cách 1: Tự động qua Extension (Hỗ trợ cả Edge &amp; Chrome)</button>
-        <button class="tab-btn" onclick="switchTab('tab-manual')">Cách 2: Thủ công không cần cài gì (100% không lo lỗi)</button>
+        <button class="tab-btn active" onclick="switchTab('tab-ext', this)">Cách 1: Tự động qua Extension (Hỗ trợ cả Edge &amp; Chrome)</button>
+        <button class="tab-btn" onclick="switchTab('tab-manual', this)">Cách 2: Thủ công không cần cài gì (100% không lo lỗi)</button>
       </div>
 
       <!-- Tab 1: Extension -->
@@ -472,7 +472,7 @@
           <div class="step-item">
             <div class="step-content">
               <strong>1. Nhập câu hỏi trong Studio</strong>
-              <p>Studio sẽ tự động tìm kiếm tối đa 18 file mã nguồn quan trọng nhất liên quan đến câu hỏi của bạn và gộp thành một đoạn văn bản hoàn chỉnh.</p>
+              <p>Studio sẽ tự động tìm kiếm 12 file mã nguồn quan trọng nhất (tùy chỉnh tối đa 40 file trong Cài đặt) liên quan đến câu hỏi của bạn và gộp thành một đoạn văn bản hoàn chỉnh.</p>
             </div>
           </div>
           <div class="step-item">
@@ -559,16 +559,17 @@
     </div>
 
     <footer class="footer">
-      Gemini Project Studio · MVP v0.2.0 · Thiết kế tối giản, chuyên nghiệp và thân thiện cho mọi người dùng
+      Gemini Project Studio · v0.3.0 · Thiết kế tối giản, an toàn và thân thiện cho mọi người dùng
     </footer>
   </div>
 
   <script>
-    function switchTab(tabId) {
+    function switchTab(tabId, btn) {
       document.querySelectorAll('.tab-pane').forEach(el => el.classList.remove('active'));
       document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
-      document.getElementById(tabId).classList.add('active');
-      event.target.classList.add('active');
+      const pane = document.getElementById(tabId);
+      if (pane) pane.classList.add('active');
+      if (btn) btn.classList.add('active');
     }
 
     async function copyText(btn, text) {

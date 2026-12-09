@@ -25,17 +25,17 @@ function updateStatus(text, type = 'normal') {
 }
 
 async function checkConnection() {
-  updateStatus('Đang kiểm tra kết nối với Studio Desktop...');
+  if (!status.textContent.includes('Cho phép')) updateStatus('Đang kiểm tra kết nối với ứng dụng Amee...');
   try {
     const result = await chrome.runtime.sendMessage({ type: 'GPS_PING' });
     if (result?.error) throw new Error(result.error);
     const d = result?.data || {};
     if (d.protocol && d.extensionProtocol && d.protocol > d.extensionProtocol) {
-      updateStatus('Đã kết nối nhưng extension (v' + d.extensionVersion + ') CŨ hơn Studio (v' + d.version + '). Chạy cap-nhat-extension.bat hoặc chép lại thư mục extension, rồi bấm Reload ở chrome://extensions.', 'error');
+      updateStatus('Đã kết nối nhưng extension (v' + d.extensionVersion + ') CŨ hơn Amee (v' + d.version + '). Chạy cap-nhat-extension.bat hoặc chép lại thư mục extension, rồi bấm Reload ở chrome://extensions.', 'error');
     } else if (d.protocol && d.extensionProtocol && d.protocol < d.extensionProtocol) {
-      updateStatus('Đã kết nối nhưng Studio (v' + d.version + ') CŨ hơn extension (v' + d.extensionVersion + '). Hãy cập nhật ứng dụng Studio.', 'error');
+      updateStatus('Đã kết nối nhưng Amee (v' + d.version + ') CŨ hơn extension (v' + d.extensionVersion + '). Hãy cập nhật ứng dụng Amee.', 'error');
     } else {
-      updateStatus('✓ Đã kết nối với Gemini Project Studio' + (d.version ? ' v' + d.version : '') + '! Giữ tab Gemini Web mở để bắt đầu hỏi.', 'success');
+      updateStatus('✓ Đã kết nối với Amee' + (d.version ? ' v' + d.version : '') + '! Giữ tab Gemini Web mở để bắt đầu hỏi.', 'success');
     }
   } catch (err) {
     updateStatus('Chưa kết nối: ' + String(err.message || err), 'error');
@@ -45,7 +45,7 @@ async function checkConnection() {
 async function savePairing(text) {
   try {
     const cleanText = (text || '').trim();
-    if (!cleanText) throw new Error('Vui lòng dán mã kết nối từ Studio.');
+    if (!cleanText) throw new Error('Vui lòng dán mã kết nối từ Amee.');
     let pairing;
     try {
       pairing = JSON.parse(cleanText);
@@ -57,7 +57,7 @@ async function savePairing(text) {
         pairing = { url: urlMatch[0], token: tokenMatch[0] };
         input.value = JSON.stringify(pairing, null, 2);
       } else {
-        throw new Error('Dữ liệu JSON không hợp lệ. Vui lòng bấm "Copy mã kết nối (Pairing JSON)" trong Studio rồi dán lại.');
+        throw new Error('Dữ liệu JSON không hợp lệ. Vui lòng bấm "Copy mã kết nối (Pairing JSON)" trong Amee rồi dán lại.');
       }
     }
     const url = new URL(pairing.url);
@@ -71,11 +71,14 @@ async function savePairing(text) {
   }
 }
 
-// Load saved pairing
-chrome.storage.local.get('pairing').then(data => {
-  if (data.pairing) {
-    input.value = JSON.stringify(data.pairing, null, 2);
-    void checkConnection();
+// Load saved pairing. Chưa có mã thì kiểm tra kết nối luôn: background tự xin ghép nối với Amee.
+chrome.storage.local.get('pairing').then(async data => {
+  if (data.pairing) input.value = JSON.stringify(data.pairing, null, 2);
+  else updateStatus('Đang tự ghép nối với Amee… Nếu Amee hiện hộp thoại "Ghép nối extension", hãy bấm Cho phép.');
+  await checkConnection();
+  if (!data.pairing) {
+    const after = await chrome.storage.local.get('pairing');
+    if (after.pairing) input.value = JSON.stringify(after.pairing, null, 2);
   }
 });
 
@@ -105,7 +108,7 @@ btnQuickPaste.addEventListener('click', async () => {
       input.value = clipText;
       await savePairing(clipText);
     } else {
-      updateStatus('Bộ nhớ tạm không chứa mã kết nối hợp lệ. Hãy bấm "Copy pairing JSON" trong Studio trước.', 'error');
+      updateStatus('Bộ nhớ tạm không chứa mã kết nối hợp lệ. Hãy bấm "Copy pairing JSON" trong Amee trước.', 'error');
     }
   } catch {
     updateStatus('Không thể đọc bộ nhớ tạm tự động. Hãy dùng Ctrl+V để dán.', 'error');

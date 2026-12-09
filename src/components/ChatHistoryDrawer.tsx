@@ -23,7 +23,8 @@ import {
   exportSessionsAsJSON,
   formatRelativeTime,
   groupSessionsByDate,
-  downloadTextFile
+  downloadTextFile,
+  sanitizeSessions
 } from '../utils/historyStorage';
 
 interface ChatHistoryDrawerProps {
@@ -183,11 +184,12 @@ export function ChatHistoryDrawer({
       try {
         const text = ev.target?.result as string;
         const parsed = JSON.parse(text);
-        const importedSessions: ChatSession[] = Array.isArray(parsed)
+        const rawList = Array.isArray(parsed)
           ? parsed
           : Array.isArray(parsed?.sessions)
           ? parsed.sessions
           : [];
+        const importedSessions = sanitizeSessions(rawList);
 
         if (importedSessions.length === 0) {
           onToast('File JSON không chứa lịch sử cuộc trò chuyện hợp lệ');

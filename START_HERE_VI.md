@@ -1,17 +1,17 @@
-# BẮT ĐẦU TẠI ĐÂY — CẨM NANG GEMINI PROJECT STUDIO (v0.2.0)
+# BẮT ĐẦU TẠI ĐÂY — CẨM NANG GEMINI PROJECT STUDIO (v0.3.0)
 
-Chào mừng bạn đến với **Gemini Project Studio**! Đây là công cụ trợ lý mã nguồn thông minh trên máy tính (Desktop App), giúp bạn trò chuyện và tìm hiểu mọi khía cạnh về dự án mã nguồn của mình thông qua tài khoản **Gemini Web** miễn phí — **không cần API key, không tốn phí đăng ký, và an toàn 100% cho dữ liệu của bạn.**
+Chào mừng bạn đến với **Gemini Project Studio**! Đây là công cụ trợ lý mã nguồn thông minh trên máy tính (Desktop App), giúp bạn trò chuyện, tìm hiểu và phát triển dự án mã nguồn của mình thông qua tài khoản **Gemini Web** miễn phí — **không cần API key, không tốn phí đăng ký, và kiểm soát an toàn đa lớp cho dữ liệu của bạn.**
 
 > 💡 **Dành cho người mới:** Bạn có thể nhấp đúp mở file [`HUONG_DAN_NHANH.html`](file:///HUONG_DAN_NHANH.html) ngay trong trình duyệt Chrome hoặc Edge để xem cẩm nang trực quan với sơ đồ hình ảnh và checklist từng bước!
 
 ---
 
-## 1. Cam kết an toàn tuyệt đối cho dự án của bạn (100% Read-Only)
+## 1. Cam kết an toàn cho dự án của bạn
 
 Khi bạn mở một thư mục code bằng Gemini Project Studio:
-- 🛡️ **Ứng dụng chỉ đọc nội dung (Read-Only):** Tuyệt đối không chỉnh sửa, không xóa và không ghi đè bất kỳ file nào của bạn.
-- 🔒 **Tự động lọc bỏ bí mật:** Hệ thống tự động loại bỏ các file nhạy cảm (`.env`, mật khẩu database, SSH key, chứng chỉ...) cũng như các thư mục build nặng (`node_modules`, `.git`, `dist`...).
-- 🌐 **Không gửi dữ liệu cho bên thứ ba:** Chỉ gửi nội dung câu hỏi và đoạn code liên quan trực tiếp đến tài khoản Gemini Web của bạn trên Google.
+- 🛡️ **Chế độ Chat Chỉ Đọc + Agent Duyệt Diff 100%:** Ở chế độ Chat, Studio chỉ đọc nội dung. Khi bạn dùng chế độ **Agent** hoặc đề xuất sửa code, mọi thay đổi file và lệnh chạy đều phải qua bước **duyệt kèm bản xem trước Diff** của bạn và tự động lưu **Checkpoint** hoàn tác bên ngoài thư mục dự án.
+- 🔒 **Tự động lọc bỏ bí mật:** Hệ thống tự động chặn cứng các file nhạy cảm (`.env`, mật khẩu database, SSH key, chứng chỉ...) cũng như các thư mục build nặng (`node_modules`, `.git`, `dist`...).
+- 🌐 **Không gửi dữ liệu cho bên thứ ba:** Chỉ gửi nội dung câu hỏi và đoạn code liên quan trực tiếp đến tài khoản Gemini Web của bạn trên Google qua cầu nối cục bộ `127.0.0.1`.
 
 ---
 
@@ -62,8 +62,15 @@ Nếu bạn không muốn cài Extension hoặc máy công ty bị chặn quyề
 
 ---
 
-## 4. Những điểm cải tiến nổi bật trong phiên bản v0.2.0
+## 4. Những điểm cải tiến nổi bật trong phiên bản v0.3.0
 
+- 🤖 **Chế độ Agent toàn diện (Chuẩn Antigravity):**
+  - Vòng lặp tự động Đọc file → Lập kế hoạch → Đề xuất sửa file kèm Diff → Chạy lệnh/Git/Preview cục bộ qua bước duyệt của bạn.
+  - Xem trực tiếp luồng suy luận & lệnh công cụ đang truyền về theo thời gian thực, hỗ trợ từ chối kèm lý do để Agent tự điều chỉnh hướng làm.
+  - Nút **Dừng** hủy job tức thì (đồng thời bấm nút Dừng trên Gemini Web), lưu phiên bền vững và **Checkpoint** hoàn tác an toàn ngoài dự án.
+- 🔍 **Trải nghiệm tìm kiếm & biên tập nâng cao:**
+  - Tìm kiếm toàn dự án hiển thị đoạn trích mã nguồn kèm **nhảy thẳng tới đúng dòng** và tô sáng dòng đó.
+  - Trình sửa file tích hợp thanh số dòng đồng bộ cuộn, cảnh báo thay đổi chưa lưu và phím tắt nhanh (`Ctrl+K`, `Ctrl+Shift+A`, `Ctrl+1/2/3`, `Ctrl+H`, `Ctrl+N`).
 - 📜 **Quản lý Lịch sử trò chuyện thông minh (Chuẩn Antigravity):**
   - Tự động lưu mọi phiên hỏi đáp theo thời gian thực vào bộ nhớ máy, không bao giờ bị mất khi khởi động lại.
   - Ngăn kéo **"Lịch sử trò chuyện"** (phím tắt `Ctrl + H`) phân nhóm khoa học theo mốc thời gian: *Hôm nay, Hôm qua, 7 ngày trước, 30 ngày trước, Cũ hơn*.

@@ -11,7 +11,7 @@
  *  - Thư mục làm việc = gốc project; dừng toàn bộ khi đổi project hoặc thoát ứng dụng (không để tiến trình mồ côi).
  *  - Log là DỮ LIỆU không tin cậy khi đưa lại cho model (formatToolResults đã rào + gắn nhãn).
  */
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 
 const MAX_RUNNING = 4;
@@ -21,10 +21,16 @@ const MAX_INPUT = 4000;
 const MAX_KEPT = 12;       // số tiến trình (kể cả đã kết thúc) giữ trong danh sách
 
 function killTree(child) {
+  if (!child || !child.pid) return;
+  try { if (child.stdin && !child.stdin.destroyed) child.stdin.destroy(); } catch { /* ignore */ }
   try {
-    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    else process.kill(-child.pid, 'SIGKILL');
-  } catch { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+    } else {
+      process.kill(-child.pid, 'SIGKILL');
+    }
+  } catch { /* fallback below */ }
+  try { child.kill('SIGKILL'); } catch { /* ignore */ }
 }
 
 let seq = 0;
@@ -71,6 +77,7 @@ class TerminalManager extends EventEmitter {
     if (child.stderr) child.stderr.on('data', add);
     if (child.stdin) child.stdin.on('error', () => { /* tiến trình đã đóng stdin */ });
     child.on('error', err => { add(`\n[không chạy được: ${err.message}]\n`); this._finish(p, null); });
+    child.on('exit', code => { const t = setTimeout(() => this._finish(p, code), 120); if (t.unref) t.unref(); });
     child.on('close', code => this._finish(p, code));
     // Giữ danh sách gọn: bỏ các tiến trình đã kết thúc cũ nhất.
     const done = [...this.procs.values()].filter(x => x.status !== 'running');

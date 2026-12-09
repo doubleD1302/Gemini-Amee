@@ -1,0 +1,23 @@
+/* Tệp đính kèm trong khung nhập. */
+.att-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text-muted, #9a9a9a); cursor: pointer; }
+.att-btn:hover:not(:disabled) { color: var(--text, #e6e6e6); border-color: var(--border, rgba(255,255,255,.14)); }
+.att-btn:disabled { opacity: .45; cursor: default; }
+
+.att-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px 0; }
+.att-item { position: relative; display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 4px 26px 4px 4px; border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 6px; background: var(--bg-elev-2, rgba(255,255,255,.03)); }
+.att-thumb { width: 36px; height: 36px; flex: 0 0 auto; border-radius: 4px; object-fit: cover; background: #0003; }
+.att-icon { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; flex: 0 0 auto; border-radius: 4px; background: var(--bg-elev-3, rgba(255,255,255,.06)); color: var(--accent, #c9a46a); }
+.att-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.att-name { font-size: 12px; color: var(--text, #e6e6e6); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-meta { font-size: 11px; color: var(--text-muted, #9a9a9a); }
+.att-remove { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 3px; background: transparent; color: var(--text-muted, #9a9a9a); cursor: pointer; }
+.att-remove:hover { background: var(--bg-elev-3, rgba(255,255,255,.08)); color: var(--text, #e6e6e6); }
+.att-note { flex-basis: 100%; font-size: 11px; color: var(--warning, #d9a441); }
+
+.att-drop { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1.5px dashed var(--accent, #c9a46a); border-radius: inherit; background: color-mix(in srgb, var(--bg, #161617) 85%, transparent); color: var(--accent, #c9a46a); font-size: 13px; pointer-events: none; }
+
+/* Chip đính kèm trong tin nhắn đã gửi. */
+.msg-atts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.msg-att { display: inline-flex; align-items: center; gap: 4px; max-width: 220px; padding: 2px 7px; border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 4px; font-size: 11px; color: var(--text-muted, #9a9a9a); }
+.msg-att span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer.is-dragging, .cli-composer.is-dragging { border-color: var(--accent, #c9a46a); }

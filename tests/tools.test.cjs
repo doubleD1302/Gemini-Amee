@@ -106,6 +106,7 @@ test('run_command captures output/exit code, times out, and can be aborted',asyn
   assert.match(aborted.output,/bị dừng/);
   assert.throws(()=>TOOLS.run_command.prepare(ctx,{}),/command/);
 });
-test('tool kinds: only reads auto-run; edits and commands require approval',()=>{
-  assert.deepEqual(Object.fromEntries(Object.values(TOOLS).map(t=>[t.name,t.kind])),{read_file:'read',list_dir:'read',grep:'read',search_code:'read',write_file:'edit',edit_file:'edit',run_command:'exec',process_start:'exec',process_logs:'read',process_send:'exec',process_stop:'read',preview_open:'exec',preview_screenshot:'exec',git_status:'read',git_diff:'read',git_commit:'exec',plan:'control',finish:'control',ask_user:'control'});
+test('tool kinds: only reads auto-run; edits and commands require approval (only shell tools may opt into full-auto)',()=>{
+  assert.deepEqual(Object.values(TOOLS).filter(t=>t.autoExec===true).map(t=>t.name).sort(),['process_send','process_start','run_command']);
+  assert.deepEqual(Object.fromEntries(Object.values(TOOLS).map(t=>[t.name,t.kind])),{read_file:'read',list_dir:'read',grep:'read',search_code:'read',write_file:'edit',edit_file:'edit',delete_file:'edit',run_command:'exec',process_start:'exec',process_logs:'read',process_send:'exec',process_stop:'read',preview_open:'exec',preview_screenshot:'exec',git_status:'read',git_diff:'read',git_commit:'exec',plan:'control',finish:'control',ask_user:'control'});
 });

@@ -2,7 +2,7 @@
 /**
  * Bộ tool cho agent. Mỗi tool có:
  *   kind:    'read' (tự chạy) | 'edit' (cần duyệt, trừ khi bật tự duyệt sửa file) |
- *            'exec' (LUÔN cần duyệt) | 'control' (do vòng lặp xử lý)
+ *            'exec' (cần duyệt, trừ khi người dùng bật chế độ toàn quyền; lệnh nguy hiểm luôn cần duyệt) | 'control' (do vòng lặp xử lý)
  *   prepare: kiểm tra + tính trước (diff...) KHÔNG có tác dụng phụ
  *   run:     thực thi thật
  */
@@ -161,7 +161,7 @@ function finalizeNewContent(body, existing) {
 }
 const write_file = {
   name: 'write_file', kind: 'edit',
-  description: 'Tạo file mới hoặc VIẾT ĐÈ toàn bộ file. Cần người dùng duyệt. Với thay đổi nhỏ hãy dùng edit_file.',
+  description: 'Tạo file mới hoặc VIẾT ĐÈ toàn bộ file. Với thay đổi nhỏ hãy dùng edit_file.',
   usage: 'tool: write_file\npath: src/new.ts\n---\n<toàn bộ nội dung file, viết nguyên văn, không escape>',
   prepare(ctx, args) {
     const rel = needPath(args);
@@ -246,7 +246,7 @@ function computeEdit(root, args, overlay) {
 }
 const edit_file = {
   name: 'edit_file', kind: 'edit',
-  description: 'Sửa file bằng một hoặc nhiều khối SEARCH/REPLACE (đoạn SEARCH phải khớp duy nhất trong file). Cần người dùng duyệt.',
+  description: 'Sửa file bằng một hoặc nhiều khối SEARCH/REPLACE (đoạn SEARCH phải khớp duy nhất trong file).',
   usage: 'tool: edit_file\npath: src/a.ts\n<<<<<<< SEARCH\nđoạn cũ nguyên văn\n=======\nđoạn mới\n>>>>>>> REPLACE\n(có thể lặp nhiều khối; thêm dòng "replace_all: true" ở header nếu muốn thay mọi chỗ khớp)',
   prepare(ctx, args) {
     const { rel, existing, next, replaced } = computeEdit(ctx.root, args, ctx.overlay);
@@ -262,6 +262,55 @@ const edit_file = {
   }
 };
 
+/* ---------- delete_file ---------- */
+const delete_file = {
+  name: 'delete_file', kind: 'edit',
+  description: 'Xoá MỘT file trong dự án (không xoá thư mục). Nội dung cũ được lưu checkpoint để hoàn tác.',
+  usage: 'tool: delete_file\npath: src/cu-khong-dung.ts',
+  prepare(ctx, args) {
+    const rel = needPath(args);
+    const { existing } = readIfExists(ctx.root, rel, ctx.overlay);
+    if (existing === null) throw new Error(`File "${rel}" không tồn tại.`);
+    const d = unifiedDiff(toLF(existing), '', { label: rel });
+    return { label: rel, summary: `Xoá file (−${d.removed} dòng)`, diff: d.diff, ...diffExtras(d.diff), deleted: true, before: existing, next: '' };
+  },
+  async run(ctx, args) {
+    const rel = needPath(args);
+    const { existing } = readIfExists(ctx.root, rel);
+    if (existing === null) throw new Error(`File "${rel}" không tồn tại.`);
+    const cp = ctx.checkpoints ? ctx.checkpoints.record(ctx.root, rel, existing, '', { source: ctx.source || 'agent', note: 'delete_file' }) : null;
+    workspace.removeProjectFile(ctx.root, rel);
+    return { output: `OK: đã xoá ${rel}${cp ? ` · checkpoint=${cp.id}` : ''}`, checkpoint: cp ? cp.id : null, path: rel };
+  }
+};
+
+/* ---------- lệnh nguy hiểm ---------- */
+/**
+ * Lệnh có sức phá huỷ ngoài phạm vi dự án hoặc không thể hoàn tác (xoá ổ đĩa/thư mục người dùng, format, tắt máy,
+ * ép push...). Ngay cả ở chế độ toàn quyền, các lệnh này vẫn phải hỏi người dùng.
+ * @returns {string} lý do ('' = không nguy hiểm)
+ */
+const DANGEROUS_PATTERNS = [
+  [/\brm(?=[^|;&]*\s-[a-z]*r)[^|;&]*?\s(\/\*?|~\/?\*?|\$HOME\/?\*?|\*|\.\.?\/?)(\s|$)/i, 'xoá đệ quy thư mục gốc/thư mục người dùng/cả dự án'],
+  [/\b(rd|rmdir)\s+(\/s|\/q|\s)+\s*["']?([a-z]:\\?|\\|%userprofile%|~)["']?\s*$/i, 'xoá cả ổ đĩa/thư mục người dùng'],
+  [/\b(del|erase)\s+.*\/s.*\b[a-z]:\\(\s|\*|$)/i, 'xoá đệ quy trên cả ổ đĩa'],
+  [/remove-item\b.*-recurse.*\s["']?([a-z]:\\?|~|\$env:userprofile|\$home)["']?(\s|$)/i, 'xoá đệ quy ổ đĩa/thư mục người dùng'],
+  [/\b(format|diskpart|mkfs(\.\w+)?|fdisk)\b/i, 'định dạng/phân vùng ổ đĩa'],
+  [/\bdd\s+.*\bof=\/dev\//i, 'ghi thẳng vào thiết bị'],
+  [/\b(shutdown|reboot|poweroff|halt)\b|stop-computer|restart-computer/i, 'tắt/khởi động lại máy'],
+  [/\bgit\s+push\b.*(--force|-f\b|--mirror|--delete)/i, 'ép push / xoá nhánh từ xa'],
+  [/\bgit\s+(clean\s+-[a-z]*f[a-z]*d|reset\s+--hard)/i, 'xoá thay đổi chưa commit không hoàn tác được'],
+  [/:\(\)\s*\{\s*:\|:&\s*\};:/, 'fork bomb'],
+  [/\breg(\.exe)?\s+(delete|add)\b|\bbcdedit\b|\bvssadmin\b.*delete/i, 'sửa registry/khởi động/xoá bản sao bóng'],
+  [/\b(curl|wget|iwr|invoke-webrequest)\b[^|]*\|\s*(sh|bash|iex|invoke-expression|powershell)\b/i, 'tải và chạy mã từ mạng'],
+  [/\bcipher\s+\/w\b|\bsdelete\b/i, 'xoá vĩnh viễn dữ liệu']
+];
+function dangerousCommand(command) {
+  const c = String(command || '');
+  for (const [re, why] of DANGEROUS_PATTERNS) if (re.test(c)) return why;
+  return '';
+}
+
 /* ---------- run_command ---------- */
 function killTree(child) {
   try {
@@ -270,8 +319,8 @@ function killTree(child) {
   } catch { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
 }
 const run_command = {
-  name: 'run_command', kind: 'exec',
-  description: 'Chạy một lệnh shell trong thư mục gốc dự án (ví dụ chạy test, build, git status). LUÔN cần người dùng duyệt. Giới hạn thời gian mặc định 60 giây.',
+  name: 'run_command', kind: 'exec', autoExec: true,
+  description: 'Chạy một lệnh shell trong thư mục gốc dự án (ví dụ chạy test, build, cài gói). Giới hạn thời gian mặc định 60 giây; với server/tiến trình lâu dài dùng process_start.',
   usage: 'tool: run_command\ncommand: npm test\ntimeout_sec: 60     (tuỳ chọn, tối đa 300)',
   prepare(ctx, args) {
     const command = String(args.command || args.body || '').trim();
@@ -344,7 +393,7 @@ const plan = {
   async run(ctx, args) { const p = buildPlan(args); return { output: p.output, plan: p.items }; }
 };
 
-/* ---------- tiến trình nền / terminal tương tác (start & send LUÔN cần duyệt) ---------- */
+/* ---------- tiến trình nền / terminal tương tác (start & send cần duyệt trừ khi bật toàn quyền) ---------- */
 function needTerminal(ctx) {
   if (!ctx.terminal) throw new Error('Terminal chưa được bật trong ứng dụng này.');
   return ctx.terminal;
@@ -353,8 +402,8 @@ function fmtProc(p) {
   return `${p.id} [${p.status}${p.exitCode != null ? ` exit ${p.exitCode}` : ''}] ${p.name} — ${p.command}`;
 }
 const process_start = {
-  name: 'process_start', kind: 'exec',
-  description: 'Khởi động một tiến trình CHẠY LÂU ở nền (dev server, watcher, REPL...) trong thư mục gốc dự án; trả về id và đầu ra ban đầu. LUÔN cần người dùng duyệt. Dùng process_logs để xem log, process_send để gõ input, process_stop để dừng. Với lệnh chạy xong nhanh hãy dùng run_command.',
+  name: 'process_start', kind: 'exec', autoExec: true,
+  description: 'Khởi động một tiến trình CHẠY LÂU ở nền (dev server, watcher, REPL...) trong thư mục gốc dự án; trả về id và đầu ra ban đầu. Dùng process_logs để xem log, process_send để gõ input, process_stop để dừng. Với lệnh chạy xong nhanh hãy dùng run_command.',
   usage: 'tool: process_start\ncommand: npm run dev\nname: dev server        (tuỳ chọn)\nwait_sec: 3             (tuỳ chọn, 0-30: chờ đầu ra ban đầu)',
   prepare(ctx, args) {
     const command = String(args.command || args.body || '').trim();
@@ -390,8 +439,8 @@ const process_logs = {
   }
 };
 const process_send = {
-  name: 'process_send', kind: 'exec',
-  description: 'Gửi một dòng input vào stdin của tiến trình nền đang chạy (ví dụ trả lời prompt, lệnh trong REPL). LUÔN cần người dùng duyệt.',
+  name: 'process_send', kind: 'exec', autoExec: true,
+  description: 'Gửi một dòng input vào stdin của tiến trình nền đang chạy (ví dụ trả lời prompt, lệnh trong REPL).',
   usage: 'tool: process_send\nid: p1\n---\nnội dung gửi (thêm xuống dòng ở cuối)',
   prepare(ctx, args) {
     const t = needTerminal(ctx);
@@ -432,12 +481,12 @@ function needPreview(ctx) {
 }
 const preview_open = {
   name: 'preview_open', kind: 'exec',
-  description: 'Mở trang web của dự án (chỉ localhost/127.0.0.1, ví dụ dev server đã chạy bằng process_start) trong cửa sổ xem trước của Studio. LUÔN cần người dùng duyệt.',
+  description: 'Mở trang web của dự án (chỉ localhost/127.0.0.1, ví dụ dev server đã chạy bằng process_start) trong cửa sổ xem trước của Amee. LUÔN cần người dùng duyệt.',
   usage: 'tool: preview_open\nurl: http://localhost:5173',
   prepare(ctx, args) {
     needPreview(ctx);
     const url = validateUrl(args.url || args.body);   // ném lỗi nếu không phải localhost an toàn
-    return { label: url, summary: 'Mở cửa sổ xem trước (sandbox, chỉ localhost, không dùng chung cookie với Studio)' };
+    return { label: url, summary: 'Mở cửa sổ xem trước (sandbox, chỉ localhost, không dùng chung cookie với Amee)' };
   },
   async run(ctx, args) {
     const st = await needPreview(ctx).open(args.url || args.body);
@@ -508,7 +557,7 @@ const git_commit = {
     return { output: `OK: đã commit ${r.hash} — ${r.summary} (${r.files} đường dẫn)`, exitCode: 0, ok: true };
   }
 };
-const TOOLS = { read_file, list_dir, grep, search_code, write_file, edit_file, run_command, process_start, process_logs, process_send, process_stop, preview_open, preview_screenshot, git_status, git_diff, git_commit, plan, finish, ask_user };
+const TOOLS = { read_file, list_dir, grep, search_code, write_file, edit_file, delete_file, run_command, process_start, process_logs, process_send, process_stop, preview_open, preview_screenshot, git_status, git_diff, git_commit, plan, finish, ask_user };
 const specs = () => Object.values(TOOLS).map(t => ({ name: t.name, description: t.description, usage: t.usage }));
 
-module.exports = { TOOLS, specs, bool, computeEdit, unifiedDiff };
+module.exports = { TOOLS, specs, bool, computeEdit, unifiedDiff, dangerousCommand };

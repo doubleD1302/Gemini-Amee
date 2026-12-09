@@ -67,58 +67,39 @@ for (let n = 0; n < 256; n++) {
   CRC_TABLE[n] = c >>> 0;
 }
 
+// ---- Logo Amee: chữ "a" (vòng + thân) màu mực trên ô bo góc màu dừa cạn dịu, kèm một tia sáng nhỏ. ----
+// Toạ độ trong khung 128×128 — phải khớp SVG bên dưới.
+const TILE = [165, 163, 242];      // #A5A3F2
+const INK = [26, 24, 56];          // #1A1838
+function insideLogo(px, py) {
+  // ô nền: hình chữ nhật bo góc 8..120, bán kính 30
+  const qx = Math.abs(px - 64) - (56 - 30), qy = Math.abs(py - 64) - (56 - 30);
+  const tileD = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 30;
+  if (tileD > 0) return 0;
+  // vòng chữ a: tâm (56,72), bán kính giữa 19, nét 12
+  const ring = Math.abs(Math.hypot(px - 56, py - 72) - 19) <= 6;
+  // thân: đoạn (81,47)-(81,97), bán kính 6 (đầu tròn)
+  const cy = Math.min(97, Math.max(47, py));
+  const stem = Math.hypot(px - 81, py - cy) <= 6;
+  // tia sáng 4 cánh: sqrt|x|+sqrt|y| <= 1 quanh (100,32), bán kính 10
+  const sx = Math.abs(px - 100) / 10, sy = Math.abs(py - 32) / 10;
+  const spark = sx <= 1 && sy <= 1 && Math.sqrt(sx) + Math.sqrt(sy) <= 1;
+  return ring || stem || spark ? 2 : 1;
+}
 function renderBrandPixel(x, y, w, h) {
-  const nx = (x + 0.5) / w * 2 - 1;
-  const ny = (y + 0.5) / h * 2 - 1;
-
-  const p = 3.2;
-  const dist = Math.pow(Math.pow(Math.abs(nx), p) + Math.pow(Math.abs(ny), p), 1 / p);
-
-  const bgRadius = 0.90;
-  const edgeWidth = 2.0 / w;
-  const bgAlpha = Math.max(0, Math.min(1, (bgRadius - dist) / edgeWidth));
-
-  if (bgAlpha <= 0) return [0, 0, 0, 0];
-
-  const gradT = (ny + 1) / 2;
-  let bgR = Math.round(18 + 20 * gradT);
-  let bgG = Math.round(22 + 10 * (1 - gradT));
-  let bgB = Math.round(45 + 30 * gradT);
-
-  const borderDist = Math.abs(dist - (bgRadius - edgeWidth));
-  if (borderDist < edgeWidth * 1.5) {
-    const borderGlow = (1 - borderDist / (edgeWidth * 1.5)) * 0.45;
-    bgR = Math.min(255, bgR + Math.round(90 * borderGlow));
-    bgG = Math.min(255, bgG + Math.round(110 * borderGlow));
-    bgB = Math.min(255, bgB + Math.round(220 * borderGlow));
+  // siêu lấy mẫu 4×4 để khử răng cưa
+  let tile = 0, ink = 0; const N = 4;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const px = (x + (i + 0.5) / N) / w * 128, py = (y + (j + 0.5) / N) / h * 128;
+    const v = insideLogo(px, py);
+    if (v >= 1) tile++;
+    if (v === 2) ink++;
   }
-
-  const sx = nx / 0.54;
-  const sy = ny / 0.54;
-  const starDist = Math.pow(Math.abs(sx), 0.6) + Math.pow(Math.abs(sy), 0.6);
-  const starEdge = 2.5 / w;
-  const starMask = Math.max(0, Math.min(1, (1.0 - starDist) / starEdge));
-
-  const centerDist = Math.sqrt(nx * nx + ny * ny);
-  const coreAlpha = Math.max(0, Math.min(1, (0.16 - centerDist) / edgeWidth));
-
-  if (starMask > 0) {
-    const starT = (nx + ny + 1) / 2;
-    const sR = Math.round(56 + (168 - 56) * starT);
-    const sG = Math.round(189 + (85 - 189) * starT);
-    const sB = Math.round(248 + (247 - 248) * starT);
-
-    const coreR = Math.round(sR + (255 - sR) * coreAlpha);
-    const coreG = Math.round(sG + (255 - sG) * coreAlpha);
-    const coreB = Math.round(sB + (255 - sB) * coreAlpha);
-
-    const outR = Math.round(bgR * (1 - starMask) + coreR * starMask);
-    const outG = Math.round(bgG * (1 - starMask) + coreG * starMask);
-    const outB = Math.round(bgB * (1 - starMask) + coreB * starMask);
-    return [outR, outG, outB, Math.round(bgAlpha * 255)];
-  }
-
-  return [bgR, bgG, bgB, Math.round(bgAlpha * 255)];
+  const cov = tile / (N * N);
+  if (!cov) return [0, 0, 0, 0];
+  const t = tile ? ink / tile : 0;
+  const c = TILE.map((v, k) => Math.round(v * (1 - t) + INK[k] * t));
+  return [c[0], c[1], c[2], Math.round(cov * 255)];
 }
 
 function createIco(pngBuffers) {
@@ -176,25 +157,10 @@ fs.writeFileSync(path.join(buildDir, 'icon.ico'), icoBuffer);
 fs.writeFileSync(path.join(publicDir, 'icon.ico'), icoBuffer);
 
 const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
-  <defs>
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#14192b"/>
-      <stop offset="50%" stop-color="#1e1e3b"/>
-      <stop offset="100%" stop-color="#2a1f4a"/>
-    </linearGradient>
-    <linearGradient id="starGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="55%" stop-color="#818cf8"/>
-      <stop offset="100%" stop-color="#c084fc"/>
-    </linearGradient>
-    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-      <feGaussianBlur stdDeviation="3.5" result="blur"/>
-      <feComposite in="SourceGraphic" in2="blur" operator="over"/>
-    </filter>
-  </defs>
-  <rect x="8" y="8" width="112" height="112" rx="30" fill="url(#bgGrad)" stroke="#474f74" stroke-width="2" stroke-opacity="0.5"/>
-  <path d="M 64 26 C 64 45 45 64 26 64 C 45 64 64 83 64 102 C 64 83 83 64 102 64 C 83 64 64 45 64 26 Z" fill="url(#starGrad)" filter="url(#glow)"/>
-  <circle cx="64" cy="64" r="5" fill="#ffffff" opacity="0.95"/>
+  <rect x="8" y="8" width="112" height="112" rx="30" fill="#A5A3F2"/>
+  <circle cx="56" cy="72" r="19" fill="none" stroke="#1A1838" stroke-width="12"/>
+  <line x1="81" y1="47" x2="81" y2="97" stroke="#1A1838" stroke-width="12" stroke-linecap="round"/>
+  <path d="M100 22 Q100 32 110 32 Q100 32 100 42 Q100 32 90 32 Q100 32 100 22 Z" fill="#1A1838"/>
 </svg>`;
 
 fs.writeFileSync(path.join(extIconDir, 'icon.svg'), svgContent, 'utf8');

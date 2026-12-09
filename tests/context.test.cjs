@@ -226,3 +226,69 @@ test('e2e: a still-failing command shows up under "việc còn lại" after rota
   assert.match(first.prompt, /`node -e [^`]*` → thất bại \(exit 3\)/);
   assert.match(first.prompt, /còn đang THẤT BẠI[\s\S]*BOOM-OUT/);
 });
+
+/* ---------- Bảng "Ngữ cảnh": phân bổ ký tự theo nguồn ---------- */
+const { CONTEXT_PARTS, normalizeParts } = require('../desktop/context.cjs');
+const sumParts = p => Object.values(p).reduce((a, b) => a + b, 0);
+
+test('normalizeParts: chỉ khoá đã biết, không âm, tổng đúng bằng total (thiếu dồn vào other, thừa bị cắt)', () => {
+  const p = normalizeParts({ system: 100, tools: -5, bogus: 999, user: 'x' }, 150);
+  assert.deepEqual(Object.keys(p), [...CONTEXT_PARTS]);
+  assert.equal(p.system, 100); assert.equal(p.tools, 0); assert.equal(p.user, 0); assert.equal(p.other, 50);
+  assert.equal(sumParts(normalizeParts({ system: 500, user: 500 }, 300)), 300);
+  assert.equal(normalizeParts(null, 42).other, 42);
+});
+
+test('ContextMeter: phân bổ theo nguồn luôn cộng lại đúng bằng chars, chat mới thì đặt lại', () => {
+  const m = new ContextMeter(1000);
+  m.startChat(300, { system: 200, user: 100 });
+  m.addReceived(50);
+  m.addSent(80, { tools: 80 });
+  let s = m.snapshot();
+  assert.equal(s.parts.system, 200); assert.equal(s.parts.user, 100); assert.equal(s.parts.assistant, 50); assert.equal(s.parts.tools, 80);
+  assert.equal(sumParts(s.parts), s.chars);
+  m.addSent(10);
+  assert.equal(m.snapshot().parts.other, 10);
+  m.startChat(40, { recap: 40 });
+  s = m.snapshot();
+  assert.equal(sumParts(s.parts), 40); assert.equal(s.parts.recap, 40); assert.equal(s.parts.tools, 0);
+  m.restore({ chars: 70, turns: 2, chatIndex: 3, parts: { tools: 20, evil: 9 } });
+  s = m.snapshot();
+  assert.equal(s.parts.tools, 20); assert.equal(s.parts.other, 50); assert.equal(s.parts.evil, undefined);
+  m.resetAll();
+  assert.equal(sumParts(m.snapshot().parts), 0);
+});
+
+test('e2e: agent ghi đúng nguồn — system prompt tách mô tả công cụ/cây thư mục, tin nhắn, kết quả công cụ, câu trả lời', async () => {
+  const env = setup(async (t, i) => {
+    if (i === 0) return call('tool: read_file\npath: src/a.ts');
+    return call('tool: finish\n---\nxong');
+  });
+  env.runner.start('đọc file a');
+  await until(env.runner, s => s.status === 'done');
+  const ctx = env.runner.snapshot().context;
+  const p = ctx.parts;
+  assert.equal(sumParts(p), ctx.chars, 'tổng phân bổ = tổng ký tự');
+  assert.ok(p.system > 0 && p.toolDefs > 0 && p.tree > 0, 'system prompt được tách thành các phần');
+  assert.equal(p.toolDefs, protocol.describeTools(env.runner.tools.specs()).length);
+  assert.ok(p.user >= 'đọc file a'.length, 'mục tiêu tính vào tin nhắn của bạn');
+  assert.ok(p.tools > 0, 'kết quả read_file tính vào kết quả công cụ');
+  assert.ok(p.assistant > 0, 'câu trả lời của Gemini được tính');
+  assert.equal(p.rules, 0, 'không có quy tắc .gps');
+  assert.equal(p.recap, 0);
+  assert.equal(p.other, 0, 'mọi ký tự đều được phân loại');
+});
+
+test('e2e: chuyển chat thì phân bổ đặt lại và phần tóm tắt tính vào "Bản tóm tắt chuyển chat"', async () => {
+  const env = setup(async (t, i) => {
+    if (i < 2) return call('tool: read_file\npath: src/a.ts');
+    return call('tool: finish\n---\nxong');
+  }, { budget: 1 });
+  env.runner.start('đọc nhiều lần');
+  await until(env.runner, s => s.status === 'done');
+  const ctx = env.runner.snapshot().context;
+  assert.ok(ctx.rotations >= 1);
+  assert.ok(ctx.parts.recap > 0, 'chat mới bắt đầu bằng bản tóm tắt');
+  assert.equal(ctx.parts.user, 0, 'tin nhắn của chat cũ không còn được tính');
+  assert.equal(sumParts(ctx.parts), ctx.chars);
+});

@@ -3,12 +3,28 @@
 (() => {
   if (window.__gpsBridgeInjected) return;
   window.__gpsBridgeInjected = true;
+  // Sau khi Reload extension mà chưa tải lại tab, HUD của bản cũ còn sót trên trang (script cũ không gọi được extension nữa).
+  // Xoá nó để HUD của bản này được dựng lại thay vì bị bỏ qua.
+  try { document.getElementById('gps-bridge-hud')?.remove(); document.getElementById('gps-bridge-diag')?.remove(); } catch (_) { /* bỏ qua */ }
   let active = null;
   let seenCount = 0;
   let lastText = '';
   let lastTextChangedAt = 0;
   let polling = false;
+  let capturing = false;
+  let lastPassiveModel = '';
+  let lastPollOk = false;
+  // Thời gian (ms) — tinh chỉnh độ trễ phản hồi.
+  const T = {
+    longPoll: 15000,        // giữ kết nối chờ việc từ Amee (long-poll)
+    captureEvery: 300,      // chu kỳ đọc câu trả lời đang stream
+    streamEvery: 400,       // gửi bản stream về Amee tối đa mỗi 400ms
+    settleAfterStop: 600,   // đã thấy nút Dừng biến mất: chữ đứng yên 600ms là xong
+    settleNoSignal: 2000,   // không bao giờ thấy nút Dừng (bộ chọn hỏng): giữ quy tắc cũ 2s
+    minRun: 1200            // tối thiểu kể từ lúc gửi trước khi chốt câu trả lời
+  };
   let hudText;
+  let hudDot;
 
   const S = globalThis.__gpsSelectors;
   if (!S) { console.warn('[GPS] selectors.js chưa được nạp'); return; }
@@ -165,34 +181,316 @@
     try { return new URL(expectedUrl).pathname.replace(/^\/u\/\d+/, '') === appPath(); } catch (_) { return true; }
   }
 
+  function currentModelOnPage() {
+    try {
+      const hit = S.readCurrentModel(document, { isVisible: visible });
+      return hit && hit.label ? hit.label : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /** Cấp độ tư duy đang hiển thị trên nút chọn chế độ ("Cao"), '' nếu model hiện tại không có. */
+  function currentThinkingOnPage() {
+    try {
+      const hit = S.readCurrentModel(document, { isVisible: visible });
+      return hit && hit.thinking ? hit.thinking : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  async function waitFor(fn, timeoutMs, stepMs = 90) {
+    const start = Date.now();
+    let v = fn();
+    while (!(Array.isArray(v) ? v.length : v) && Date.now() - start < timeoutMs) {
+      await pause(stepMs);
+      v = fn();
+    }
+    return v;
+  }
+
+  async function closeOpenModelMenu(switcherEl) {
+    const escOpts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true, view: window };
+    for (let i = 0; i < 2 && S.findModelMenuItems(document, { isVisible: visible }).length > 0; i++) {
+      try {
+        const target = document.activeElement || document.body;
+        target.dispatchEvent(new KeyboardEvent('keydown', escOpts));
+        target.dispatchEvent(new KeyboardEvent('keyup', escOpts));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', escOpts));
+      } catch (_) {}
+      await pause(120);
+    }
+    if (switcherEl && S.findModelMenuItems(document, { isVisible: visible }).length > 0) {
+      clickButton(switcherEl);
+      await pause(120);
+    }
+  }
+
+  async function waitForModelMenuItems(timeoutMs = 1400) {
+    return await waitFor(() => S.findModelMenuItems(document, { isVisible: visible }), timeoutMs);
+  }
+
+  /** Mở menu con "Cấp độ tư duy" (khi menu chế độ đang mở) và trả về các cấp độ; [] nếu model hiện tại không có. */
+  async function openThinkingSubmenu() {
+    const trigger = S.findThinkingTrigger(document, { isVisible: visible });
+    if (!trigger) return [];
+    let items = S.findThinkingMenuItems(document, { isVisible: visible });
+    if (items.length) return items;
+    try {
+      for (const type of ['pointerenter', 'mouseenter', 'mouseover']) trigger.dispatchEvent(new MouseEvent(type, { bubbles: type === 'mouseover', cancelable: true, view: window }));
+    } catch (_) {}
+    items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 400);
+    if (items.length) return items;
+    clickButton(trigger);
+    return await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 1200);
+  }
+
+  const publicModels = list => list.filter(x => !x.isUpgrade).map(x => ({ id: x.id, label: x.label, description: x.description || '', selected: Boolean(x.selected) }));
+  const publicLevels = list => list.map(x => ({ id: x.id, label: x.label, description: x.description || '', selected: Boolean(x.selected) }));
+
+  /**
+   * Quét / đổi model / đổi cấp độ tư duy trên Gemini Web.
+   * action.type: 'scan' | 'switch' (target = tên model, ví dụ "Carbon") | 'thinking' (target = "Thấp" | "Trung bình" | "Cao").
+   * Kết quả: { ok, current, thinking, available, thinkingLevels, error }.
+   */
+  async function scanOrSwitchModel(action) {
+    const type = (action && action.type) || 'scan';
+    const target = String((action && action.target) || '').trim();
+    const switcher = S.findModelSwitcher(document, { isVisible: visible });
+    const fail = (error, extra = {}) => ({ ok: false, current: currentModelOnPage(), thinking: currentThinkingOnPage(), available: [], thinkingLevels: [], error, ...extra });
+    if (!switcher || !switcher.el) return fail('Không tìm thấy nút chọn model trên trang Gemini Web. Hãy mở tab gemini.google.com/app.');
+
+    const openMenu = async () => {
+      if (!S.findModelMenuItems(document, { isVisible: visible }).length) clickButton(switcher.el);
+      return await waitForModelMenuItems(1400);
+    };
+    // Đọc lại toàn bộ (model + cấp độ tư duy) rồi đóng menu.
+    const readAll = async () => {
+      const items = await openMenu();
+      const levels = items.length ? await openThinkingSubmenu() : [];
+      const res = { available: publicModels(items), thinkingLevels: publicLevels(levels) };
+      await closeOpenModelMenu(switcher.el);
+      res.current = currentModelOnPage() || (res.available.find(x => x.selected) || {}).id || '';
+      res.thinking = currentThinkingOnPage() || (res.thinkingLevels.find(x => x.selected) || {}).label || '';
+      return res;
+    };
+
+    if (type === 'scan' || !target || (type === 'switch' && target.toLowerCase() === 'auto')) {
+      const all = await readAll();
+      if (!all.available.length) return fail('Không mở được danh sách model trên trang Gemini Web.');
+      return { ok: true, ...all };
+    }
+
+    if (type === 'thinking') {
+      const items = await openMenu();
+      if (!items.length) { await closeOpenModelMenu(switcher.el); return fail('Không mở được menu chế độ trên Gemini Web.'); }
+      const levels = await openThinkingSubmenu();
+      const available = publicModels(items);
+      if (!levels.length) {
+        await closeOpenModelMenu(switcher.el);
+        return fail('Model đang chọn trên Gemini Web không có "Cấp độ tư duy".', { available });
+      }
+      const matched = S.matchThinkingOption(levels, target);
+      if (!matched) {
+        await closeOpenModelMenu(switcher.el);
+        return fail(`Không có cấp độ tư duy "${target}" (hiện có: ${levels.map(l => l.label).join(', ')}).`, { available, thinkingLevels: publicLevels(levels) });
+      }
+      if (!matched.selected) {
+        clickButton(matched.el);
+        await waitFor(() => S.matchThinkingOption([{ id: currentThinkingOnPage(), label: currentThinkingOnPage() }], matched.label), 1500, 100);
+      }
+      const after = await readAll();
+      return { ok: true, ...after };
+    }
+
+    // type === 'switch'
+    const rawItems = await openMenu();
+    const matched = S.matchModelOption(rawItems, target);
+    if (!matched) {
+      const available = publicModels(rawItems);
+      await closeOpenModelMenu(switcher.el);
+      return fail(available.length
+        ? `Không tìm thấy model "${target}" trong menu Gemini Web (hiện có: ${available.map(a => a.id).join(', ')}).`
+        : 'Không mở được danh sách model trên trang Gemini Web.', { available });
+    }
+    if (!matched.selected) {
+      const before = currentModelOnPage();
+      clickButton(matched.el);
+      await waitFor(() => { const cur = currentModelOnPage(); return cur && cur !== before && !S.findModelMenuItems(document, { isVisible: visible }).length; }, 1500, 100);
+    }
+    // Model mới có thể có bộ cấp độ tư duy khác → đọc lại cả hai.
+    const after = await readAll();
+    return { ok: true, ...after };
+  }
+
+  // ---- Công cụ của menu "+" (Tạo hình ảnh/video/nhạc, Canvas, Deep Research, …) và nguồn tải lên (Drive, Photos…) ----
+  // Cấu trúc menu đã đọc trên Gemini thật 2026-12-09 (tests/fixtures/gemini-tools-menu-2026-12.json). Bấm thật bằng extension CHƯA kiểm chứng.
+  const TOOL_LABELS = { search: 'Tìm kiếm trên Google', image: 'Tạo hình ảnh', video: 'Tạo video', music: 'Tạo nhạc', canvas: 'Canvas', deep_research: 'Deep Research', guided: 'Học có hướng dẫn' };
+  const MEDIA_WAIT_MS = { image: 90000, video: 360000, music: 180000 };
+  const toolItems = () => S.findToolMenuItems(document, { isVisible: visible });
+  const toolChips = () => S.findToolChips(document, { isVisible: visible });
+
+  function hoverOpen(el) {
+    if (!el) return;
+    try {
+      const r = el.getBoundingClientRect();
+      const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + 20, clientY: r.top + r.height / 2 };
+      for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) {
+        el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, { ...o, pointerType: 'mouse' }) : new MouseEvent(t, o));
+      }
+    } catch (_) {}
+  }
+
+  async function openToolsMenu() {
+    if (toolItems().length) return toolItems();
+    const btn = S.findToolsButton(document, { isVisible: visible });
+    if (!btn) return [];
+    clickButton(btn.el);
+    return await waitFor(toolItems, 1500);
+  }
+
+  async function openToolsSubmenu(kind) {
+    const parent = toolItems().find(i => i.submenu === kind);
+    if (!parent) return toolItems();
+    hoverOpen(parent.el);
+    await waitFor(() => toolItems().some(i => i.inSubmenu), 900);
+    if (!toolItems().some(i => i.inSubmenu)) { clickButton(parent.el); await waitFor(() => toolItems().some(i => i.inSubmenu), 900); }
+    return toolItems();
+  }
+
+  async function closeToolsMenu() {
+    const escOpts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true, view: window };
+    for (let i = 0; i < 3 && toolItems().length; i++) {
+      try { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', escOpts)); document.body.dispatchEvent(new KeyboardEvent('keydown', escOpts)); } catch (_) {}
+      await pause(120);
+    }
+  }
+
+  function toolError(message, code) { const e = new Error(message); e.code = code; return e; }
+
+  /**
+   * Đặt công cụ của ô nhập đúng như Amee yêu cầu. tool không phải chuỗi (Amee cũ) → không đụng tới.
+   * '' → bỏ mọi công cụ đang chọn (cố gắng, không chặn gửi). Có tên → phải bật được, không thì báo lỗi (KHÔNG gửi thiếu công cụ).
+   */
+  async function ensureTool(tool) {
+    if (typeof tool !== 'string') return;
+    let chips = toolChips();
+    if (!tool) { for (const c of chips) clickButton(c.el); if (chips.length) await pause(250); return; }
+    if (!TOOL_LABELS[tool]) throw toolError(`Công cụ không hợp lệ: ${tool}`, 'tool_unavailable');
+    if (chips.length === 1 && S.chipMatchesTool(chips[0].label, tool)) return;
+    for (const c of chips) clickButton(c.el);
+    if (chips.length) { await pause(300); chips = toolChips(); }
+    let items = await openToolsMenu();
+    if (!items.length) throw toolError('Không mở được menu "+" (công cụ) trên Gemini Web.', 'tool_failed');
+    let opt = S.matchToolOption(items, tool);
+    if (!opt) { items = await openToolsSubmenu('tools'); opt = S.matchToolOption(items, tool); }
+    if (!opt) {
+      await closeToolsMenu();
+      throw toolError(`Không thấy công cụ "${TOOL_LABELS[tool]}" trong menu "+" của Gemini Web (tài khoản hoặc khu vực có thể chưa có).`, 'tool_unavailable');
+    }
+    clickButton(opt.el);
+    const ok = await waitFor(() => toolChips().some(c => S.chipMatchesTool(c.label, tool)) || toolChips().length > 0, 2500);
+    await closeToolsMenu();
+    if (!ok) throw toolError(`Đã bấm "${TOOL_LABELS[tool]}" nhưng Gemini Web không hiện công cụ này trong ô nhập.`, 'tool_failed');
+  }
+
+  /** Bật/tắt "Trí thông minh cá nhân" (Labs). Không phải boolean → giữ nguyên. Thất bại chỉ báo trên HUD, không chặn gửi. */
+  async function ensurePersonal(want) {
+    if (typeof want !== 'boolean') return;
+    try {
+      const items = await openToolsMenu();
+      if (!items.length) return;
+      await openToolsSubmenu('tools');
+      const t = await waitFor(() => S.findPersonalToggle(document, { isVisible: visible }), 900);
+      if (t && t.checked !== want) {
+        clickButton(t.el);
+        await waitFor(() => { const x = S.findPersonalToggle(document, { isVisible: visible }); return x && x.checked === want; }, 1500);
+      }
+      if (!t) setBadge('Không thấy công tắc "Trí thông minh cá nhân" trên Gemini Web', 'error');
+    } finally {
+      await closeToolsMenu();
+    }
+  }
+
+  /** Mở bộ chọn nguồn tải lên trong tab Gemini (Drive/Photos/Sổ ghi chú/Nhập mã); người dùng tự chọn tệp ở đó. */
+  async function openUploadSource(target) {
+    if (!S.UPLOAD_DEFS[target]) return { ok: false, error: 'Nguồn tải lên không hợp lệ.' };
+    let items = await openToolsMenu();
+    if (!items.length) return { ok: false, error: 'Không mở được menu "+" trên Gemini Web.' };
+    let opt = S.matchUploadOption(items, target);
+    if (!opt) { items = await openToolsSubmenu('uploads'); opt = S.matchUploadOption(items, target); }
+    if (!opt) { await closeToolsMenu(); return { ok: false, error: 'Không thấy mục này trong menu "+" của Gemini Web.' }; }
+    clickButton(opt.el);
+    await pause(300);
+    if (toolItems().length) await closeToolsMenu();
+    try { await api({ type: 'GPS_FOCUS_TAB' }); } catch (_) {}
+    return { ok: true };
+  }
+
+  function lastResponseEl() {
+    const els = responses();
+    return els.length > seenCount ? els[els.length - 1] : null;
+  }
+
+  function bytesToBase64(buf) {
+    const bytes = new Uint8Array(buf);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  /** Gửi các tệp media của câu trả lời về Amee (qua background). Trả { sent, failed }. */
+  async function uploadMedia(jobId, media) {
+    let sent = 0, failed = 0;
+    for (const m of media) {
+      try {
+        let msg;
+        if (/^blob:/i.test(m.url)) {
+          // blob: chỉ đọc được trong trang → đọc ở đây rồi chuyển cho background (giới hạn 40MB vì tin nhắn extension có trần).
+          const res = await fetch(m.url);
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength > 40 * 1024 * 1024) throw new Error('Tệp quá lớn để chuyển từ trang (> 40MB).');
+          msg = { type: 'GPS_FILE', id: jobId, name: m.name, kind: m.kind, data: bytesToBase64(buf) };
+        } else {
+          msg = { type: 'GPS_FILE', id: jobId, name: m.name, kind: m.kind, url: m.url };
+        }
+        const r = await api(msg);
+        if (r && r.error) throw new Error(r.error);
+        sent++;
+      } catch (_) { failed++; }
+    }
+    return { sent, failed };
+  }
+
   function setBadge(message, status = 'idle') {
     if (!hudText) return;
     hudText.textContent = message;
     hudText.dataset.status = status;
+    if (hudDot) {
+      const colors = { ready: '#10b981', done: '#34d399', working: '#38bdf8', error: '#f59e0b', idle: '#94a3b8' };
+      const c = colors[status] || colors.idle;
+      hudDot.style.background = c;
+      hudDot.style.boxShadow = status === 'idle' ? 'none' : `0 0 8px ${c}`;
+    }
   }
 
   function formatToSafeQuillHtml(text) {
-    const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const rawLines = text.split('\n');
+    const escapeLine = s => {
+      let escaped = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      escaped = escaped.replace(/\t/g, '  ').replace(/^ +/, m => '&nbsp;'.repeat(m.length)).replace(/  /g, ' &nbsp;');
+      return escaped;
+    };
+    const rawLines = String(text || '').replace(/\r\n/g, '\n').split('\n');
     const blocks = [];
-    let currentBlock = [];
-
-    for (let i = 0; i < rawLines.length; i++) {
-      const line = rawLines[i];
-      if (line.trim() === '' && currentBlock.length > 0) {
-        blocks.push(currentBlock);
-        currentBlock = [];
-      } else {
-        currentBlock.push(line);
-        if (currentBlock.length >= 25) {
-          blocks.push(currentBlock);
-          currentBlock = [];
-        }
-      }
+    const CHUNK = 40;
+    for (let i = 0; i < rawLines.length; i += CHUNK) {
+      const slice = rawLines.slice(i, i + CHUNK);
+      const inner = slice.map(escapeLine).join('<br>');
+      blocks.push(`<p>${inner || '<br>'}</p>`);
     }
-    if (currentBlock.length > 0) blocks.push(currentBlock);
-
-    return blocks.map(b => `<p>${b.map(escape).join('<br>') || '<br>'}</p>`).join('');
+    return blocks.join('') || '<p><br></p>';
   }
 
   function insertPrompt(text) {
@@ -223,35 +521,47 @@
 
     let injected = false;
 
-    // Method 1: document.execCommand('insertHTML') - fastest, native browser command handled by Quill in one batch
+    // Method 1: Synthetic ClipboardEvent text/plain paste (Quill preserves exact newlines, blank lines & indentation)
     try {
-      injected = document.execCommand('insertHTML', false, safeHtml);
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      const pasteEvt = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt
+      });
+      composer.dispatchEvent(pasteEvt);
       if (composer.textContent && composer.textContent.trim().length > 0) {
         injected = true;
       }
     } catch (_) {}
 
-    // Method 2: Synthetic ClipboardEvent paste fallback (handles custom Quill clipboard listeners)
+    // Method 2: document.execCommand('insertHTML') fallback with preserved indentation & blank lines
     if (!injected || !composer.textContent.trim()) {
       try {
-        const dt = new DataTransfer();
-        dt.setData('text/plain', text);
-        dt.setData('text/html', safeHtml);
-        const pasteEvt = new ClipboardEvent('paste', {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: dt
-        });
-        composer.dispatchEvent(pasteEvt);
+        injected = document.execCommand('insertHTML', false, safeHtml);
         if (composer.textContent && composer.textContent.trim().length > 0) {
           injected = true;
         }
       } catch (_) {}
     }
 
-    // Method 3: Batched HTML block injection fallback (grouped into few paragraphs to prevent Quill UI freeze)
+    // Method 3: Trusted-Types-safe DOM node injection fallback (zero innerHTML)
     if (!injected || !composer.textContent.trim()) {
-      composer.innerHTML = safeHtml;
+      const frag = document.createDocumentFragment();
+      const rawLines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+      const CHUNK = 40;
+      for (let i = 0; i < rawLines.length; i += CHUNK) {
+        const p = document.createElement('p');
+        const slice = rawLines.slice(i, i + CHUNK);
+        slice.forEach((line, idx) => {
+          if (idx > 0) p.appendChild(document.createElement('br'));
+          if (line) p.appendChild(document.createTextNode(line));
+        });
+        if (!p.hasChildNodes()) p.appendChild(document.createElement('br'));
+        frag.appendChild(p);
+      }
+      composer.replaceChildren(frag);
       composer.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertFromPaste', composed: true }));
     }
 
@@ -262,7 +572,7 @@
 
   // ---- Đính kèm ảnh (Giai đoạn 2, mục 7) — CHƯA kiểm chứng trên Gemini thật ----
   // Thử lần lượt: dán (paste) vào ô nhập → thả (drop) → <input type=file>. Thành công = số "xem trước tệp" tăng lên.
-  // Không xác nhận được thì báo lỗi code 'attachment_failed' (Studio sẽ hướng dẫn gửi chỉ chữ hoặc đính kèm thủ công);
+  // Không xác nhận được thì báo lỗi code 'attachment_failed' (Amee sẽ hướng dẫn gửi chỉ chữ hoặc đính kèm thủ công);
   // KHÔNG bao giờ lặng lẽ gửi tin nhắn thiếu ảnh.
   function b64ToFile(a) {
     const bin = atob(String(a.data || ''));
@@ -307,23 +617,35 @@
     if (!active) return;
     const result = await api({ type: 'GPS_REPORT', id: active.id, status, text, conversationUrl: conversationUrlNow(), ...extra });
     if (result?.error) throw new Error(result.error);
-    // Studio đã huỷ job này: dừng chờ câu trả lời.
+    // Amee đã huỷ job này: dừng tạo trên Gemini (nếu đang chạy) và ngừng chờ câu trả lời.
     if (result?.data?.cancelled) {
       active = null;
-      setBadge('Studio đã huỷ yêu cầu này', 'ready');
+      const stopHit = S.findStopButton(document, { isVisible: visible });
+      if (stopHit && stopHit.el) clickButton(stopHit.el);
+      setBadge('Amee đã huỷ yêu cầu này', 'ready');
       return 'cancelled';
     }
   }
 
+  async function waitUntilIdle(maxMs) {
+    const start = Date.now();
+    while (busyGenerating() && Date.now() - start < maxMs) await new Promise(r => setTimeout(r, 250));
+  }
+
   async function processJob(job) {
-    active = { id: job.id, started: Date.now(), completed: false, lastReportedStreaming: 0, lastKeepAlive: Date.now() };
+    active = { id: job.id, started: Date.now(), completed: false, lastReportedStreaming: 0, lastKeepAlive: Date.now(), sawBusy: false };
     try {
+      // Long-poll có thể trả job đúng lúc người dùng đang tự chat trên Gemini: đợi lượt đó xong rồi mới điền prompt.
+      if (busyGenerating()) {
+        setBadge('Đang chờ Gemini xong lượt trước…', 'working');
+        await waitUntilIdle(90000);
+      }
       if (job.newChat) {
         setBadge('Đang mở cuộc trò chuyện mới…', 'working');
         const ok = await ensureNewChat();
         if (!ok) setBadge('Không tự mở được chat mới · vẫn gửi trong chat hiện tại', 'error');
       } else if (job.expectConversation && !sameConversation(job.expectConversation)) {
-        // Nhiều phiên song song (job.navigate): tự chuyển tab sang cuộc trò chuyện của phiên này. Báo 'navigating' để Studio
+        // Nhiều phiên song song (job.navigate): tự chuyển tab sang cuộc trò chuyện của phiên này. Báo 'navigating' để Amee
         // xếp job vào hàng đợi lại ngay; trang tải lại, content script mới sẽ nhận lại job. CHƯA kiểm chứng trên Gemini thật.
         if (job.navigate && /^https:\/\/gemini\.google\.com\//.test(job.expectConversation)) {
           setBadge('Đang chuyển sang cuộc trò chuyện của phiên này…', 'working');
@@ -337,9 +659,33 @@
         active = null;
         return;
       }
+      // Đồng bộ model + cấp độ tư duy mà Amee chọn trước khi gửi (chỉ khi khác với trang).
+      if (job.model && job.model !== 'auto') {
+        const curModel = currentModelOnPage();
+        const alreadyMatches = curModel && S.matchModelOption([{ id: curModel, label: curModel, description: '', disabled: false }], job.model);
+        if (!alreadyMatches) {
+          setBadge(`Đang đồng bộ model (${job.model})…`, 'working');
+          await reportModel('', await scanOrSwitchModel({ type: 'switch', target: job.model }));
+        }
+      }
+      if (job.thinking) {
+        const curThinking = currentThinkingOnPage();
+        if (curThinking && !S.matchThinkingOption([{ id: curThinking, label: curThinking }], job.thinking)) {
+          setBadge(`Đang đặt cấp độ tư duy (${job.thinking})…`, 'working');
+          await reportModel('', await scanOrSwitchModel({ type: 'thinking', target: job.thinking }));
+        }
+      }
+      // Công cụ của menu "+" (Tạo hình ảnh/video…) và "Trí thông minh cá nhân" theo lựa chọn trong Amee.
+      if (typeof job.tool === 'string') {
+        if (job.tool) setBadge(`Đang bật công cụ: ${TOOL_LABELS[job.tool] || job.tool}…`, 'working');
+        await ensureTool(job.tool);
+      }
+      if (typeof job.personal === 'boolean') await ensurePersonal(job.personal);
+      active.tool = typeof job.tool === 'string' ? job.tool : '';
       seenCount = responses().length;
       lastText = '';
       lastTextChangedAt = Date.now();
+      active.started = Date.now();
       const composer = insertPrompt(job.prompt);
       const hasImages = Array.isArray(job.attachments) && job.attachments.length > 0;
       if (hasImages) {
@@ -385,14 +731,22 @@
   }
 
   async function capture(force = false) {
+    if (!active || active.completed || capturing) return;
+    capturing = true;
+    try { await captureOnce(force); } finally { capturing = false; }
+  }
+
+  async function captureOnce(force) {
     if (!active || active.completed) return;
     const text = latestResponse();
     const isBusy = busyGenerating();
-    if (!text) {
-      // Gemini đang "suy nghĩ" chưa có chữ: báo tín hiệu sống để Studio không coi là treo.
-      if (isBusy && Date.now() - (active.lastKeepAlive || 0) > 20000) {
+    if (isBusy) active.sawBusy = true;
+    const mediaTool = MEDIA_WAIT_MS[active.tool] ? active.tool : '';
+    if (!text && (isBusy || !S.findResponseMedia(lastResponseEl()).length)) {
+      // Gemini đang "suy nghĩ"/đang tạo media chưa có chữ: báo tín hiệu sống để Amee không coi là treo.
+      if ((isBusy || mediaTool) && Date.now() - (active.lastKeepAlive || 0) > 20000) {
         active.lastKeepAlive = Date.now();
-        await report('sent', 'Gemini đang suy nghĩ…').catch(() => {});
+        await report('sent', mediaTool ? 'Gemini đang tạo nội dung…' : 'Gemini đang suy nghĩ…').catch(() => {});
       }
       return;
     }
@@ -400,18 +754,21 @@
     if (text !== lastText) {
       lastText = text;
       lastTextChangedAt = Date.now();
-      // Real-time streaming update to Studio every ~1000ms
-      if (Date.now() - (active.lastReportedStreaming || 0) > 1000) {
+      // Gửi bản stream về Amee (tối đa mỗi T.streamEvery ms)
+      if (Date.now() - (active.lastReportedStreaming || 0) > T.streamEvery) {
         active.lastReportedStreaming = Date.now();
-        await report('streaming', text).catch(() => {});
+        const rep = await report('streaming', text).catch(() => null);
+        if (rep === 'cancelled' || !active) return;
         setBadge(`Gemini đang viết… (${text.length} ký tự)`, 'working');
       }
       return;
     }
 
-    // Text hasn't changed. Check completion conditions:
-    const isStable = Date.now() - lastTextChangedAt >= 2000;
-    const hasRanMinTime = Date.now() - active.started >= 3000;
+    // Chữ không đổi. Điều kiện hoàn tất: nếu đã thấy nút Dừng rồi nó biến mất thì chốt nhanh (T.settleAfterStop);
+    // nếu chưa từng thấy (bộ chọn nút Dừng không khớp) thì dùng ngưỡng an toàn cũ (T.settleNoSignal).
+    const settle = active.sawBusy ? T.settleAfterStop : T.settleNoSignal;
+    const isStable = Date.now() - lastTextChangedAt >= settle;
+    const hasRanMinTime = Date.now() - active.started >= (active.sawBusy ? T.minRun : 3000);
 
     if (!force) {
       if (isBusy) {
@@ -422,10 +779,26 @@
       }
     }
 
+    // Công cụ tạo ảnh/video/nhạc: nút Dừng có thể tắt trước khi media xuất hiện → chờ thêm (giữ tín hiệu sống cho Amee).
+    if (!force && mediaTool && !S.findResponseMedia(lastResponseEl()).length && Date.now() - active.started < MEDIA_WAIT_MS[mediaTool]) {
+      if (Date.now() - (active.lastKeepAlive || 0) > 20000) {
+        active.lastKeepAlive = Date.now();
+        await report('streaming', text).catch(() => {});
+      }
+      setBadge(mediaTool === 'video' ? 'Đang chờ Gemini tạo xong video…' : mediaTool === 'music' ? 'Đang chờ Gemini tạo xong bản nhạc…' : 'Đang chờ Gemini tạo xong ảnh…', 'working');
+      return;
+    }
+
     active.completed = true;
     try {
-      await report('final', text);
-      setBadge('Đã chuyển câu trả lời về Studio ✓', 'done');
+      const media = S.findResponseMedia(lastResponseEl());
+      let up = { sent: 0, failed: 0 };
+      if (media.length) {
+        setBadge(`Đang chuyển ${media.length} tệp về Amee…`, 'working');
+        up = await uploadMedia(active.id, media);
+      }
+      await report('final', text, up.failed ? { fileErrors: up.failed } : {});
+      setBadge(up.sent ? `Đã chuyển câu trả lời + ${up.sent} tệp về Amee ✓` : 'Đã chuyển câu trả lời về Amee ✓', 'done');
       active = null;
     } catch (err) {
       active.completed = false;
@@ -433,20 +806,107 @@
     }
   }
 
+  /** Một vòng long-poll. Trả 'ok' (đã hỏi Amee xong), 'busy' (chưa hỏi vì đang bận) hoặc 'error' / 'stale'. */
   async function poll() {
-    if (active || polling) return;
+    if (active || polling) return 'busy';
+    if (busyGenerating()) {
+      setBadge('Đang chờ Gemini xong lượt trước…', 'working');
+      return 'busy';
+    }
     polling = true;
+    let outcome = 'ok';
     try {
-      const result = await api({ type: 'GPS_POLL' });
+      const curModel = currentModelOnPage();
+      const curThinking = currentThinkingOnPage();
+      lastPassiveModel = curModel ? `${curModel}|${curThinking}` : lastPassiveModel;
+      if (lastPollOk) setBadge(`Sẵn sàng${curModel ? ` · ${curModel}${curThinking ? ' ' + curThinking : ''}` : ''}`, 'ready');
+      const result = await api({ type: 'GPS_POLL', currentModel: curModel, currentThinking: curThinking, wait: T.longPoll });
+      lastPollOk = !result?.error;
+      if (result?.error) outcome = 'error';
+      if (result?.data?.modelAction) {
+        const ma = result.data.modelAction;
+        setBadge(ma.type === 'switch' ? `Đang chuyển model sang ${ma.target}…` : ma.type === 'thinking' ? `Đang đặt cấp độ tư duy: ${ma.target}…` : 'Đang quét danh sách model…', 'working');
+        const sw = await scanOrSwitchModel(ma);
+        await reportModel(ma.id || '', sw);
+        if (sw.ok) {
+          setBadge(`Đã đồng bộ: ${sw.current || ma.target || 'Gemini Web'}${sw.thinking ? ' · ' + sw.thinking : ''} ✓`, 'ready');
+        } else {
+          setBadge(sw.error || 'Không đổi được model trên Gemini Web', 'error');
+        }
+      }
+      if (result?.data?.uiAction) {
+        // Amee bấm "Thêm từ Drive" / Photos / …: mở bộ chọn trong tab Gemini, người dùng tự chọn tệp ở đó.
+        const ua = result.data.uiAction;
+        const r = ua.type === 'upload' ? await openUploadSource(String(ua.target || '')) : { ok: false, error: 'Lệnh không hỗ trợ.' };
+        await api({ type: 'GPS_UI_REPORT', actionId: String(ua.id || ''), ok: !!r.ok, error: r.error || '' }).catch(() => {});
+        setBadge(r.ok ? 'Chọn tệp trong tab Gemini · tệp sẽ đi kèm câu hỏi kế tiếp từ Amee' : (r.error || 'Không mở được bộ chọn tệp'), r.ok ? 'ready' : 'error');
+      }
       if (result?.data?.job) await processJob(result.data.job);
+      else if (result?.error && result.error.includes('Chưa ghép nối')) setBadge(result.error.slice(0, 110), 'error');
+      else if (result?.error && result.error.includes('tự cập nhật')) setBadge(result.error.slice(0, 110), 'working');
       else if (result?.error && !result.error.includes('Chưa cấu hình')) setBadge('Bridge chưa kết nối', 'error');
-      else if (!result?.error) setBadge('Sẵn sàng nhận prompt', 'ready');
+      else if (!result?.error && !result?.data?.modelAction && !result?.data?.uiAction) {
+        const modelSuffix = curModel ? ` · ${curModel}` : '';
+        setBadge(`Sẵn sàng${modelSuffix}`, 'ready');
+      }
     } catch {
-      setBadge('Bridge chưa sẵn sàng', 'error');
+      lastPollOk = false;
+      // Extension vừa được Reload/cập nhật: script cũ trên trang mất liên lạc với extension → cần tải lại tab.
+      const stale = !(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
+      setBadge(stale ? 'Extension vừa được cập nhật · nhấn F5 để tải lại tab Gemini' : 'Bridge chưa sẵn sàng', 'error');
+      outcome = stale ? 'stale' : 'error';
     } finally {
       polling = false;
     }
+    return outcome;
   }
+
+  // Vòng poll tự nối tiếp: long-poll xong là hỏi lại NGAY (không chờ nhịp setInterval). Khi tab Gemini nằm nền,
+  // Chrome bóp bộ hẹn giờ (có khi ~1 lần/phút) nên poll theo nhịp interval để hở hàng chục giây → Amee tưởng mất kết nối.
+  // Lời gọi tiếp theo xuất phát từ phản hồi tin nhắn của extension (không phải timer lồng nhau) nên không bị bóp.
+  let wakeLoop = null;
+  function loopSleep(ms) {
+    return new Promise(resolve => {
+      const t = setTimeout(() => { wakeLoop = null; resolve(); }, ms);
+      wakeLoop = () => { clearTimeout(t); wakeLoop = null; resolve(); };
+    });
+  }
+  // Extension vừa tự cập nhật/được Reload: script này mồ côi. Tự F5 tab để nạp bản mới, nhưng CHỈ khi không có việc
+  // đang chạy, Gemini không đang trả lời và ô nhập trống (không làm mất chữ người dùng đang gõ).
+  async function refreshWhenIdle() {
+    for (let i = 0; i < 240; i++) {
+      const composer = getComposer();
+      const typed = composer ? (composer.innerText || composer.textContent || '').trim() : '';
+      if (!active && !busyGenerating() && !typed) {
+        setBadge('Extension đã cập nhật · đang tải lại tab…', 'working');
+        await loopSleep(800);
+        location.reload();
+        return;
+      }
+      setBadge('Extension đã cập nhật · nhấn F5 khi rảnh để dùng bản mới', 'error');
+      await loopSleep(5000);
+    }
+  }
+  async function pollLoop() {
+    for (;;) {
+      const started = Date.now();
+      let outcome;
+      try { outcome = await poll(); } catch { outcome = 'error'; }
+      if (outcome === 'stale') { await refreshWhenIdle(); return; }   // extension đã được tải lại: script cũ dừng hẳn
+      if (outcome === 'ok') {
+        if (Date.now() - started < 250) await loopSleep(250);   // Amee cũ trả ngay (không long-poll): tránh vòng lặp nóng
+        continue;
+      }
+      await loopSleep(outcome === 'error' ? 1500 : 400);
+    }
+  }
+  // Quay lại tab / có mạng lại: hỏi Amee ngay thay vì chờ hết lượt nghỉ.
+  const kick = () => { if (wakeLoop) wakeLoop(); };
+  document.addEventListener('visibilitychange', kick);
+  window.addEventListener('focus', kick);
+  window.addEventListener('online', kick);
+  // Giữ một Web Lock suốt vòng đời trang: Chrome không "đóng băng" tab nền đang giữ lock (tab đóng băng không poll được).
+  try { navigator.locks?.request('gps-bridge-keepalive-' + Math.random().toString(36).slice(2), () => new Promise(() => {})).catch(() => {}); } catch { /* trình duyệt không hỗ trợ */ }
 
   function addHud() {
     if (document.getElementById('gps-bridge-hud')) return;
@@ -467,13 +927,22 @@
       color: '#e5e7f3',
       font: '11px system-ui,sans-serif',
       boxShadow: '0 9px 34px #0005',
-      maxWidth: '370px'
+      maxWidth: '390px'
+    });
+    hudDot = document.createElement('span');
+    Object.assign(hudDot.style, {
+      width: '8px',
+      height: '8px',
+      borderRadius: '50%',
+      background: '#94a3b8',
+      flexShrink: '0',
+      transition: 'all 0.2s ease'
     });
     hudText = document.createElement('span');
-    hudText.textContent = 'Project Studio · chưa ghép nối';
+    hudText.textContent = 'Amee · chưa ghép nối';
     const button = document.createElement('button');
     button.textContent = 'Gửi phản hồi';
-    button.title = 'Gửi câu trả lời Gemini gần nhất về Studio';
+    button.title = 'Gửi câu trả lời Gemini gần nhất về Amee';
     Object.assign(button.style, {
       color: 'white',
       background: '#655ed5',
@@ -481,7 +950,8 @@
       borderRadius: '6px',
       padding: '7px 9px',
       cursor: 'pointer',
-      font: '11px system-ui,sans-serif'
+      font: '11px system-ui,sans-serif',
+      whiteSpace: 'nowrap'
     });
     button.addEventListener('click', () => capture(true));
     const diagBtn = document.createElement('button');
@@ -494,10 +964,11 @@
       borderRadius: '6px',
       padding: '7px 9px',
       cursor: 'pointer',
-      font: '11px system-ui,sans-serif'
+      font: '11px system-ui,sans-serif',
+      whiteSpace: 'nowrap'
     });
     diagBtn.addEventListener('click', () => toggleDiagnostics(div));
-    div.append(hudText, button, diagBtn);
+    div.append(hudDot, hudText, button, diagBtn);
     document.body.append(div);
   }
 
@@ -558,13 +1029,22 @@
     document.body.append(panel);
   }
 
+  function sanitizeTargetPath(raw) {
+    const clean = String(raw || '').trim().replace(/^['"`]+|['"`]+$/g, '').replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!clean || clean.length > 200) return '';
+    if (/[<>:"|?*\x00-\x1f]/.test(clean)) return '';
+    if (clean.startsWith('/') || /^[a-zA-Z]:/.test(clean) || clean.split('/').includes('..')) return '';
+    return clean;
+  }
+
   function extractTargetFile(code, preEl) {
     const lines = code.split('\n');
     for (let j = 0; j < Math.min(lines.length, 5); j++) {
       const line = lines[j].trim();
-      const match = line.match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN|Đường dẫn):\s*([^\r\n*]+?)(?:\*\/)?$/i);
+      const match = line.match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN|Đường dẫn|filepath):\s*([^\r\n*]+?)(?:\*\/)?$/i);
       if (match && match[1]) {
-        return match[1].trim();
+        const safe = sanitizeTargetPath(match[1]);
+        if (safe) return safe;
       }
     }
     // Check preceding text elements
@@ -574,7 +1054,8 @@
       const text = prev.textContent || '';
       const match = text.match(/`([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]{1,10})`/) || text.match(/(?:file|tệp|tạo|sửa)\s*[:`'"]*([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]{1,10})/i);
       if (match && match[1]) {
-        return match[1].trim();
+        const safe = sanitizeTargetPath(match[1]);
+        if (safe) return safe;
       }
       prev = prev.previousElementSibling;
       attempts++;
@@ -582,23 +1063,40 @@
     return '';
   }
 
+  function setVibeButtonLabel(btn, prefix, boldText = '', suffix = '') {
+    btn.textContent = '';
+    btn.appendChild(document.createTextNode(prefix));
+    if (boldText) {
+      const b = document.createElement('b');
+      b.textContent = boldText;
+      btn.appendChild(b);
+    }
+    if (suffix) btn.appendChild(document.createTextNode(suffix));
+  }
+
   function injectVibeCodeButtons() {
     const codeBlocks = S.findCodeBlocks(document).els;
     codeBlocks.forEach(block => {
       if (block.querySelector('.gps-vibe-btn') || block.classList.contains('gps-vibe-injected')) return;
-      
+
       const codeEl = block.querySelector('code') || block;
       const fullCode = (codeEl.innerText || codeEl.textContent || '').trim();
       if (!fullCode || fullCode.length < 10) return;
+      // Không chèn nút Vibe vào khối gps-tool của Agent
+      if (/^\s*tool:\s*[a-z][a-z0-9_]*\s*$/im.test(fullCode.split('\n')[0] || '')) return;
 
       const targetFile = extractTargetFile(fullCode, block);
       block.classList.add('gps-vibe-injected');
 
       const btn = document.createElement('button');
       btn.className = 'gps-vibe-btn';
-      const targetBasename = targetFile ? (targetFile.split('/').pop().split('\\').pop()) : '';
-      btn.innerHTML = targetFile ? `⚡ Đề xuất ghi vào <b>${targetBasename}</b>` : `⚡ Đề xuất ghi vào Project`;
-      btn.title = targetFile ? `Gửi đề xuất ghi ${targetFile} sang Studio (bạn xem diff và duyệt trước khi ghi)` : `Gửi đề xuất ghi file sang Studio (bạn xem diff và duyệt trước khi ghi)`;
+      const targetBasename = targetFile ? (targetFile.split('/').pop() || '') : '';
+      const restoreDefaultLabel = () => {
+        if (targetFile) setVibeButtonLabel(btn, '⚡ Đề xuất ghi vào ', targetBasename);
+        else setVibeButtonLabel(btn, '⚡ Đề xuất ghi vào Project');
+      };
+      restoreDefaultLabel();
+      btn.title = targetFile ? `Gửi đề xuất ghi ${targetFile} sang Amee (bạn xem diff và duyệt trước khi ghi)` : `Gửi đề xuất ghi file sang Amee (bạn xem diff và duyệt trước khi ghi)`;
 
       Object.assign(btn.style, {
         position: 'absolute',
@@ -642,40 +1140,44 @@
 
         let dest = targetFile;
         if (!dest) {
-          dest = prompt('Nhập đường dẫn file trong project (ví dụ: src/App.tsx):', '');
-          if (!dest || !dest.trim()) return;
-          dest = dest.trim();
+          const entered = prompt('Nhập đường dẫn file trong project (ví dụ: src/App.tsx):', '');
+          if (!entered || !entered.trim()) return;
+          dest = sanitizeTargetPath(entered);
+          if (!dest) {
+            setBadge('Đường dẫn file không hợp lệ (phải là đường dẫn tương đối trong project)', 'error');
+            return;
+          }
         }
 
         let cleanCode = fullCode;
         const lines = cleanCode.split('\n');
-        if (lines[0]?.trim().match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN):\s*[^\r\n*]+/i)) {
+        if (lines[0]?.trim().match(/^(?:\/\/|#|\/\*|--)\s*(?:FILE|File|file|ĐƯỜNG DẪN|filepath):\s*[^\r\n*]+/i)) {
           cleanCode = lines.slice(1).join('\n');
         }
 
         btn.disabled = true;
-        btn.textContent = '⏳ Đang ghi...';
+        btn.textContent = '⏳ Đang gửi đề xuất...';
         btn.style.background = '#d97706';
 
         try {
           const resp = await api({ type: 'GPS_WRITE_FILE', path: dest, content: cleanCode });
           if (resp?.error) throw new Error(resp.error);
-          // Không ghi trực tiếp: Studio hiện diff và chờ bạn bấm Duyệt.
-          btn.innerHTML = `✓ Đã gửi đề xuất cho <b>${dest.split('/').pop()}</b> · duyệt trong Studio`;
+          // Không ghi trực tiếp: Amee hiện diff và chờ bạn bấm Duyệt.
+          setVibeButtonLabel(btn, '✓ Đã gửi đề xuất cho ', dest.split('/').pop() || dest, ' · duyệt trong Amee');
           btn.style.background = '#059669';
-          setBadge('Đề xuất ghi file đang chờ bạn duyệt trong Studio', 'ready');
+          setBadge('Đề xuất ghi file đang chờ bạn duyệt trong Amee', 'ready');
           setTimeout(() => {
             btn.disabled = false;
-            btn.innerHTML = targetFile ? `⚡ Đề xuất ghi vào <b>${targetBasename}</b>` : `⚡ Đề xuất ghi vào Project`;
+            restoreDefaultLabel();
             btn.style.background = '#4f46e5';
           }, 3500);
         } catch (err) {
           setBadge('Không gửi được đề xuất: ' + (err.message || String(err)), 'error');
           btn.disabled = false;
-          btn.innerHTML = `❌ Lỗi`;
+          btn.textContent = '❌ Lỗi';
           btn.style.background = '#dc2626';
           setTimeout(() => {
-            btn.innerHTML = targetFile ? `⚡ Đề xuất ghi vào <b>${targetBasename}</b>` : `⚡ Đề xuất ghi vào Project`;
+            restoreDefaultLabel();
             btn.style.background = '#4f46e5';
           }, 3000);
         }
@@ -685,9 +1187,34 @@
     });
   }
 
+  /** Gửi kết quả quét/đổi model về Amee (gồm cấp độ tư duy). */
+  async function reportModel(actionId, sw) {
+    await api({
+      type: 'GPS_MODEL_REPORT',
+      actionId,
+      ok: sw.ok,
+      current: sw.current || currentModelOnPage(),
+      thinking: sw.thinking !== undefined ? sw.thinking : currentThinkingOnPage(),
+      available: sw.available && sw.available.length ? sw.available : undefined,
+      thinkingLevels: Array.isArray(sw.thinkingLevels) ? sw.thinkingLevels : undefined,
+      error: sw.error || ''
+    }).catch(() => {});
+  }
+
+  // Trong lúc long-poll đang chờ, model/cấp độ tư duy đổi tay trên Gemini được báo riêng để Amee cập nhật ngay.
+  async function reportPassiveModel() {
+    if (active || !polling) return;
+    const cur = currentModelOnPage();
+    const thinking = currentThinkingOnPage();
+    const key = `${cur}|${thinking}`;
+    if (!cur || key === lastPassiveModel) return;
+    lastPassiveModel = key;
+    await api({ type: 'GPS_MODEL_PASSIVE', current: cur, thinking }).catch(() => {});
+  }
+
   addHud();
-  setInterval(poll, 800);
-  setInterval(() => { capture(false).catch(() => {}); }, 750);
+  setInterval(() => { capture(false).catch(() => {}); }, T.captureEvery);
+  setInterval(() => { reportPassiveModel().catch(() => {}); }, 1500);
   setInterval(injectVibeCodeButtons, 1200);
-  void poll();
+  void pollLoop();
 })();

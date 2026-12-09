@@ -1,19 +1,35 @@
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, ErrorInfo, FormEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { ChangeEvent, ErrorInfo, FormEvent, KeyboardEvent, MouseEvent, ReactNode, UIEvent } from 'react';
 import {
-  Activity, ArrowRight, ArrowUp, BookOpen, BookOpenText, Brain, BrainCircuit,
-  Check, CheckCircle2, ChevronDown, ChevronRight, ClipboardCopy, Clock,
-  Code2, Copy, Cpu, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder,
+  ArrowUp, Bot, BrainCircuit,
+  Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCopy, Clock,
+  Code2, Copy, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder, Image as ImageIcon,
   FolderOpen, Globe2, HelpCircle, History, KeyRound, Layers3,
-  Lightbulb, LoaderCircle, LockKeyhole, MessageSquare, PanelRight, PlugZap, Plus, Save, Search,
-  Send, ShieldAlert, ShieldCheck, Sparkles, TerminalSquare, Undo, WandSparkles, Wrench, X, Zap
+  Lightbulb, LoaderCircle, LockKeyhole, MessageSquare, PanelLeft, PanelRight, Pin, PlugZap, Plus, RefreshCw, Save, Search,
+  Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Square, TerminalSquare, Undo, WandSparkles, Wrench, X, Zap,
+  AtSign, Pencil, RotateCcw, Timer
 } from 'lucide-react';
-import type { BridgeConnection, ChatMessage, ChatSession, Job, Prepared, ProjectFile, SearchMatch, WorkspaceInfo } from './types';
+import type {
+  AgentState,
+  CliSessionState,
+  BridgeConnection, ChatMessage, ChatSession, GeminiModelState,
+  GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
+} from './types';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { OnboardingModal, type ModelOption, type ModeOption, type TabType } from './components/OnboardingModal';
 import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
-import { AgentSessions } from './components/AgentSessions';
+import { AgentPanel } from './components/AgentPanel';
+import './components/AgentPanel.css';
+import { ComposerModelPicker } from './components/ComposerModelPicker';
+import { AmeeLogo } from './components/AmeeLogo';
+import { ContextIndicator } from './components/ContextUsage';
+import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
+import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
+import { CliWorkspace } from './components/CliWorkspace';
+import { GeminiToolsMenu, GeminiToolChip, MEDIA_TOOLS, GEMINI_TOOLS } from './components/GeminiTools';
+import { ReceivedFiles } from './components/ReceivedFiles';
 import { SettingsPanel } from './components/SettingsPanel';
+import { ModelSyncCard, friendlyModelLabel } from './components/ModelSwitcher';
 import {
   loadChatSessions,
   saveChatSessions,
@@ -21,12 +37,34 @@ import {
   saveActiveSessionId,
   createNewSession,
   generateSessionTitle,
-  formatRelativeTime
+  formatRelativeTime,
+  formatDuration
 } from './utils/historyStorage';
+import { applyMention, extractMentions, findMentionAt, rankMentionFiles, removeMention, type MentionQuery } from './utils/mentions';
 
 type Message = ChatMessage;
-type InspectorTab = 'preview' | 'bridge' | 'agent';
+type InspectorTab = 'preview' | 'agent' | 'bridge' | 'settings';
 type FileFilter = 'all' | 'code' | 'docs' | 'config';
+
+const INITIAL_MODEL_STATE: GeminiModelState = {
+  desired: '',
+  current: '',
+  available: [],
+  syncStatus: 'idle',
+  syncError: '',
+  lastSyncAt: 0,
+  connected: false
+};
+
+function readBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const v = window.localStorage.getItem(key);
+    if (v === null) return fallback;
+    return v === '1';
+  } catch {
+    return fallback;
+  }
+}
 
 function shortBytes(bytes: number) {
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
@@ -38,20 +76,81 @@ function statusText(status?: Message['status']) {
     case 'dispatched': return 'Đang gửi sang Gemini Web';
     case 'sent': return 'Gemini đang chuẩn bị trả lời…';
     case 'streaming': return 'Gemini đang viết câu trả lời…';
+    case 'cancelled': return 'Đã huỷ yêu cầu';
     case 'error': return 'Không gửi được';
     case 'manual': return 'Chờ dán câu trả lời thủ công';
-    default: return 'Đã nhận phản hồi';
+    default: return 'Hoàn tất';
   }
 }
 
+function isInFlightStatus(status?: Message['status']) {
+  return status === 'queued' || status === 'dispatched' || status === 'sent' || status === 'streaming';
+}
+
 function fileIcon(file: ProjectFile) {
-  if (/\.json$/i.test(file.name)) return <FileJson2 size={15} />;
-  if (/\.(md|txt|markdown)$/i.test(file.name)) return <FileText size={15} />;
-  return <FileCode2 size={15} />;
+  if (/\.json$/i.test(file.name)) return <FileJson2 size={14} className="f-ico json" />;
+  if (/\.(md|txt|markdown)$/i.test(file.name)) return <FileText size={14} className="f-ico doc" />;
+  if (/\.(tsx|ts)$/i.test(file.name)) return <FileCode2 size={14} className="f-ico ts" />;
+  if (/\.(css|scss)$/i.test(file.name)) return <FileCode2 size={14} className="f-ico css" />;
+  return <FileCode2 size={14} className="f-ico code" />;
 }
 
 function normalizedError(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
+}
+
+const ANALYSIS_MODES: Array<{ id: ModeOption; label: string; shortLabel: string; desc: string }> = [
+  { id: 'general', label: 'Tổng quan & Kiến trúc', shortLabel: 'Tổng quan', desc: 'Giải thích cấu trúc module & luồng dữ liệu' },
+  { id: 'vibe-code', label: '⚡ Vibe Coding (Code + Diff)', shortLabel: '⚡ Vibe Coding', desc: 'Xuất file hoàn chỉnh kèm nút duyệt Diff' },
+  { id: 'bug-audit', label: 'Rà soát Bug & Bảo mật', shortLabel: 'Rà soát Bug', desc: 'Tìm lỗi logic ngầm, rò rỉ & lỗ hổng' },
+  { id: 'refactor', label: 'Tối ưu & Tái cấu trúc', shortLabel: 'Tối ưu code', desc: 'Làm sạch code, tách module & hiệu năng' },
+  { id: 'docs', label: 'Soạn thảo Tài liệu', shortLabel: 'Viết tài liệu', desc: 'Hướng dẫn sử dụng & đặc tả kỹ thuật' }
+];
+
+function modeIcon(mode: ModeOption) {
+  switch (mode) {
+    case 'vibe-code': return <Zap size={13} className="item-ico vibe" />;
+    case 'bug-audit': return <ShieldAlert size={13} className="item-ico bug" />;
+    case 'refactor': return <Wrench size={13} className="item-ico refactor" />;
+    case 'docs': return <FileText size={13} className="item-ico docs" />;
+    default: return <Layers3 size={13} className="item-ico general" />;
+  }
+}
+
+function ContextFilesBar({ files, onOpenFile }: { files: string[]; onOpenFile: (path: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const shown = expanded ? files : files.slice(0, 4);
+  const hiddenCount = files.length - shown.length;
+  return (
+    <div className="context-chips">
+      <Layers3 size={13} />
+      <span>Ngữ cảnh ({files.length} file):</span>
+      <div className="context-chip-list">
+        {shown.map(fp => (
+          <button
+            key={fp}
+            type="button"
+            className="context-file-pill"
+            onClick={() => onOpenFile(fp)}
+            title={`Bấm để mở ${fp} trong tab Mã nguồn`}
+          >
+            {fp.split('/').pop() || fp}
+          </button>
+        ))}
+        {hiddenCount > 0 && (
+          <button type="button" className="context-file-more" onClick={() => setExpanded(true)}>
+            +{hiddenCount} file nữa
+          </button>
+        )}
+        {expanded && files.length > 4 && (
+          <button type="button" className="context-file-more" onClick={() => setExpanded(false)}>
+            Thu gọn
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
@@ -75,9 +174,14 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
 
 function MainApp() {
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
-  const [connection, setConnection] = useState<BridgeConnection>({ url: 'Đang khởi tạo…', connected: false });
+  const [connection, setConnection] = useState<BridgeConnection>({ url: 'http://127.0.0.1:47821', connected: false });
+  const [modelState, setModelState] = useState<GeminiModelState>(INITIAL_MODEL_STATE);
+  const [selectedModel, setSelectedModelState] = useState<ModelOption>(() => {
+    try { return (window.localStorage.getItem('gps.selectedModel') as ModelOption) || 'auto'; } catch { return 'auto'; }
+  });
   const [activeFile, setActiveFile] = useState('');
   const [fileContent, setFileContent] = useState('');
+  const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
   const [question, setQuestion] = useState('');
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -88,6 +192,8 @@ function MainApp() {
   const [search, setSearch] = useState('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('preview');
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(() => readBoolPref('gps.leftSidebar', true));
+  const [rightInspectorOpen, setRightInspectorOpen] = useState<boolean>(() => readBoolPref('gps.rightInspector', false));
   const [fileFilter, setFileFilter] = useState<FileFilter>('all');
   const [previewMode, setPreviewMode] = useState<'code' | 'preview' | 'edit'>('code');
   const [editorContent, setEditorContent] = useState('');
@@ -99,40 +205,274 @@ function MainApp() {
   const [manualReply, setManualReply] = useState('');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [onboardingTab, setOnboardingTab] = useState<TabType>('quickstart');
-  const [selectedModel, setSelectedModel] = useState<ModelOption>('gemini-pro');
   const [analysisMode, setAnalysisMode] = useState<ModeOption>('general');
-  const [showModelMenu, setShowModelMenu] = useState(false);
+  const [agentSessions, setAgentSessions] = useState<SessionInfo[]>([]);
+  const [agentMode, setAgentModeState] = useState<boolean>(() => readBoolPref('gps.agentMode', false));
+  const [agentAuto, setAgentAuto] = useState(false);
+  const [agentFullAuto, setAgentFullAuto] = useState(false);
+  const [composerFiles, setComposerFiles] = useState<ComposerFile[]>([]);
+  // Công cụ Gemini (menu "+") cho chế độ Chat: giữ đến khi bỏ chọn (giống Gemini). "Trí thông minh cá nhân": vắng = theo Gemini Web.
+  const [geminiTool, setGeminiTool] = useState<GeminiTool | ''>('');
+  const [personalIntel, setPersonalIntelState] = useState<boolean | undefined>(() => {
+    try { const v = localStorage.getItem('gps.personalIntel'); return v === 'true' ? true : v === 'false' ? false : undefined; } catch { return undefined; }
+  });
+  const setPersonalIntel = useCallback((v: boolean) => { setPersonalIntelState(v); try { localStorage.setItem('gps.personalIntel', String(v)); } catch { /* bỏ qua */ } }, []);
+  const [composerDrag, setComposerDrag] = useState(false);
+  const composerFilesRef = useRef<ComposerFile[]>([]);
+  composerFilesRef.current = composerFiles;
+  const planAutoOpenedRef = useRef('');
+  const [agentCtx, setAgentCtx] = useState<{ context: AgentState['context']; status: AgentState['status'] } | null>(null);
+  // Phiên CLI (Codex / Antigravity) chạy thẳng trong thư mục project; danh sách id phiên nhớ trong localStorage.
+  const [cliMode, setCliModeState] = useState<boolean>(() => readBoolPref('gps.cliMode', false));
+  const [cliIds, setCliIds] = useState<string[]>(() => {
+    try { const v = JSON.parse(window.localStorage.getItem('gps.cliSessions') || '[]'); return Array.isArray(v) && v.length ? v.filter((x: unknown) => typeof x === 'string' && /^cli\d{1,3}$/.test(x)).slice(0, 8) : ['cli1']; } catch { return ['cli1']; }
+  });
+  const [activeCliId, setActiveCliId] = useState<string>('cli1');
+  const [cliStates, setCliStates] = useState<Record<string, CliSessionState>>({});
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
+  // Thanh bên trái kiểu app Claude: danh sách phiên (Chat + Agent) hoặc cây file
+  const [sidebarView, setSidebarViewState] = useState<'sessions' | 'files'>(() => {
+    try { return window.localStorage.getItem('gps.sidebarView') === 'files' ? 'files' : 'sessions'; } catch { return 'sessions'; }
+  });
+  const setSidebarView = useCallback((v: 'sessions' | 'files') => {
+    setSidebarViewState(v);
+    try { window.localStorage.setItem('gps.sidebarView', v); } catch { /* bỏ qua */ }
+  }, []);
+  // Phiên Agent đang hiển thị ở khung giữa (main, s2, s3)
+  const [activeAgentId, setActiveAgentId] = useState('main');
+  // @file: truy vấn đang gõ + mục đang chọn trong danh sách gợi ý
+  const [mention, setMention] = useState<MentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  // Sửa & gửi lại: id tin nhắn người dùng đang được sửa (các tin từ đó trở đi sẽ được thay thế khi gửi)
+  const [editingFromId, setEditingFromId] = useState<string | null>(null);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const previewCodeRef = useRef<HTMLDivElement>(null);
+  const editorGutterRef = useRef<HTMLDivElement>(null);
   const headerTitleInputRef = useRef<HTMLInputElement>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  // Active session and messages derivation
+  const inform = useCallback((text: string) => {
+    setToast(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 3400);
+  }, []);
+
+  const toggleLeftSidebar = useCallback(() => {
+    setLeftSidebarOpen(prev => {
+      const next = !prev;
+      try { window.localStorage.setItem('gps.leftSidebar', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleRightInspector = useCallback(() => {
+    setRightInspectorOpen(prev => {
+      const next = !prev;
+      try { window.localStorage.setItem('gps.rightInspector', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  }, []);
+
+  const openInspectorTab = useCallback((tab: InspectorTab) => {
+    setInspectorTab(tab);
+    setRightInspectorOpen(true);
+    try { window.localStorage.setItem('gps.rightInspector', '1'); } catch {}
+  }, []);
+
+  const setCliMode = useCallback((on: boolean) => {
+    setCliModeState(on);
+    try { window.localStorage.setItem('gps.cliMode', on ? '1' : '0'); } catch {}
+  }, []);
+  const setAgentMode = useCallback((on: boolean) => {
+    setAgentModeState(on);
+    setCliMode(false);
+    try { window.localStorage.setItem('gps.agentMode', on ? '1' : '0'); } catch {}
+  }, [setCliMode]);
+  useEffect(() => { try { window.localStorage.setItem('gps.cliSessions', JSON.stringify(cliIds)); } catch { /* bỏ qua */ } }, [cliIds]);
+  useEffect(() => {
+    if (!cliIds.includes(activeCliId)) setActiveCliId(cliIds[0] || 'cli1');
+  }, [cliIds, activeCliId]);
+  useEffect(() => {
+    if (!window.studio?.cli) return undefined;
+    let alive = true;
+    for (const id of cliIds) window.studio.cli.state(id).then(st => { if (alive) setCliStates(prev => ({ ...prev, [id]: st })); }).catch(() => undefined);
+    const off = window.studio.cli.onState(st => {
+      if (!alive) return;
+      setCliStates(prev => ({ ...prev, [st.id]: st }));
+      // Phiên được điều khiển từ điện thoại: hiện trong thanh trái nếu chưa có.
+      if (st.status === 'running') setCliIds(prev => (prev.includes(st.id) || prev.length >= 8 ? prev : [...prev, st.id]));
+    });
+    return () => { alive = false; off(); };
+  }, [cliIds]);
+  const addCliSession = useCallback(() => {
+    setCliIds(prev => {
+      if (prev.length >= 8) return prev;
+      let n = 1; while (prev.includes(`cli${n}`)) n++;
+      const id = `cli${n}`;
+      setActiveCliId(id);
+      return [...prev, id];
+    });
+    setCliMode(true);
+  }, [setCliMode]);
+  const closeCliSession = useCallback((id: string) => {
+    void window.studio.cli.close(id).catch(() => undefined);
+    setCliStates(prev => { const next = { ...prev }; delete next[id]; return next; });
+    setCliIds(prev => { const next = prev.filter(x => x !== id); return next.length ? next : ['cli1']; });
+  }, []);
+
+  // Đồng bộ Model 2 chiều với Bridge <-> Gemini Web
+  useEffect(() => {
+    let alive = true;
+    const savedPref = (() => {
+      try {
+        const v = window.localStorage.getItem('gps.selectedModel') || 'auto';
+        // Preset cũ (gemini-pro/flash/thinking) không còn khớp menu thật của Gemini Web → quay về "theo Gemini Web".
+        if (/^gemini-(pro|flash|thinking)$/.test(v)) { window.localStorage.setItem('gps.selectedModel', 'auto'); return 'auto'; }
+        return v;
+      } catch { return 'auto'; }
+    })();
+
+    if (window.studio?.model) {
+      window.studio.model.get().then(st => {
+        if (!alive || !st) return;
+        setModelState(st);
+        if (savedPref && savedPref !== 'auto' && !st.desired) {
+          void window.studio.model.select(savedPref).then(updated => {
+            if (alive && updated) setModelState(updated);
+          }).catch(() => {});
+        }
+      }).catch(() => {});
+
+      const offModel = window.studio.model.onChange(st => {
+        if (!alive || !st) return;
+        setModelState(st);
+        if (st.desired) {
+          setSelectedModelState(st.desired);
+          try { window.localStorage.setItem('gps.selectedModel', st.desired); } catch {}
+        }
+      });
+      return () => { alive = false; offModel(); };
+    }
+    return () => { alive = false; };
+  }, []);
+
+  const handleSelectModel = useCallback((target: ModelOption) => {
+    const cleanTarget = target || 'auto';
+    setSelectedModelState(cleanTarget);
+    try { window.localStorage.setItem('gps.selectedModel', cleanTarget); } catch {}
+
+    if (!window.studio?.model) return;
+    void window.studio.model.select(cleanTarget).then(st => {
+      if (!st) return;
+      setModelState(st);
+      if (cleanTarget === 'auto') {
+        inform(st.current ? `Đang dùng theo Gemini Web (${st.current})` : 'Đã chuyển sang tự động theo Gemini Web');
+      } else if (st.syncStatus === 'syncing') {
+        inform(`Đang chuyển model trên Gemini Web sang ${friendlyModelLabel(cleanTarget)}…`);
+      } else if (st.connected) {
+        inform(`Đã đồng bộ model: ${st.current || friendlyModelLabel(cleanTarget)}`);
+      } else {
+        inform(`Đã chọn ${friendlyModelLabel(cleanTarget)} (sẽ đồng bộ ngay khi kết nối Gemini Web)`);
+      }
+    }).catch(err => setError(normalizedError(err)));
+  }, [inform]);
+
+  const handleSelectThinking = useCallback((level: string) => {
+    if (!window.studio?.model?.thinking) return;
+    void window.studio.model.thinking(level).then(st => {
+      if (!st) return;
+      setModelState(st);
+      inform(st.syncStatus === 'syncing' ? `Đang đặt cấp độ tư duy "${level}" trên Gemini Web…` : `Cấp độ tư duy: ${st.thinkingCurrent || level}`);
+    }).catch(err => setError(normalizedError(err)));
+  }, [inform]);
+
+  const handleScanModels = useCallback(() => {
+    if (!window.studio?.model) return;
+    void window.studio.model.scan().then(st => {
+      if (st) setModelState(st);
+      inform('Đang quét danh sách model thực tế trên tab Gemini Web…');
+    }).catch(err => setError(normalizedError(err)));
+  }, [inform]);
+
+  useEffect(() => {
+    let alive = true;
+    window.studio.agent.state().then(s => { if (alive) { setAgentAuto(s.policy.autoEdits); setAgentFullAuto(s.policy.autoExec === true); } }).catch(() => undefined);
+    const offState = window.studio.agent.onState(s => { if (alive) { setAgentAuto(s.policy.autoEdits); setAgentFullAuto(s.policy.autoExec === true); } });
+    window.studio.sessions.list().then(l => { if (alive) setAgentSessions(l); }).catch(() => undefined);
+    const offSessions = window.studio.sessions.onChange(l => { if (alive) setAgentSessions(l); });
+    const offAttention = window.studio.onAttention?.(info => {
+      if (!alive) return;
+      openInspectorTab('agent');
+      inform(`⚡ Có đề xuất ghi file${info?.path ? ` (${info.path})` : ''} đang chờ bạn duyệt ở tab Agent!`);
+    });
+    return () => {
+      alive = false;
+      offState();
+      offSessions();
+      offAttention?.();
+    };
+  }, [inform, openInspectorTab]);
+  // Ngữ cảnh của phiên Agent đang chọn (vòng % trong khung nhập).
+  useEffect(() => {
+    if (!window.studio?.agentFor) return undefined;
+    let alive = true;
+    const api = window.studio.agentFor(activeAgentId);
+    const take = (st: AgentState) => {
+      if (!alive || !st) return;
+      setAgentCtx({ context: st.context, status: st.status });
+      // Kế hoạch luôn hiện ở tab Agent bên phải: lần đầu một lượt chạy có kế hoạch thì mở bảng phải (mỗi mục tiêu một lần).
+      const planKey = st.plan && st.plan.items.length > 0 ? `${activeAgentId}|${st.goal}` : '';
+      if (planKey && planAutoOpenedRef.current !== planKey) { planAutoOpenedRef.current = planKey; openInspectorTab('agent'); }
+    };
+    setAgentCtx(null);
+    api.state().then(take).catch(() => undefined);
+    const off = api.onState(take);
+    return () => { alive = false; off(); };
+  }, [activeAgentId, openInspectorTab]);
+
+  const agentPendingCount = useMemo(
+    () => agentSessions.reduce((sum, s) => sum + (s.pending || 0), 0),
+    [agentSessions]
+  );
+  const agentRunning = useMemo(
+    () => agentSessions.some(s => s.status === 'running'),
+    [agentSessions]
+  );
+  const activeAgent = useMemo(
+    () => agentSessions.find(s => s.id === activeAgentId) || agentSessions[0] || null,
+    [agentSessions, activeAgentId]
+  );
+  // Phiên đang chọn bị đóng → quay về phiên chính.
+  useEffect(() => {
+    if (agentSessions.length && !agentSessions.some(s => s.id === activeAgentId)) setActiveAgentId('main');
+  }, [agentSessions, activeAgentId]);
+  const activeAgentWorking = !!activeAgent && (activeAgent.status === 'running' || activeAgent.status === 'waiting_approval');
+
   const activeSession = useMemo(() => {
     if (!activeSessionId) return sessions[0] || null;
     return sessions.find(s => s.id === activeSessionId) || sessions[0] || null;
   }, [sessions, activeSessionId]);
 
-  const messages = useMemo(() => {
-    return activeSession?.messages || [];
-  }, [activeSession]);
+  const messages = useMemo(() => activeSession?.messages || [], [activeSession]);
 
-  const recentSessions = useMemo(() => {
-    return sessions
-      .filter(s => s.messages.length > 0 && s.id !== activeSession?.id)
-      .slice(0, 4);
-  }, [sessions, activeSession]);
+  const inFlightChatMsg = useMemo(
+    () => [...messages].reverse().find(m => m.role === 'assistant' && m.jobId && isInFlightStatus(m.status)) || null,
+    [messages]
+  );
 
-  const inform = useCallback((text: string) => {
-    setToast(text);
-    window.setTimeout(() => setToast(''), 3400);
-  }, []);
+  const recentSessions = useMemo(
+    () => sessions.filter(s => s.messages.length > 0 && s.id !== activeSession?.id).slice(0, 4),
+    [sessions, activeSession]
+  );
 
   const updateActiveSessionMessages = useCallback((updater: (prev: Message[]) => Message[]) => {
     setSessions(prevSessions => {
       let currentId = activeSessionId;
-      let next = [...prevSessions];
+      const next = [...prevSessions];
       let idx = next.findIndex(s => s.id === currentId);
 
       if (idx === -1) {
@@ -169,19 +509,13 @@ function MainApp() {
     });
   }, [activeSessionId, workspace, selectedModel, analysisMode]);
 
-  // Close popover menus when clicking outside
   useEffect(() => {
-    const handleWindowClick = () => {
-      setShowModelMenu(false);
-      setShowModeMenu(false);
-    };
-    if (showModelMenu || showModeMenu) {
-      window.addEventListener('click', handleWindowClick);
-      return () => window.removeEventListener('click', handleWindowClick);
-    }
-  }, [showModelMenu, showModeMenu]);
+    if (!showModeMenu) return;
+    const handleWindowClick = () => setShowModeMenu(false);
+    window.addEventListener('click', handleWindowClick);
+    return () => window.removeEventListener('click', handleWindowClick);
+  }, [showModeMenu]);
 
-  // Load saved chat sessions from storage on startup
   useEffect(() => {
     const loaded = loadChatSessions();
     const savedActiveId = loadActiveSessionId();
@@ -209,8 +543,14 @@ function MainApp() {
       if (active) {
         setWorkspace(data.workspace);
         setConnection(data.connection);
-        // Show onboarding if no workspace open
-        if (!data.workspace) {
+        if (data.workspace) {
+          const folders = new Set<string>();
+          data.workspace.files.forEach(f => {
+            const first = f.path.split('/');
+            if (first.length > 1) folders.add(first[0]);
+          });
+          setExpandedDirs(folders);
+        } else {
           const hasSeen = localStorage.getItem('gps_seen_onboarding');
           if (!hasSeen) {
             setOnboardingOpen(true);
@@ -224,17 +564,28 @@ function MainApp() {
       setSessions(prevSessions => {
         let matched = false;
         const nextSessions = prevSessions.map(session => {
-          const hasJob = session.messages.some(m => m.jobId === job.id);
+          // Mã job của bridge đếm lại từ 1 mỗi lần mở app: chỉ cập nhật tin nhắn ĐANG chờ, không bao giờ đè câu trả lời cũ trong lịch sử.
+          const owns = (m: Message) => m.jobId === job.id && isInFlightStatus(m.status);
+          const hasJob = session.messages.some(owns);
           if (!hasJob) return session;
 
           matched = true;
           const updatedMessages = session.messages.map(m => {
-            if (m.jobId === job.id) {
+            if (owns(m)) {
+              const now = Date.now();
               return {
                 ...m,
+                // Thời gian Gemini trả lời: chữ đầu tiên và lúc xong (tính từ lúc gửi).
+                firstTokenMs: m.firstTokenMs ?? (job.status === 'streaming' && m.timestamp ? now - m.timestamp : undefined),
+                durationMs: job.status === 'final' && m.timestamp && m.durationMs === undefined ? now - m.timestamp : m.durationMs,
                 status: job.status,
+                // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): chỉ metadata, giữ lại cả khi job chưa chốt.
+                files: job.files && job.files.length ? job.files : m.files,
+                fileErrors: job.fileErrors || m.fileErrors,
                 text: (job.status === 'final' || job.status === 'streaming' || job.status === 'error')
-                  ? (job.answer || statusText(job.status))
+                  ? (job.answer || (job.files && job.files.length ? '' : statusText(job.status)))
+                  : job.status === 'cancelled'
+                  ? (m.text && !m.text.startsWith('Đang ') ? m.text : 'Đã huỷ yêu cầu.')
                   : m.text
               };
             }
@@ -249,7 +600,8 @@ function MainApp() {
         });
 
         if (matched) {
-          saveChatSessions(nextSessions);
+          // Bản stream đến dày (~400ms/lần): chỉ ghi localStorage khi trạng thái chốt để không chặn giao diện.
+          if (job.status !== 'streaming') saveChatSessions(nextSessions);
           return nextSessions;
         }
         return prevSessions;
@@ -257,20 +609,36 @@ function MainApp() {
     });
 
     const offConn = window.studio.onConnection(setConnection);
-    const interval = window.setInterval(() => window.studio.connection().then(setConnection).catch(() => {}), 3000);
-    return () => { active = false; offJob(); offConn(); window.clearInterval(interval); };
+    // Kết quả mở bộ chọn Drive/Photos… trong tab Gemini.
+    const offUi = window.studio.onUi?.(ev => {
+      if (!active) return;
+      inform(ev.ok ? 'Đã mở bộ chọn trong tab Gemini — chọn tệp ở đó, tệp sẽ đi kèm câu hỏi kế tiếp.' : (ev.error || 'Không mở được bộ chọn tệp trong tab Gemini.'));
+    });
+    const interval = window.setInterval(() => {
+      window.studio.connection().then(setConnection).catch(() => {});
+      window.studio.model?.get().then(st => { if (active && st) setModelState(st); }).catch(() => {});
+    }, 3000);
+    return () => { active = false; offJob(); offConn(); offUi?.(); window.clearInterval(interval); };
   }, []);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages]);
+  }, [messages.length, inFlightChatMsg?.text]);
+
+  useEffect(() => {
+    if (!highlightedLine || previewMode !== 'code' || !previewCodeRef.current) return;
+    const lineEl = previewCodeRef.current.querySelector(`[data-line="${highlightedLine}"]`);
+    if (lineEl) {
+      lineEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [highlightedLine, activeFile, previewMode]);
 
   useEffect(() => {
     if (!workspace || !search.trim()) { setSearchResults([]); return; }
     let cancelled = false;
     const timeout = window.setTimeout(() => {
       window.studio.search(search).then(items => { if (!cancelled) setSearchResults(items); }).catch(err => setError(normalizedError(err)));
-    }, 260);
+    }, 220);
     return () => { cancelled = true; window.clearTimeout(timeout); };
   }, [search, workspace]);
 
@@ -279,14 +647,21 @@ function MainApp() {
   const filteredFiles = useMemo(() => {
     if (fileFilter === 'all') return files;
     if (fileFilter === 'docs') return files.filter(f => /\.(md|txt|markdown)$/i.test(f.name));
-    if (fileFilter === 'config') return files.filter(f => /\.(json|yaml|yml|toml|config\.[a-z]+)$/i.test(f.name));
+    if (fileFilter === 'config') return files.filter(f => /\.(json|yaml|yml|toml|config\.[a-z]+)$/i.test(f.name) || f.name.startsWith('.'));
     return files.filter(f => !/\.(md|txt|markdown|json|yaml|yml|toml)$/i.test(f.name));
   }, [files, fileFilter]);
+
+  const allDirs = useMemo(() => {
+    const dirs = new Set<string>();
+    filteredFiles.forEach(f => f.path.split('/').slice(0, -1).forEach((_, i) => dirs.add(f.path.split('/').slice(0, i + 1).join('/'))));
+    return [...dirs].sort();
+  }, [filteredFiles]);
 
   const displayFiles = useMemo(() => {
     if (search.trim()) {
       const names = new Set(searchResults.map(x => x.path));
-      return filteredFiles.filter(f => names.has(f.path) || f.path.toLowerCase().includes(search.trim().toLowerCase())).slice(0, 100);
+      const q = search.trim().toLowerCase();
+      return filteredFiles.filter(f => names.has(f.path) || f.path.toLowerCase().includes(q)).slice(0, 100);
     }
     return filteredFiles.filter(f => {
       const parts = f.path.split('/');
@@ -294,16 +669,23 @@ function MainApp() {
     });
   }, [filteredFiles, search, searchResults, expandedDirs]);
 
-  const visibleFolders = useMemo(() => {
-    const dirs = new Set<string>();
-    filteredFiles.forEach(f => f.path.split('/').slice(0, -1).forEach((_, i) => dirs.add(f.path.split('/').slice(0, i + 1).join('/'))));
-    return [...dirs].sort();
-  }, [filteredFiles]);
+  const searchSnippetsByFile = useMemo(() => {
+    const map = new Map<string, SearchMatch[]>();
+    if (!search.trim()) return map;
+    for (const m of searchResults) {
+      if (m.line > 0) {
+        const list = map.get(m.path) || [];
+        if (list.length < 3) list.push(m);
+        map.set(m.path, list);
+      }
+    }
+    return map;
+  }, [search, searchResults]);
 
   const listRows = useMemo(() => {
     if (search.trim()) return displayFiles.map(f => ({ type: 'file' as const, path: f.path, file: f }));
     const rows: Array<{ type: 'folder' | 'file'; path: string; file?: ProjectFile }> = [];
-    visibleFolders.forEach(path => {
+    allDirs.forEach(path => {
       const parent = path.split('/').slice(0, -1);
       if (parent.every((_, i) => expandedDirs.has(parent.slice(0, i + 1).join('/')))) rows.push({ type: 'folder', path });
     });
@@ -316,28 +698,39 @@ function MainApp() {
       }
       return aParts.length - bParts.length;
     });
-  }, [search, displayFiles, visibleFolders, expandedDirs]);
+  }, [search, displayFiles, allDirs, expandedDirs]);
 
   const projectStats = `${files.length} file${files.length !== 1 ? 's' : ''}`;
 
+  const hasUnsavedChanges = useMemo(
+    () => (activeFile ? editorContent !== fileContent : false),
+    [activeFile, editorContent, fileContent]
+  );
+
+  const confirmDiscardUnsaved = useCallback(() => {
+    if (!hasUnsavedChanges) return true;
+    return window.confirm(`File "${activeFile}" có thay đổi chưa lưu trong trình soạn thảo. Bỏ các thay đổi này?`);
+  }, [hasUnsavedChanges, activeFile]);
+
   const chooseWorkspace = useCallback(async () => {
+    if (!confirmDiscardUnsaved()) return;
     try {
       const result = await window.studio.chooseFolder();
       if (!result) return;
       setWorkspace(result);
       setActiveFile('');
       setFileContent('');
+      setEditorContent('');
+      setHighlightedLine(null);
       setSearch('');
       setSearchResults([]);
       setPrepared(null);
 
-      // Check if there is an existing session for this workspace
       const matchingSession = sessions.find(s => s.workspaceRoot === result.root);
       if (matchingSession) {
         setActiveSessionId(matchingSession.id);
         saveActiveSessionId(matchingSession.id);
       } else if (activeSession && activeSession.messages.length === 0) {
-        // Tag current empty session with this workspace
         setSessions(prev => {
           const next = prev.map(s => s.id === activeSession.id ? {
             ...s,
@@ -348,7 +741,6 @@ function MainApp() {
           return next;
         });
       } else {
-        // Create a new session for this workspace
         const newSess = createNewSession(result.root, result.name, selectedModel, analysisMode);
         setSessions(prev => {
           const next = [newSess, ...prev];
@@ -369,22 +761,28 @@ function MainApp() {
     } catch (err) {
       setError(normalizedError(err));
     }
-  }, [sessions, activeSession, selectedModel, analysisMode, inform]);
+  }, [confirmDiscardUnsaved, sessions, activeSession, selectedModel, analysisMode, inform]);
 
-  const selectFile = useCallback(async (event: MouseEvent<HTMLButtonElement>) => {
-    const p = event.currentTarget.dataset.path;
+  const openFileAtLine = useCallback(async (p: string, line?: number) => {
     if (!p) return;
+    if (p !== activeFile && !confirmDiscardUnsaved()) return;
     try {
       const f = await window.studio.readFile(p);
       setActiveFile(p);
       setFileContent(f.content);
       setEditorContent(f.content);
-      setInspectorTab('preview');
-      setPreviewMode(/\.(md|markdown|txt)$/i.test(p) ? 'preview' : 'code');
+      setHighlightedLine(line && line > 0 ? line : null);
+      openInspectorTab('preview');
+      setPreviewMode(line && line > 0 ? 'code' : (/\.(md|markdown)$/i.test(p) ? 'preview' : 'code'));
     } catch (err) {
       setError(normalizedError(err));
     }
-  }, []);
+  }, [activeFile, confirmDiscardUnsaved, openInspectorTab]);
+
+  const selectFile = useCallback((event: MouseEvent<HTMLButtonElement>) => {
+    const p = event.currentTarget.dataset.path;
+    if (p) void openFileAtLine(p);
+  }, [openFileAtLine]);
 
   const toggleDir = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     const dir = event.currentTarget.dataset.path;
@@ -397,30 +795,37 @@ function MainApp() {
     });
   }, []);
 
-  const getPromptWithMode = useCallback((rawQuestion: string, mode: ModeOption) => {
+  const toggleAllDirs = useCallback(() => {
+    setExpandedDirs(prev => (prev.size >= allDirs.length ? new Set() : new Set(allDirs)));
+  }, [allDirs]);
+
+  const getPromptWithMode = useCallback((rawQuestion: string, mode: ModeOption, model: ModelOption, isWebSynced: boolean) => {
+    // Khi đã đồng bộ model thật trên Gemini Web thì không cần chèn ghi chú giả lập vào prompt
+    const modelNote = isWebSynced
+      ? ''
+      : model === 'gemini-thinking'
+      ? '\n[Yêu cầu suy luận: Phân tích kỹ từng bước, tự kiểm tra các trường hợp biên (edge cases) trước khi đưa ra kết luận cuối cùng.]'
+      : model === 'gemini-flash'
+      ? '\n[Yêu cầu trình bày: Đi thẳng vào trọng tâm, súc tích, ngắn gọn, ưu tiên ví dụ code thực tế.]'
+      : '';
+
     switch (mode) {
       case 'vibe-code':
-        return `[Chế độ: Vibe Coding - Chỉnh sửa trực tiếp file dự án]
-Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực tiếp viết và cập nhật mã nguồn theo yêu cầu:
-1. Xuất code hoàn chỉnh, sẵn sàng chạy ngay, không viết code tóm tắt hay bỏ lửng.
-2. BẮT BUỘC ghi rõ đường dẫn file ở dòng đầu tiên của mỗi code block theo định dạng chuẩn:
+        return `[Chế độ: Vibe Coding - Đề xuất mã nguồn hoàn chỉnh cho file dự án]
+Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết hoặc cập nhật mã nguồn hoàn chỉnh theo yêu cầu:
+1. Xuất code hoàn chỉnh, chạy được ngay, không viết tắt hay bỏ lửng bằng "...".
+2. BẮT BUỘC ghi rõ đường dẫn file tương đối ở dòng đầu tiên của mỗi code block theo định dạng chuẩn:
    // FILE: duong_dan/file.ext
-   (hoặc # FILE: duong_dan/file.ext đối với python/sh)
-   Ví dụ:
-   \`\`\`swift
-   // FILE: PharmaTaskWidgets/PharmaTaskLockScreenWidget.swift
-   import WidgetKit
-   ...
-   \`\`\`
-3. Giải thích ngắn gọn, súc tích, ưu tiên tính sẵn sàng và tính chính xác của code.\n\n${rawQuestion}`;
+   (hoặc # FILE: duong_dan/file.ext đối với python/sh/yaml)
+3. Giải thích ngắn gọn những thay đổi chính để người dùng dễ xem diff và duyệt trong Amee.${modelNote}\n\n${rawQuestion}`;
       case 'bug-audit':
-        return `[Chế độ: Rà soát Bug & Bảo mật] Đóng vai Chuyên gia An ninh & Rà soát Lỗi cấp cao. Hãy kiểm tra kỹ lưỡng các lỗi tiềm ẩn, vấn đề bảo mật, memory leak và các điểm nghẽn hiệu năng:\n\n${rawQuestion}`;
+        return `[Chế độ: Rà soát Bug & Bảo mật] Đóng vai Chuyên gia An ninh & Rà soát Lỗi cấp cao. Hãy kiểm tra kỹ lưỡng các lỗi logic tiềm ẩn, lỗ hổng bảo mật, rò rỉ tài nguyên và các điểm nghẽn hiệu năng kèm vị trí file/hàm cụ thể:${modelNote}\n\n${rawQuestion}`;
       case 'refactor':
-        return `[Chế độ: Tối ưu & Tái cấu trúc] Đóng vai Kỹ sư Kiến trúc Mã nguồn cấp cao. Hãy phân tích và đề xuất phương án refactor, clean code và tối ưu hóa hiệu năng:\n\n${rawQuestion}`;
+        return `[Chế độ: Tối ưu & Tái cấu trúc] Đóng vai Kỹ sư Kiến trúc Mã nguồn cấp cao. Hãy phân tích và đề xuất phương án refactor, làm sạch code, tách module và tối ưu hiệu năng:${modelNote}\n\n${rawQuestion}`;
       case 'docs':
-        return `[Chế độ: Soạn thảo Tài liệu] Đóng vai Technical Writer chuyên nghiệp. Hãy soạn thảo hướng dẫn sử dụng và giải thích kỹ thuật chi tiết, dễ hiểu từng bước:\n\n${rawQuestion}`;
+        return `[Chế độ: Soạn thảo Tài liệu] Đóng vai Technical Writer chuyên nghiệp. Hãy soạn thảo hướng dẫn sử dụng và giải thích kỹ thuật chi tiết, rõ ràng từng bước:${modelNote}\n\n${rawQuestion}`;
       default:
-        return rawQuestion;
+        return modelNote ? `${rawQuestion}\n${modelNote}` : rawQuestion;
     }
   }, []);
 
@@ -439,7 +844,12 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     } catch {}
   }, [activeFile, inform]);
 
-  // Listen to background file write events from Bridge/Extension
+  const handleProposeWriteFromChat = useCallback(async (filePath: string, content: string) => {
+    await window.studio.proposeWrite(filePath, content);
+    openInspectorTab('agent');
+    inform(`Đã tạo đề xuất ghi ${filePath} — kiểm tra Diff và bấm Duyệt ở tab Agent!`);
+  }, [inform, openInspectorTab]);
+
   useEffect(() => {
     if (!window.studio?.onFileWritten) return;
     const unsub = window.studio.onFileWritten(({ path: writtenPath }) => {
@@ -448,29 +858,25 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     return unsub;
   }, [handleFileWritten]);
 
-  const hasUnsavedChanges = useMemo(() => {
-    return activeFile ? editorContent !== fileContent : false;
-  }, [activeFile, editorContent, fileContent]);
-
   const handleSaveActiveFile = useCallback(async () => {
     if (!activeFile || !window.studio?.writeFile || isSavingFile) return;
     try {
       setIsSavingFile(true);
       await window.studio.writeFile(activeFile, editorContent);
       setFileContent(editorContent);
-      inform(`⚡ Vibe Coding: Đã lưu trực tiếp vào ${activeFile}!`);
+      inform(`Đã lưu ${activeFile} (có lưu checkpoint hoàn tác ở tab Agent)`);
       try {
         const updated = await window.studio.init();
         if (updated.workspace) setWorkspace(updated.workspace);
       } catch {}
-    } catch (err: any) {
-      setError('Lỗi khi lưu file: ' + (err.message || String(err)));
+    } catch (err: unknown) {
+      setError('Lỗi khi lưu file: ' + normalizedError(err));
     } finally {
       setIsSavingFile(false);
     }
   }, [activeFile, editorContent, isSavingFile, inform]);
 
-  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleEditorKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       void handleSaveActiveFile();
@@ -488,24 +894,117 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     }
   };
 
-  const sendMessage = useCallback(async (customPrompt?: string) => {
-    const rawText = (customPrompt || question).trim();
+  const handleEditorScroll = useCallback((e: UIEvent<HTMLTextAreaElement>) => {
+    if (editorGutterRef.current) {
+      editorGutterRef.current.scrollTop = e.currentTarget.scrollTop;
+    }
+  }, []);
+
+  const buildPriorChatContext = useCallback((source?: Message[]) => {
+    return (source || messages)
+      .filter(m => !isInFlightStatus(m.status) && m.status !== 'error' && m.status !== 'cancelled' && m.text.trim())
+      .slice(-6)
+      .map(m => ({ role: m.role, text: m.text }));
+  }, [messages]);
+
+  /* ---------- tệp đính kèm ở khung nhập ---------- */
+  const addComposerFiles = useCallback(async (list: File[]) => {
+    if (!list.length) return;
+    const { added, errors } = await readFiles(list, composerFilesRef.current);
+    if (added.length) setComposerFiles(prev => [...prev, ...added]);
+    if (errors.length) setError(errors.join(' '));
+  }, []);
+  const removeComposerFile = useCallback((id: string) => {
+    setComposerFiles(prev => { revokeAll(prev.filter(f => f.id === id)); return prev.filter(f => f.id !== id); });
+  }, []);
+  const clearComposerFiles = useCallback(() => {
+    setComposerFiles(prev => { revokeAll(prev); return []; });
+  }, []);
+  useEffect(() => () => revokeAll(composerFilesRef.current), []);
+  const onComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const list = filesFromClipboard(e);
+    if (list.length) { e.preventDefault(); void addComposerFiles(list); }
+  }, [addComposerFiles]);
+  const composerDropProps = {
+    onDragEnter: (e: React.DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && workspace && !busy) { e.preventDefault(); setComposerDrag(true); } },
+    onDragOver: (e: React.DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && workspace && !busy) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
+    onDragLeave: (e: React.DragEvent<HTMLDivElement>) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setComposerDrag(false); },
+    onDrop: (e: React.DragEvent<HTMLDivElement>) => {
+      if (!dragHasFiles(e)) return;
+      e.preventDefault();
+      setComposerDrag(false);
+      if (workspace && !busy) void addComposerFiles(Array.from(e.dataTransfer.files || []));
+    }
+  };
+
+  const sendMessage = useCallback(async (customPrompt?: string, opts?: { replaceFromId?: string | null }) => {
+    // Tệp đính kèm chỉ đi cùng tin nhắn gõ tay (không áp dụng cho Tạo lại / câu hỏi mẫu).
+    const files = customPrompt ? [] : composerFilesRef.current;
+    const rawText = (customPrompt || question).trim() || (files.length ? 'Hãy xem các tệp đính kèm.' : '');
     if (!rawText || !workspace || busy) return;
-    const text = getPromptWithMode(rawText, analysisMode);
+    // Sửa & gửi lại / Tạo lại: thay các tin nhắn kể từ replaceFromId bằng cặp hỏi-đáp mới.
+    const replaceFromId = opts?.replaceFromId !== undefined ? opts.replaceFromId : (!customPrompt ? editingFromId : null);
+    const cutIndex = replaceFromId ? messages.findIndex(m => m.id === replaceFromId) : -1;
+    const baseMessages = cutIndex >= 0 ? messages.slice(0, cutIndex) : messages;
+    const keepBefore = (prev: Message[]) => {
+      if (!replaceFromId) return prev;
+      const i = prev.findIndex(m => m.id === replaceFromId);
+      return i >= 0 ? prev.slice(0, i) : prev;
+    };
+    if (agentMode && !customPrompt) {
+      setBusy(true);
+      setError('');
+      try {
+        const ag = window.studio.agentFor(activeAgentId);
+        const st = await ag.state();
+        const busyAgent = !(!st.id || st.status === 'idle' || st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error');
+        if (busyAgent) throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
+        // Đưa tệp vào hàng đính kèm của phiên Agent; lỗi giữa chừng thì gỡ những tệp đã thêm.
+        const addedIds: string[] = [];
+        try {
+          for (const f of files) addedIds.push((await ag.attach(f.name, f.base64)).id);
+        } catch (e) {
+          for (const id of addedIds) await ag.detach(id).catch(() => undefined);
+          throw e;
+        }
+        if (!st.id || st.status === 'idle') await ag.start(rawText);
+        else if (st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error') await ag.reply(rawText);
+        else throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
+        setQuestion('');
+        setMention(null);
+        if (files.length) clearComposerFiles();
+      } catch (err) {
+        setError(normalizedError(err));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    const isWebSynced = connection.connected;
+    // Tạo ảnh/video/nhạc: gửi đúng câu mô tả của người dùng (không kèm chỉ dẫn phân tích/mã nguồn).
+    const tool = connection.connected ? geminiTool : '';
+    const mediaTool = !!tool && MEDIA_TOOLS.has(tool);
+    const text = mediaTool ? rawText : getPromptWithMode(rawText, analysisMode, selectedModel, isWebSynced);
     setBusy(true);
     setError('');
     const uid = `u-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
     try {
-      const isFollowUp = messages.length > 0;
-      const context = await window.studio.prepare(text, activeFile, isFollowUp);
+      const priorMessages = buildPriorChatContext(baseMessages);
+      const isFollowUp = priorMessages.length > 0;
+      if (!connection.connected && files.some(f => f.kind === 'image')) throw new Error('Ảnh chỉ gửi được khi extension đã kết nối với Gemini Web. Bỏ ảnh để chép prompt thủ công (tệp văn bản vẫn được chép kèm).');
+      const sendOpts = { sessionId: activeSession?.id, priorMessages, attachments: files.length ? toPayload(files) : undefined, tool, ...(personalIntel === undefined ? {} : { personal: personalIntel }) };
+      const context = await window.studio.prepare(text, activeFile, isFollowUp, sendOpts);
       setPrepared(context);
-      const userMessage: Message = { id: uid, role: 'user', text: rawText, timestamp: Date.now() };
+      const userMessage: Message = { id: uid, role: 'user', text: rawText, timestamp: Date.now(), ...(tool ? { tool } : {}), ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}) };
 
       if (connection.connected) {
-        const job = await window.studio.send(text, activeFile, isFollowUp);
+        const job = await window.studio.send(text, activeFile, isFollowUp, sendOpts);
+        // Không để cả giao diện sập (màn hình "Không thể hiển thị ứng dụng") nếu bridge trả về rỗng.
+        if (!job || !job.id) throw new Error('Không tạo được yêu cầu gửi sang Gemini Web. Thử lại hoặc dùng chế độ copy/paste thủ công.');
         updateActiveSessionMessages(prev => [
-          ...prev,
+          ...keepBefore(prev),
           userMessage,
           {
             id: `a-${job.id}`,
@@ -519,16 +1018,15 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
           }
         ]);
       } else {
-        // Automatically copy to clipboard for non-tech users when offline
         await window.studio.copy(context.prompt);
         updateActiveSessionMessages(prev => [
-          ...prev,
+          ...keepBefore(prev),
           userMessage,
           {
             id: `a-${uid}`,
             role: 'assistant',
             status: 'manual',
-            text: `Extension chưa kết nối. Studio đã **tự động sao chép prompt kèm ngữ cảnh** của ${context.included.length} file vào bộ nhớ tạm!\n\n👉 Bạn chỉ cần:\n1. Mở tab **gemini.google.com**\n2. Bấm **Ctrl+V** để dán và hỏi\n3. Copy câu trả lời từ Gemini rồi bấm **"Dán câu trả lời thủ công"** ở bên dưới.`,
+            text: `Extension chưa kết nối. Amee đã **tự động sao chép prompt kèm ngữ cảnh** của ${context.included.length} file vào bộ nhớ tạm!\n\n👉 Bạn chỉ cần:\n1. Mở tab **gemini.google.com**\n2. Bấm **Ctrl+V** để dán và hỏi\n3. Copy câu trả lời từ Gemini rồi bấm **"Dán câu trả lời thủ công"** ở bên dưới.`,
             included: context.included,
             preparedPrompt: context.prompt,
             timestamp: Date.now()
@@ -536,20 +1034,97 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
         ]);
         inform('Đã copy prompt kèm code dự án vào clipboard!');
       }
-      setQuestion('');
+      if (!customPrompt) setQuestion('');
+      if (files.length) clearComposerFiles();
+      setEditingFromId(null);
+      setMention(null);
     } catch (err) {
       setError(normalizedError(err));
     } finally {
       setBusy(false);
     }
-  }, [question, workspace, busy, activeFile, analysisMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, messages.length]);
+  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles]);
+
+  const handleCancelChatJob = useCallback(async (jobId?: string) => {
+    const id = jobId || inFlightChatMsg?.jobId;
+    if (!id) return;
+    try {
+      await window.studio.cancelJob(id);
+      updateActiveSessionMessages(prev => prev.map(m => m.jobId === id ? { ...m, status: 'cancelled', text: 'Đã huỷ yêu cầu.' } : m));
+      inform('Đã huỷ câu hỏi đang chờ.');
+    } catch (err) {
+      setError(normalizedError(err));
+    }
+  }, [inFlightChatMsg?.jobId, updateActiveSessionMessages, inform]);
+
+  // ---- @file: gợi ý file khi gõ '@' trong khung nhập ----
+  const filePaths = useMemo(() => files.map(f => f.path), [files]);
+  const mentionResults = useMemo(
+    () => (mention ? rankMentionFiles(filePaths, mention.query, 8) : []),
+    [mention, filePaths]
+  );
+  const pinnedMentions = useMemo(() => extractMentions(question, filePaths), [question, filePaths]);
+
+  const refreshMention = useCallback((text: string, caret: number) => {
+    const m = findMentionAt(text, caret);
+    setMention(prev => (m && (!prev || prev.start !== m.start || prev.query !== m.query) ? m : m ? prev : null));
+    if (!m) setMentionIndex(0);
+  }, []);
+
+  const pickMention = useCallback((path: string) => {
+    const el = textAreaRef.current;
+    if (!mention || !el) return;
+    const caret = el.selectionStart ?? question.length;
+    const next = applyMention(question, mention, caret, path);
+    setQuestion(next.text);
+    setMention(null);
+    setMentionIndex(0);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(next.caret, next.caret); });
+  }, [mention, question]);
+
+  const unpinMention = useCallback((path: string) => {
+    setQuestion(prev => removeMention(prev, path));
+  }, []);
 
   const handleComposerKey = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention && mentionResults.length > 0) {
+      if (event.key === 'ArrowDown') { event.preventDefault(); setMentionIndex(i => (i + 1) % mentionResults.length); return; }
+      if (event.key === 'ArrowUp') { event.preventDefault(); setMentionIndex(i => (i - 1 + mentionResults.length) % mentionResults.length); return; }
+      if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        pickMention(mentionResults[Math.min(mentionIndex, mentionResults.length - 1)]);
+        return;
+      }
+    }
+    if (event.key === 'Escape') {
+      if (mention) { event.preventDefault(); setMention(null); return; }
+      if (editingFromId) { event.preventDefault(); setEditingFromId(null); setQuestion(''); return; }
+    }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       void sendMessage();
     }
-  }, [sendMessage]);
+  }, [sendMessage, mention, mentionResults, mentionIndex, pickMention, editingFromId]);
+
+  // ---- Tạo lại câu trả lời / Sửa & gửi lại câu hỏi ----
+  const regenerateFrom = useCallback((assistantId: string) => {
+    const idx = messages.findIndex(m => m.id === assistantId);
+    if (idx <= 0) return;
+    let u = idx - 1;
+    while (u >= 0 && messages[u].role !== 'user') u--;
+    if (u < 0) return;
+    void sendMessage(messages[u].text, { replaceFromId: messages[u].id });
+  }, [messages, sendMessage]);
+
+  const startEditMessage = useCallback((msg: Message) => {
+    setAgentMode(false);
+    setEditingFromId(msg.id);
+    setQuestion(msg.text);
+    requestAnimationFrame(() => {
+      const el = textAreaRef.current;
+      if (el) { el.focus(); el.setSelectionRange(msg.text.length, msg.text.length); }
+    });
+  }, []);
 
   const copyPrepared = useCallback(async (promptText?: string) => {
     const p = promptText || prepared?.prompt;
@@ -566,9 +1141,10 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     if (!raw || !workspace || busy) return;
     try {
       setBusy(true);
-      const text = getPromptWithMode(raw, analysisMode);
-      const isFollowUp = messages.length > 0;
-      const result = await window.studio.prepare(text, activeFile, isFollowUp);
+      const text = getPromptWithMode(raw, analysisMode, selectedModel, connection.connected);
+      const priorMessages = buildPriorChatContext();
+      const isFollowUp = priorMessages.length > 0;
+      const result = await window.studio.prepare(text, activeFile, isFollowUp, { sessionId: activeSession?.id, priorMessages });
       setPrepared(result);
       await window.studio.copy(result.prompt);
       inform(isFollowUp
@@ -579,7 +1155,7 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     } finally {
       setBusy(false);
     }
-  }, [question, workspace, busy, activeFile, analysisMode, getPromptWithMode, inform, messages.length]);
+  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, connection.connected, getPromptWithMode, inform, buildPriorChatContext, activeSession?.id]);
 
   const copyPairInfo = useCallback(async () => {
     try {
@@ -623,12 +1199,24 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
   }, [manualReply, messages, updateActiveSessionMessages, inform]);
 
   const handleNewChat = useCallback(() => {
+    if (agentMode) {
+      // Chế độ Agent: việc giao cho Agent không tạo tin nhắn trong khung chat, nên "cuộc trò chuyện trống" KHÔNG có nghĩa là đã ở trạng thái mới.
+      // Đặt lại phiên Agent chính (dừng việc đang chạy, xoá timeline/kế hoạch/đính kèm) để bắt đầu từ đầu.
+      void window.studio.resetChat?.();
+      window.studio.agent.reset()
+        .then(() => inform('Đã đặt lại Agent · bắt đầu lại từ đầu'))
+        .catch(err => setError(normalizedError(err)));
+      setPrepared(null);
+      setTimeout(() => textAreaRef.current?.focus(), 100);
+      return;
+    }
     if (activeSession && activeSession.messages.length === 0) {
       inform('Đang ở trong cuộc trò chuyện mới');
       textAreaRef.current?.focus();
       return;
     }
 
+    void window.studio.resetChat?.();
     const newSession = createNewSession(
       workspace?.root,
       workspace?.name,
@@ -646,16 +1234,14 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     setPrepared(null);
     inform('Đã tạo cuộc trò chuyện mới');
     setTimeout(() => textAreaRef.current?.focus(), 100);
-  }, [activeSession, workspace, selectedModel, analysisMode, inform]);
+  }, [agentMode, activeSession, workspace, selectedModel, analysisMode, inform]);
 
   const handleSelectSession = useCallback((id: string) => {
     setActiveSessionId(id);
     saveActiveSessionId(id);
     setPrepared(null);
     const selected = sessions.find(s => s.id === id);
-    if (selected) {
-      inform(`Đã mở: ${selected.title}`);
-    }
+    if (selected) inform(`Đã mở: ${selected.title}`);
   }, [sessions, inform]);
 
   const handleRenameSession = useCallback((id: string, newTitle: string) => {
@@ -672,6 +1258,7 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
       saveChatSessions(next);
 
       if (activeSessionId === id) {
+        void window.studio.resetChat?.();
         if (next.length > 0) {
           setActiveSessionId(next[0].id);
           saveActiveSessionId(next[0].id);
@@ -688,6 +1275,7 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
   }, [activeSessionId, workspace, selectedModel, analysisMode]);
 
   const handleClearAllSessions = useCallback(() => {
+    void window.studio.resetChat?.();
     const fresh = createNewSession(workspace?.root, workspace?.name, selectedModel, analysisMode);
     setSessions([fresh]);
     setActiveSessionId(fresh.id);
@@ -720,21 +1308,52 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
     setIsEditingHeaderTitle(false);
   }, [activeSession, headerTitleDraft, handleRenameSession, inform]);
 
-  // Global Keyboard shortcuts: Ctrl+H (History), Ctrl+N (New Chat)
+  // Global Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'h' && !e.shiftKey) {
         e.preventDefault();
         setHistoryDrawerOpen(prev => !prev);
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+      } else if (key === 'n' && !e.shiftKey) {
         e.preventDefault();
         handleNewChat();
+      } else if ((key === 'k' || key === 'p') && !e.shiftKey) {
+        e.preventDefault();
+        if (!leftSidebarOpen) setLeftSidebarOpen(true);
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 30);
+      } else if (key === 'b' && !e.shiftKey) {
+        e.preventDefault();
+        toggleLeftSidebar();
+      } else if (key === 'j' && !e.shiftKey) {
+        e.preventDefault();
+        toggleRightInspector();
+      } else if (key === 'a' && e.shiftKey) {
+        e.preventDefault();
+        setAgentMode(!agentMode);
+        inform(!agentMode ? 'Đã chuyển sang chế độ Agent (ghi file có duyệt)' : 'Đã chuyển sang chế độ Chat (chỉ đọc)');
+      } else if (e.key === '1') {
+        e.preventDefault();
+        openInspectorTab('preview');
+      } else if (e.key === '2') {
+        e.preventDefault();
+        openInspectorTab('agent');
+      } else if (e.key === '3') {
+        e.preventDefault();
+        openInspectorTab('bridge');
+      } else if (e.key === '4') {
+        e.preventDefault();
+        openInspectorTab('settings');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNewChat]);
+  }, [handleNewChat, leftSidebarOpen, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, inform, openInspectorTab]);
 
   const pasteFromClipboard = useCallback(async () => {
     try {
@@ -753,14 +1372,21 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
   const openManual = useCallback(() => setManualOpen(true), []);
   const closeManual = useCallback(() => setManualOpen(false), []);
   const clearError = useCallback(() => setError(''), []);
-  const setPreviewTab = useCallback(() => setInspectorTab('preview'), []);
-  const setBridgeTab = useCallback(() => setInspectorTab('bridge'), []);
-  const setAgentTab = useCallback(() => setInspectorTab('agent'), []);
   const refreshWorkspace = useCallback(() => {
     void window.studio.init().then(d => { if (d.workspace) setWorkspace(d.workspace); }).catch(() => {});
-  }, []);
+    if (activeFile) {
+      void window.studio.readFile(activeFile).then(res => {
+        setFileContent(res.content);
+        if (!hasUnsavedChanges) setEditorContent(res.content);
+      }).catch(() => {});
+    }
+  }, [activeFile, hasUnsavedChanges]);
+
   const openGemini = useCallback((browser?: 'default' | 'edge' | 'chrome') => { void window.studio.openGemini(browser); }, []);
-  const handleQuestionChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => setQuestion(event.target.value), []);
+  const handleQuestionChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => {
+    setQuestion(event.target.value);
+    refreshMention(event.target.value, event.target.selectionStart ?? event.target.value.length);
+  }, [refreshMention]);
   const handleSearchChange = useCallback((event: ChangeEvent<HTMLInputElement>) => setSearch(event.target.value), []);
   const handleManualReplyChange = useCallback((event: ChangeEvent<HTMLTextAreaElement>) => setManualReply(event.target.value), []);
 
@@ -776,195 +1402,417 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
   }, []);
 
   const connected = connection.connected;
+  const editorLines = useMemo(() => editorContent.split('\n').length, [editorContent]);
+  const previewLines = useMemo(() => fileContent.split('\n'), [fileContent]);
+  const currentAnalysisDef = useMemo(
+    () => ANALYSIS_MODES.find(m => m.id === analysisMode) || ANALYSIS_MODES[0],
+    [analysisMode]
+  );
+
+  const gridClass = [
+    'app-grid',
+    !leftSidebarOpen ? 'no-left' : '',
+    !rightInspectorOpen ? 'no-right' : '',
+    rightInspectorOpen && inspectorTab === 'agent' ? 'agent-wide' : ''
+  ].filter(Boolean).join(' ');
+
+  const effectiveModelDisplay = connected && modelState.current
+    ? modelState.current
+    : friendlyModelLabel(selectedModel);
 
   return (
     <div className="app-shell">
-      {/* Topbar Header */}
+      {/* Unified Command Topbar */}
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-mark">
-            <svg width="20" height="20" viewBox="0 0 128 128" fill="none">
-              <path d="M 64 22 C 64 43 43 64 22 64 C 43 64 64 85 64 106 C 64 85 85 64 106 64 C 85 64 64 43 64 22 Z" fill="url(#topGrad)"/>
-              <circle cx="64" cy="64" r="7" fill="#ffffff"/>
-              <defs>
-                <linearGradient id="topGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#38bdf8"/>
-                  <stop offset="100%" stopColor="#a855f7"/>
-                </linearGradient>
-              </defs>
-            </svg>
-          </div>
-          <span className="brand-text">GEMINI<span className="brand-soft"> / PROJECT STUDIO</span></span>
-          <span className="version-tag">MVP v0.2</span>
-        </div>
-
-        <div className="top-actions">
-          <button className="help-button" onClick={() => setOnboardingOpen(true)} title="Xem hướng dẫn chi tiết cho người mới">
-            <HelpCircle size={15} />
-            <span>Hướng dẫn người mới</span>
+        <div className="topbar-left">
+          <button
+            type="button"
+            className={`pane-toggle-btn ${leftSidebarOpen ? 'on' : ''}`}
+            onClick={toggleLeftSidebar}
+            title={`${leftSidebarOpen ? 'Ẩn' : 'Hiện'} cây thư mục dự án (Ctrl+B)`}
+            aria-label="Ẩn/hiện cây thư mục"
+          >
+            <PanelLeft size={16} />
           </button>
 
-          <div
-            className={`status-pill ${connected ? 'connected' : 'disconnected'}`}
-            onClick={setBridgeTab}
-            title={connected ? 'Bridge đã kết nối với Chrome Extension' : 'Bridge offline · Bấm để xem hướng dẫn kết nối'}
-            style={{ cursor: 'pointer' }}
-          >
-            <span className="status-light" />
-            <span>{connected ? 'Bridge connected' : 'Bridge offline (Thủ công)'}</span>
+          <div className="brand" title={`Amee v${connection.appVersion || ''}`}>
+            <AmeeLogo size={22} />
+            <span className="brand-text">Amee</span>
           </div>
 
-          <button className="ghost-button compact" onClick={() => openGemini('default')} title="Mở Gemini Web trong trình duyệt">
-            <Globe2 size={15} />
+          <span className="topbar-sep" />
+
+          <button
+            type="button"
+            className={`topbar-project-pill ${workspace ? 'has-ws' : 'empty'}`}
+            onClick={chooseWorkspace}
+            title={workspace ? `${workspace.root} · Bấm để đổi dự án` : 'Chọn thư mục mã nguồn dự án'}
+          >
+            <FolderOpen size={14} />
+            <span className="topbar-project-name">{workspace ? workspace.name : 'Mở thư mục dự án…'}</span>
+            {workspace && <span className="topbar-project-count">{files.length}</span>}
+          </button>
+        </div>
+
+        <div className="topbar-center">
+          <span className="topbar-context">{cliMode ? `CLI · ${(cliStates[activeCliId]?.items.find(it => it.role === 'user')?.text || 'phiên mới').slice(0, 60)}` : agentMode ? `Agent · ${activeAgent?.goal ? activeAgent.goal.slice(0, 60) : 'phiên mới'}` : (activeSession?.title || '')}</span>
+        </div>
+
+        {/* Right: Connection, Gemini Web, Guide & Inspector Toggle */}
+        <div className="top-actions">
+          <button
+            type="button"
+            className={`status-pill ${connected ? 'connected' : 'disconnected'}`}
+            onClick={() => openInspectorTab('bridge')}
+            title={connected ? 'Bridge đã kết nối Extension (Ctrl+3)' : 'Đang ở chế độ thủ công · Bấm để kết nối Extension'}
+          >
+            <span className="status-light" />
+            <span>{connected ? 'Đã kết nối Web' : 'Thủ công'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="ghost-button compact"
+            onClick={() => openGemini('default')}
+            title="Mở tab gemini.google.com trong trình duyệt"
+          >
+            <Globe2 size={14} />
             <span>Gemini Web</span>
-            <ExternalLink size={12} />
+            <ExternalLink size={11} />
+          </button>
+
+          <button
+            type="button"
+            className="help-button"
+            onClick={() => {
+              setOnboardingTab('quickstart');
+              setOnboardingOpen(true);
+            }}
+            title="Hướng dẫn thiết lập và sử dụng"
+          >
+            <HelpCircle size={14} />
+            <span>Hướng dẫn</span>
+          </button>
+
+          <button
+            type="button"
+            className={`pane-toggle-btn ${rightInspectorOpen ? 'on' : ''}`}
+            onClick={toggleRightInspector}
+            title={`${rightInspectorOpen ? 'Ẩn' : 'Hiện'} bảng Inspector bên phải (Ctrl+J)`}
+            aria-label="Ẩn/hiện Inspector"
+          >
+            <PanelRight size={16} />
+            {!rightInspectorOpen && agentPendingCount > 0 && (
+              <span className="pane-toggle-badge">{agentPendingCount}</span>
+            )}
           </button>
         </div>
       </header>
 
-      {/* Main Grid Layout */}
-      <div className="app-grid">
-        {/* Left Sidebar: File Explorer */}
-        <aside className="sidebar">
-          <div className="section-label">
-            <span>MÃ NGUỒN DỰ ÁN</span>
-            <button className="icon-button" onClick={chooseWorkspace} title="Chọn thư mục project" aria-label="Chọn project">
-              <FolderOpen size={16} />
-            </button>
-          </div>
-
-          <button className="project-selector" onClick={chooseWorkspace} title="Bấm để đổi thư mục dự án">
-            <div className="project-logo">
-              <Folder size={17} />
-            </div>
-            <div className="project-meta">
-              <strong>{workspace?.name || 'Chưa mở dự án'}</strong>
-              <span>{workspace ? projectStats : 'Nhấp để chọn thư mục code'}</span>
-            </div>
-            <ChevronDown size={15} />
-          </button>
-
-          <div className="sidebar-search">
-            <Search size={14} />
-            <input
-              value={search}
-              onChange={handleSearchChange}
-              placeholder="Tìm file hoặc nội dung..."
-              aria-label="Tìm kiếm file"
-              disabled={!workspace}
-            />
-            {search && (
-              <button className="search-clear-btn" onClick={() => setSearch('')}>
-                <X size={12} />
+      {/* Main 3-Zone Responsive Grid */}
+      <div className={gridClass}>
+        {/* Left Sidebar: Project Explorer */}
+        {leftSidebarOpen && (
+          <aside className="sidebar" aria-label="Cây thư mục dự án">
+            <div className="sidebar-project-head">
+              <button className="project-selector" onClick={chooseWorkspace} title={workspace?.root || 'Bấm để chọn thư mục dự án'}>
+                <div className="project-logo">
+                  <Folder size={16} />
+                </div>
+                <div className="project-meta">
+                  <strong>{workspace?.name || 'Chưa mở dự án'}</strong>
+                  <span>{workspace ? `${projectStats} · chỉ mục BM25` : 'Nhấp để chọn thư mục code'}</span>
+                </div>
+                <ChevronDown size={14} />
               </button>
-            )}
-          </div>
-
-          {/* Quick File Category Tabs */}
-          {workspace && !search.trim() && (
-            <div className="file-filter-tabs">
-              <button className={fileFilter === 'all' ? 'active' : ''} onClick={() => setFileFilter('all')}>Tất cả</button>
-              <button className={fileFilter === 'code' ? 'active' : ''} onClick={() => setFileFilter('code')}>Code</button>
-              <button className={fileFilter === 'docs' ? 'active' : ''} onClick={() => setFileFilter('docs')}>Tài liệu</button>
-              <button className={fileFilter === 'config' ? 'active' : ''} onClick={() => setFileFilter('config')}>Config</button>
-            </div>
-          )}
-
-          <div className="explorer-header">
-            <span>DANH SÁCH FILE</span>
-            <span>{search.trim() ? `${displayFiles.length} kết quả` : projectStats}</span>
-          </div>
-
-          <div className="file-list" aria-label="Danh sách file">
-            {!workspace && (
-              <div className="empty-files">
-                <FolderOpen size={28} />
-                <span>Mở thư mục để khám phá và hỏi đáp về codebase.</span>
-                <button className="primary-button compact" onClick={chooseWorkspace}>
-                  <FolderOpen size={14} /> Mở project
+              {workspace && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={refreshWorkspace}
+                  title="Làm mới danh sách file dự án"
+                  aria-label="Làm mới danh sách file"
+                >
+                  <RefreshCw size={14} />
                 </button>
+              )}
+            </div>
+
+            <div className="sidebar-view-tabs" role="tablist" aria-label="Nội dung thanh bên">
+              <button role="tab" aria-selected={sidebarView === 'sessions'} className={sidebarView === 'sessions' ? 'on' : ''} onClick={() => setSidebarView('sessions')}>
+                <MessageSquare size={13} /> Phiên
+                {agentPendingCount > 0 && <span className="sv-badge">{agentPendingCount}</span>}
+              </button>
+              <button role="tab" aria-selected={sidebarView === 'files'} className={sidebarView === 'files' ? 'on' : ''} onClick={() => setSidebarView('files')}>
+                <Folder size={13} /> File
+              </button>
+            </div>
+
+            {sidebarView === 'sessions' ? (
+              <div className="session-nav">
+                <button type="button" className="session-new" onClick={() => { setAgentMode(false); handleNewChat(); }} title="Cuộc trò chuyện mới (Ctrl+N)">
+                  <Plus size={15} /> <span>Cuộc trò chuyện mới</span>
+                </button>
+                <button
+                  type="button"
+                  className="session-new agent"
+                  disabled={!workspace}
+                  onClick={() => { setAgentMode(true); textAreaRef.current?.focus(); }}
+                  title="Giao việc cho Agent: tự đọc code, tạo/sửa file, chạy kiểm tra"
+                >
+                  <Bot size={15} /> <span>Giao việc cho Agent</span>
+                </button>
+                <button
+                  type="button"
+                  className="session-new"
+                  disabled={!workspace}
+                  onClick={() => setCliMode(true)}
+                  title="Vibe coding bằng Codex CLI / Antigravity CLI chạy thẳng trong thư mục dự án"
+                >
+                  <TerminalSquare size={15} /> <span>Vibe bằng CLI</span>
+                </button>
+
+                <div className="session-group-label">
+                  <span>Agent</span>
+                  {workspace && agentSessions.length > 0 && agentSessions.length < 3 && (
+                    <button
+                      type="button"
+                      className="session-group-add"
+                      title="Mở thêm một phiên Agent song song (cuộc trò chuyện Gemini riêng)"
+                      onClick={() => {
+                        window.studio.sessions.create()
+                          .then(id => { setActiveAgentId(id); setAgentMode(true); return window.studio.sessions.list(); })
+                          .then(setAgentSessions)
+                          .catch(err => setError(normalizedError(err)));
+                      }}
+                    >
+                      <Plus size={12} />
+                    </button>
+                  )}
+                </div>
+                {!workspace && <div className="session-empty">Mở một dự án để dùng Agent.</div>}
+                {workspace && agentSessions.map((a, i) => {
+                  const on = !cliMode && agentMode && a.id === activeAgentId;
+                  const busyA = a.status === 'running' || a.status === 'waiting_approval';
+                  return (
+                    <div key={a.id} className={`session-item agent ${on ? 'on' : ''} ${a.status}`}>
+                      <button type="button" className="session-item-main" onClick={() => { setActiveAgentId(a.id); setAgentMode(true); }} title={a.goal || 'Phiên Agent chưa có mục tiêu'}>
+                        <span className={`session-dot ${a.status}`}>{busyA ? <LoaderCircle size={11} className="spin" /> : <Bot size={12} />}</span>
+                        <span className="session-item-title">{a.goal || `Phiên Agent ${i + 1}`}</span>
+                        {a.pending > 0 && <span className="session-item-badge" title={`${a.pending} thao tác chờ duyệt`}>{a.pending}</span>}
+                      </button>
+                      {a.id !== 'main' && (
+                        <button
+                          type="button"
+                          className="session-item-close"
+                          aria-label={`Đóng phiên Agent ${i + 1}`}
+                          onClick={() => {
+                            if (busyA && !window.confirm('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?')) return;
+                            window.studio.sessions.close(a.id).then(setAgentSessions).catch(err => setError(normalizedError(err)));
+                          }}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div className="session-group-label">
+                  <span>CLI</span>
+                  {cliIds.length < 8 && (
+                    <button type="button" className="session-group-add" title="Mở thêm một phiên CLI song song" onClick={addCliSession}>
+                      <Plus size={12} />
+                    </button>
+                  )}
+                </div>
+                {cliIds.map((id, i) => {
+                  const st = cliStates[id];
+                  const on = cliMode && id === activeCliId;
+                  const firstUser = st?.items.find(it => it.role === 'user')?.text || '';
+                  const busyC = st?.status === 'running';
+                  return (
+                    <div key={id} className={`session-item cli ${on ? 'on' : ''} ${st?.status || 'idle'}`}>
+                      <button type="button" className="session-item-main" onClick={() => { setActiveCliId(id); setCliMode(true); }} title={firstUser || 'Phiên CLI'}>
+                        <span className={`session-dot ${st?.status || 'idle'}`}>{busyC ? <LoaderCircle size={11} className="spin" /> : <TerminalSquare size={12} />}</span>
+                        <span className="session-item-title">{firstUser ? firstUser.slice(0, 80) : `Phiên CLI ${i + 1}`}</span>
+                        {st?.kind && <span className="session-item-time">{st.kind === 'codex' ? 'codex' : 'agy'}</span>}
+                      </button>
+                      {cliIds.length > 1 && (
+                        <button
+                          type="button"
+                          className="session-item-close"
+                          aria-label={`Đóng phiên CLI ${i + 1}`}
+                          onClick={() => {
+                            if (busyC && !window.confirm('Phiên CLI này đang chạy. Đóng sẽ dừng tiến trình. Tiếp tục?')) return;
+                            closeCliSession(id);
+                          }}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div className="session-group-label"><span>Trò chuyện</span></div>
+                {sessions.filter(se => se.messages.length > 0 || se.id === activeSession?.id).length === 0 && (
+                  <div className="session-empty">Chưa có cuộc trò chuyện nào.</div>
+                )}
+                {sessions
+                  .filter(se => se.messages.length > 0 || se.id === activeSession?.id)
+                  .slice()
+                  .sort((x, y) => y.updatedAt - x.updatedAt)
+                  .slice(0, 40)
+                  .map(se => {
+                    const on = !cliMode && !agentMode && se.id === activeSession?.id;
+                    return (
+                      <div key={se.id} className={`session-item ${on ? 'on' : ''}`}>
+                        <button type="button" className="session-item-main" onClick={() => { setAgentMode(false); handleSelectSession(se.id); }} title={se.title}>
+                          <span className="session-item-title">{se.title}</span>
+                          <span className="session-item-time">{formatRelativeTime(se.updatedAt)}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                {sessions.length > 0 && (
+                  <button type="button" className="session-more" onClick={() => setHistoryDrawerOpen(true)}>
+                    <History size={12} /> Toàn bộ lịch sử…
+                  </button>
+                )}
+              </div>
+            ) : (<>
+            <div className="sidebar-search">
+              <Search size={14} />
+              <input
+                ref={searchInputRef}
+                value={search}
+                onChange={handleSearchChange}
+                placeholder="Tìm tên file hoặc mã (Ctrl+K)…"
+                aria-label="Tìm kiếm file"
+                disabled={!workspace}
+              />
+              {search && (
+                <button className="search-clear-btn" onClick={() => setSearch('')} aria-label="Xoá tìm kiếm">
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+
+            {workspace && !search.trim() && (
+              <div className="file-filter-tabs" role="tablist" aria-label="Lọc loại file">
+                <button className={fileFilter === 'all' ? 'active' : ''} onClick={() => setFileFilter('all')}>Tất cả</button>
+                <button className={fileFilter === 'code' ? 'active' : ''} onClick={() => setFileFilter('code')}>Code</button>
+                <button className={fileFilter === 'docs' ? 'active' : ''} onClick={() => setFileFilter('docs')}>Tài liệu</button>
+                <button className={fileFilter === 'config' ? 'active' : ''} onClick={() => setFileFilter('config')}>Config</button>
               </div>
             )}
-            {workspace && listRows.length === 0 && (
-              <div className="empty-files">Không tìm thấy file phù hợp.</div>
-            )}
-            {listRows.map(row => row.type === 'folder' ? (
-              <button
-                key={'dir:' + row.path}
-                className="file-row folder-row"
-                style={{ paddingLeft: `${12 + (row.path.split('/').length - 1) * 12}px` }}
-                data-path={row.path}
-                onClick={toggleDir}
-              >
-                {expandedDirs.has(row.path) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <Folder size={14} />
-                <span className="file-label">{row.path.split('/').at(-1)}</span>
-              </button>
-            ) : (
-              <button
-                key={'file:' + row.path}
-                data-path={row.path}
-                onClick={selectFile}
-                className={'file-row ' + (activeFile === row.path ? 'active' : '')}
-                style={{ paddingLeft: `${25 + (row.path.split('/').length - 1) * 12}px` }}
-              >
-                {fileIcon(row.file!)}
-                <span className="file-label">{row.file!.name}</span>
-              </button>
-            ))}
-          </div>
 
-          <div className="sidebar-foot">
-            <div className="sidebar-foot-icon"><ShieldCheck size={17} /></div>
-            <div>
-              <strong>Read-only workspace</strong>
-              <span>An toàn 100% · Không sửa file</span>
+            <div className="explorer-header">
+              <span>{search.trim() ? 'KẾT QUẢ TÌM KIẾM' : 'CÂY THƯ MỤC'}</span>
+              <span className="explorer-header-right">
+                {search.trim() ? `${displayFiles.length} khớp` : projectStats}
+                {workspace && !search.trim() && allDirs.length > 0 && (
+                  <button
+                    type="button"
+                    className="explorer-collapse-btn"
+                    onClick={toggleAllDirs}
+                    title={expandedDirs.size >= allDirs.length ? 'Thu gọn tất cả thư mục' : 'Mở rộng tất cả thư mục'}
+                  >
+                    {expandedDirs.size >= allDirs.length ? <ChevronsDownUp size={12} /> : <ChevronsUpDown size={12} />}
+                  </button>
+                )}
+              </span>
             </div>
-            <LockKeyhole size={13} />
-          </div>
-        </aside>
 
-        {/* Center Panel: Chat & AI Conversation */}
+            <div className="file-list" aria-label="Danh sách file">
+              {!workspace && (
+                <div className="empty-files">
+                  <FolderOpen size={28} />
+                  <span>Mở thư mục mã nguồn để tìm kiếm thông minh, hỏi đáp và chạy Agent.</span>
+                  <button className="primary-button compact" onClick={chooseWorkspace}>
+                    <FolderOpen size={14} /> Chọn thư mục
+                  </button>
+                </div>
+              )}
+              {workspace && listRows.length === 0 && (
+                <div className="empty-files">Không tìm thấy file phù hợp.</div>
+              )}
+              {listRows.map(row => {
+                const depth = row.path.split('/').length - 1;
+                return row.type === 'folder' ? (
+                  <button
+                    key={'dir:' + row.path}
+                    className="file-row folder-row"
+                    style={{ paddingLeft: `${10 + depth * 14}px` }}
+                    data-path={row.path}
+                    onClick={toggleDir}
+                  >
+                    {expandedDirs.has(row.path) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    <Folder size={14} className="folder-ico" />
+                    <span className="file-label">{row.path.split('/').at(-1)}</span>
+                  </button>
+                ) : (
+                  <div key={'file:' + row.path} className="file-item-group">
+                    <button
+                      data-path={row.path}
+                      onClick={selectFile}
+                      className={'file-row ' + (activeFile === row.path ? 'active' : '')}
+                      style={{ paddingLeft: search.trim() ? '10px' : `${22 + depth * 14}px` }}
+                      title={`${row.path} (${shortBytes(row.file!.size)})`}
+                    >
+                      {fileIcon(row.file!)}
+                      <span className="file-label">{search.trim() ? row.path : row.file!.name}</span>
+                      {!search.trim() && <span className="file-size-hint">{shortBytes(row.file!.size)}</span>}
+                    </button>
+                    {search.trim() && (searchSnippetsByFile.get(row.path) || []).map(match => (
+                      <button
+                        key={`${row.path}:${match.line}`}
+                        type="button"
+                        className="search-snippet-row"
+                        onClick={() => void openFileAtLine(row.path, match.line)}
+                        title={`Mở ${row.path} tại dòng ${match.line}`}
+                      >
+                        <span className="search-snippet-ln">:{match.line}</span>
+                        <span className="search-snippet-code">{match.snippet}</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+            </>)}
+
+          </aside>
+        )}
+
+        {/* Center Panel: Conversation & Unified Composer */}
         <main className="chat-panel">
+          {cliMode ? (
+            <CliWorkspace
+              key={`cli-${activeCliId}`}
+              sessionId={activeCliId}
+              state={cliStates[activeCliId]}
+              workspaceOpen={!!workspace}
+              onToast={inform}
+              onFilesChanged={refreshWorkspace}
+            />
+          ) : (<>
           <div className="chat-header">
             <div className="chat-header-left">
-              <div className="chat-heading">
-                <div className="chat-heading-icon">
-                  <Sparkles size={17} />
+              {agentMode ? (
+                <div className="active-session-chip agent">
+                  <Bot size={14} className="session-chip-ico" />
+                  <span className="session-title-text">{activeAgent?.goal || 'Phiên Agent mới'}</span>
+                  {activeAgent && activeAgent.status !== 'idle' && (
+                    <span className={`session-msg-count agent-st ${activeAgent.status}`}>
+                      {({ running: 'đang chạy', waiting_approval: 'chờ duyệt', waiting_user: 'chờ bạn', done: 'xong', error: 'lỗi', cancelled: 'đã dừng', idle: '' } as Record<string, string>)[activeAgent.status]}
+                    </span>
+                  )}
                 </div>
-                <div>
-                  <h1>Trợ lý dự án Gemini</h1>
-                  <span>Hiểu toàn diện mã nguồn · Không cần API key</span>
-                </div>
-              </div>
-
-              <div className="chat-header-separator" />
-
-              {/* Antigravity-style Session Navigation */}
-              <div className="chat-session-nav">
-                <button
-                  className="history-toggle-btn"
-                  onClick={() => setHistoryDrawerOpen(true)}
-                  title="Mở lịch sử trò chuyện (Ctrl+H)"
-                >
-                  <History size={14} />
-                  <span>Lịch sử</span>
-                  {sessions.length > 0 && <span className="history-badge">{sessions.length}</span>}
-                </button>
-
-                <button
-                  className="new-chat-btn"
-                  onClick={handleNewChat}
-                  title="Bắt đầu cuộc trò chuyện mới (Ctrl+N)"
-                >
-                  <Plus size={14} />
-                  <span>Trò chuyện mới</span>
-                </button>
-              </div>
-
-              {/* Current Session Title & Quick Rename */}
-              {activeSession && (
+              ) : activeSession && (
                 <div className="active-session-chip">
+                  <MessageSquare size={14} className="session-chip-ico" />
                   {isEditingHeaderTitle ? (
                     <form onSubmit={handleHeaderTitleSubmit} className="header-title-edit-form">
                       <input
@@ -992,282 +1840,96 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
                       title="Bấm để đổi tên cuộc trò chuyện"
                     >
                       <span className="session-title-text">{activeSession.title}</span>
-                      <button className="rename-hint-btn" title="Đổi tên">
-                        <Edit3 size={11} />
-                      </button>
+                      <Edit3 size={12} className="rename-ico" />
                     </div>
+                  )}
+                  {messages.length > 0 && (
+                    <span className="session-msg-count">{messages.length} tin</span>
                   )}
                 </div>
               )}
             </div>
 
-            {/* Interactive Model & Mode Selectors Bar */}
-            <div className="chat-controls-bar">
-              {/* Model Selector Chip with Dropdown */}
-              <div className="chip-dropdown-wrapper">
-                <button
-                  className="model-chip-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowModelMenu(prev => !prev);
-                    setShowModeMenu(false);
-                  }}
-                  title="Bấm để đổi mô hình AI Gemini"
-                >
-                  <Cpu size={13} className="chip-ico" />
-                  <span className="chip-text">
-                    {selectedModel === 'gemini-pro' ? 'Gemini 2.5 Pro'
-                      : selectedModel === 'gemini-flash' ? 'Gemini 2.5 Flash'
-                      : selectedModel === 'gemini-thinking' ? 'Gemini Thinking'
-                      : 'Gemini (Auto)'}
-                  </span>
-                  <ChevronDown size={11} className="chip-chevron" />
-                </button>
-
-                {showModelMenu && (
-                  <div className="chip-dropdown-menu" onClick={e => e.stopPropagation()}>
-                    <div className="dropdown-menu-header">Mô hình AI xử lý:</div>
-                    <button
-                      className={`dropdown-menu-item ${selectedModel === 'gemini-pro' ? 'active' : ''}`}
-                      onClick={() => { setSelectedModel('gemini-pro'); setShowModelMenu(false); }}
-                    >
-                      <Sparkles size={14} className="item-ico pro" />
-                      <div className="item-text">
-                        <strong>Gemini 2.5 Pro</strong>
-                        <small>Khuyên dùng · Context 2M tokens</small>
-                      </div>
-                      {selectedModel === 'gemini-pro' && <Check size={14} className="item-check" />}
-                    </button>
-                    <button
-                      className={`dropdown-menu-item ${selectedModel === 'gemini-flash' ? 'active' : ''}`}
-                      onClick={() => { setSelectedModel('gemini-flash'); setShowModelMenu(false); }}
-                    >
-                      <Zap size={14} className="item-ico flash" />
-                      <div className="item-text">
-                        <strong>Gemini 2.5 Flash</strong>
-                        <small>Siêu tốc 1-2s · Câu hỏi ngắn</small>
-                      </div>
-                      {selectedModel === 'gemini-flash' && <Check size={14} className="item-check" />}
-                    </button>
-                    <button
-                      className={`dropdown-menu-item ${selectedModel === 'gemini-thinking' ? 'active' : ''}`}
-                      onClick={() => { setSelectedModel('gemini-thinking'); setShowModelMenu(false); }}
-                    >
-                      <Brain size={14} className="item-ico think" />
-                      <div className="item-text">
-                        <strong>Gemini Thinking</strong>
-                        <small>Tư duy từng bước · Logic khó</small>
-                      </div>
-                      {selectedModel === 'gemini-thinking' && <Check size={14} className="item-check" />}
-                    </button>
-                    <button
-                      className={`dropdown-menu-item ${selectedModel === 'auto' ? 'active' : ''}`}
-                      onClick={() => { setSelectedModel('auto'); setShowModelMenu(false); }}
-                    >
-                      <Globe2 size={14} className="item-ico auto" />
-                      <div className="item-text">
-                        <strong>Tự động (Theo Web)</strong>
-                        <small>Theo tab gemini.google.com</small>
-                      </div>
-                      {selectedModel === 'auto' && <Check size={14} className="item-check" />}
-                    </button>
-                    <div className="dropdown-menu-footer">
-                      <button
-                        className="dropdown-guide-link"
-                        onClick={() => {
-                          setShowModelMenu(false);
-                          setOnboardingTab('modes-models');
-                          setOnboardingOpen(true);
-                        }}
-                      >
-                        <HelpCircle size={12} /> Hướng dẫn đổi model trên web ↗
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Analysis Mode Selector Chip with Dropdown */}
-              <div className="chip-dropdown-wrapper">
-                <button
-                  className="mode-chip-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowModeMenu(prev => !prev);
-                    setShowModelMenu(false);
-                  }}
-                  title="Bấm để đổi chế độ phân tích"
-                >
-                  <Layers3 size={13} className="chip-ico" />
-                  <span className="chip-text">
-                    {analysisMode === 'vibe-code' ? '⚡ Vibe Coding'
-                      : analysisMode === 'general' ? 'Tổng quan'
-                      : analysisMode === 'bug-audit' ? 'Rà soát Bug'
-                      : analysisMode === 'refactor' ? 'Tối ưu code'
-                      : 'Viết tài liệu'}
-                  </span>
-                  <ChevronDown size={11} className="chip-chevron" />
-                </button>
-
-                {showModeMenu && (
-                  <div className="chip-dropdown-menu" onClick={e => e.stopPropagation()}>
-                    <div className="dropdown-menu-header">Chế độ phân tích:</div>
-                    <button
-                      className={`dropdown-menu-item ${analysisMode === 'vibe-code' ? 'active' : ''}`}
-                      onClick={() => { setAnalysisMode('vibe-code'); setShowModeMenu(false); }}
-                    >
-                      <Zap size={14} className="item-ico vibe" />
-                      <div className="item-text">
-                        <strong>⚡ Vibe Coding (Ghi file trực tiếp)</strong>
-                        <small>Xuất code kèm nút 1-click Apply vào dự án</small>
-                      </div>
-                      {analysisMode === 'vibe-code' && <Check size={14} className="item-check" />}
-                    </button>
-                    <button
-                      className={`dropdown-menu-item ${analysisMode === 'general' ? 'active' : ''}`}
-                      onClick={() => { setAnalysisMode('general'); setShowModeMenu(false); }}
-                    >
-                      <Layers3 size={14} className="item-ico general" />
-                      <div className="item-text">
-                        <strong>Tổng quan &amp; Kiến trúc</strong>
-                        <small>Luồng dữ liệu, hiểu toàn diện</small>
-                      </div>
-                      {analysisMode === 'general' && <Check size={14} className="item-check" />}
-                    </button>
-                    <button
-                      className={`dropdown-menu-item ${analysisMode === 'bug-audit' ? 'active' : ''}`}
-                      onClick={() => { setAnalysisMode('bug-audit'); setShowModeMenu(false); }}
-                    >
-                      <ShieldAlert size={14} className="item-ico bug" />
-                      <div className="item-text">
-                        <strong>Rà soát Bug &amp; Bảo mật</strong>
-                        <small>Lỗ hổng, bug ngầm, leak RAM</small>
-                      </div>
-                      {analysisMode === 'bug-audit' && <Check size={14} className="item-check" />}
-                    </button>
-                    <button
-                      className={`dropdown-menu-item ${analysisMode === 'refactor' ? 'active' : ''}`}
-                      onClick={() => { setAnalysisMode('refactor'); setShowModeMenu(false); }}
-                    >
-                      <Wrench size={14} className="item-ico refactor" />
-                      <div className="item-text">
-                        <strong>Tối ưu &amp; Tái cấu trúc</strong>
-                        <small>Clean code, modular, performance</small>
-                      </div>
-                      {analysisMode === 'refactor' && <Check size={14} className="item-check" />}
-                    </button>
-                    <button
-                      className={`dropdown-menu-item ${analysisMode === 'docs' ? 'active' : ''}`}
-                      onClick={() => { setAnalysisMode('docs'); setShowModeMenu(false); }}
-                    >
-                      <FileText size={14} className="item-ico docs" />
-                      <div className="item-text">
-                        <strong>Soạn thảo Tài liệu</strong>
-                        <small>User manual, Swagger, HD cài đặt</small>
-                      </div>
-                      {analysisMode === 'docs' && <Check size={14} className="item-check" />}
-                    </button>
-                    <div className="dropdown-menu-footer">
-                      <button
-                        className="dropdown-guide-link"
-                        onClick={() => {
-                          setShowModeMenu(false);
-                          setOnboardingTab('modes-models');
-                          setOnboardingOpen(true);
-                        }}
-                      >
-                        <HelpCircle size={12} /> Hướng dẫn các chế độ ↗
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Guide help icon */}
+            <div className="chat-session-nav">
               <button
-                className="guide-help-icon-btn"
-                onClick={() => {
-                  setOnboardingTab('modes-models');
-                  setOnboardingOpen(true);
-                }}
-                title="Bấm để mở hướng dẫn Đổi chế độ & Model"
+                type="button"
+                className="new-chat-btn"
+                onClick={handleNewChat}
+                title="Bắt đầu cuộc trò chuyện mới (Ctrl+N)"
               >
-                <HelpCircle size={14} />
+                <Plus size={14} />
+                <span>Cuộc trò chuyện mới</span>
+              </button>
+
+              <button
+                type="button"
+                className="history-toggle-btn"
+                onClick={() => setHistoryDrawerOpen(true)}
+                title="Mở lịch sử trò chuyện (Ctrl+H)"
+              >
+                <History size={14} />
+                <span>Lịch sử</span>
+                {sessions.length > 0 && <span className="history-badge">{sessions.length}</span>}
               </button>
             </div>
           </div>
 
-          <div className="chat-scroll">
-            {messages.length === 0 ? (
-              <div className="welcome">
-                <div className="hero-glyph">
-                  <BrainCircuit size={40} strokeWidth={1.5} />
-                  <span className="glow-dot" />
-                </div>
-                <div className="eyebrow">
-                  <span className="eyebrow-dot" /> KHÔNG GIAN LÀM VIỆC AI MÃ NGUỒN CỦA BẠN
-                </div>
-                <h2>Hiểu trọn vẹn dự án.<br /><em>Cùng sức mạnh Gemini.</em></h2>
-                <p>
-                  Đặt bất kỳ câu hỏi nào về kiến trúc, ý nghĩa code hay cách chạy app. Studio sẽ tự động lọc các file liên quan nhất làm ngữ cảnh — hoàn toàn miễn phí & bảo mật.
-                </p>
-
-                {!workspace ? (
-                  <div className="welcome-cta">
-                    <button className="primary-button" onClick={chooseWorkspace}>
-                      <FolderOpen size={16} /> Chọn thư mục dự án để bắt đầu <ArrowRight size={16} />
-                    </button>
-                    <button className="outline-button" onClick={() => setOnboardingOpen(true)}>
-                      <BookOpen size={15} /> Xem hướng dẫn cho người mới
-                    </button>
+          <div className={`chat-scroll ${agentMode ? 'is-agent' : ''}`}>
+            {agentMode ? (
+              <div className="transcript-col">
+                <AgentPanel
+                  key={`transcript-${activeAgentId}`}
+                  layout="transcript"
+                  hidePlan={rightInspectorOpen && inspectorTab === 'agent'}
+                  sessionId={activeAgentId}
+                  connected={connected}
+                  workspaceOpen={!!workspace}
+                  onToast={inform}
+                  onFilesChanged={refreshWorkspace}
+                  onOpenFileInStudio={(rel: string, line?: number) => void openFileAtLine(rel, line)}
+                />
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="welcome welcome-plain">
+                <div className="wp-hello"><AmeeLogo size={36} className="wp-logo" /><span>{greeting()}</span></div>
+                <h2 className="wp-title">{workspace ? workspace.name : 'Chưa mở dự án'}</h2>
+                <dl className="wp-status">
+                  <div>
+                    <dt>Dự án</dt>
+                    <dd>
+                      {workspace ? <>{files.length} file đã lập chỉ mục · <span className="wp-path">{workspace.root}</span></> : 'Chọn thư mục mã nguồn để bắt đầu.'}
+                      <button type="button" className="wp-link" onClick={chooseWorkspace}>{workspace ? 'Đổi' : 'Chọn thư mục'}</button>
+                    </dd>
                   </div>
-                ) : (
-                  <div className="ready-banner">
-                    <CheckCircle2 size={16} /> Dự án <strong>{workspace.name}</strong> đã sẵn sàng ({workspace.files.length} files)
+                  <div>
+                    <dt>Gemini Web</dt>
+                    <dd>
+                      {connected ? <>Đã kết nối · {effectiveModelDisplay}{modelState.thinkingCurrent ? ` · ${modelState.thinkingCurrent}` : ''}</> : 'Chưa kết nối extension · đang ở chế độ copy/paste'}
+                      <button type="button" className="wp-link" onClick={() => (connected ? handleScanModels() : openInspectorTab('bridge'))}>{connected ? 'Quét model' : 'Kết nối'}</button>
+                    </dd>
                   </div>
-                )}
-
-                {/* Categorized Prompts */}
-                <div className="suggestion-section">
-                  <div className="suggestion-title">Gợi ý câu hỏi phổ biến:</div>
-                  <div className="suggestion-grid">
-                    <button
-                      data-prompt="Hãy giải thích tổng quan dự án này làm gì, giải quyết bài toán nào và dành cho ai bằng ngôn ngữ dễ hiểu nhất."
-                      onClick={handleSuggested}
-                    >
-                      <BookOpenText size={18} />
-                      <strong>Dự án này làm gì?</strong>
-                      <span>Giải thích chức năng và đối tượng sử dụng</span>
-                      <ArrowRight size={15} />
-                    </button>
-                    <button
-                      data-prompt="Hãy hướng dẫn tôi cách cài đặt và chạy thử dự án này trên máy tính Windows từng bước một."
-                      onClick={handleSuggested}
-                    >
-                      <TerminalSquare size={18} />
-                      <strong>Cách chạy thử app</strong>
-                      <span>Hướng dẫn cài đặt từ A đến Z cho người mới</span>
-                      <ArrowRight size={15} />
-                    </button>
-                    <button
-                      data-prompt="Phân tích các rủi ro, lỗi tiềm ẩn, vấn đề bảo mật và các điểm chưa tối ưu trong project này. Đưa ra giải pháp khắc phục cụ thể."
-                      onClick={handleSuggested}
-                    >
-                      <Activity size={18} />
-                      <strong>Tìm lỗi & Review code</strong>
-                      <span>Phát hiện lỗ hổng và đề xuất cải tiến</span>
-                      <ArrowRight size={15} />
-                    </button>
+                  <div>
+                    <dt>CLI</dt>
+                    <dd>
+                      Codex / Antigravity chạy thẳng trong thư mục dự án
+                      <button type="button" className="wp-link" disabled={!workspace} onClick={() => setCliMode(true)}>Mở phiên CLI</button>
+                    </dd>
                   </div>
+                </dl>
+                <div className="wp-prompts">
+                  <div className="wp-label">Thử hỏi</div>
+                  <button type="button" data-prompt="Hãy giải thích tổng quan dự án này làm gì, kiến trúc chính gồm các thành phần nào và luồng hoạt động ra sao." onClick={handleSuggested}>Dự án này làm gì và được tổ chức ra sao?</button>
+                  <button type="button" data-prompt="Hãy hướng dẫn tôi cách cài đặt môi trường và các lệnh chạy thử, kiểm thử dự án này từng bước." onClick={handleSuggested}>Cài đặt, chạy và test dự án thế nào?</button>
+                  <button type="button" data-prompt="Phân tích các lỗi tiềm ẩn, rủi ro bảo mật và các điểm chưa tối ưu trong project này kèm giải pháp khắc phục cụ thể." onClick={handleSuggested}>Có lỗi tiềm ẩn hay chỗ nào cần sửa?</button>
                 </div>
 
-                {/* Recent Conversations (Antigravity Style) */}
+                {/* Recent Conversations */}
                 {recentSessions.length > 0 && (
                   <div className="recent-sessions-block">
                     <div className="recent-sessions-header">
                       <div className="recent-sessions-title">
                         <History size={14} />
-                        <span>Cuộc trò chuyện gần đây</span>
+                        <span>Tiếp tục trò chuyện gần đây</span>
                       </div>
                       <button className="view-all-history-btn" onClick={() => setHistoryDrawerOpen(true)}>
                         Xem tất cả ({sessions.length}) →
@@ -1284,7 +1946,7 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
                             key={sess.id}
                             className="recent-session-card"
                             onClick={() => handleSelectSession(sess.id)}
-                            title="Bấm để tiếp tục cuộc trò chuyện này"
+                            title="Bấm để mở lại cuộc trò chuyện này"
                           >
                             <div className="recent-card-top">
                               <div className="recent-card-icon">
@@ -1293,16 +1955,14 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
                               <strong className="recent-card-title">{sess.title}</strong>
                             </div>
                             <p className="recent-card-snippet">
-                              {snippet.slice(0, 90)}{snippet.length > 90 ? '…' : ''}
+                              {snippet.slice(0, 96)}{snippet.length > 96 ? '…' : ''}
                             </p>
                             <div className="recent-card-footer">
                               <span className="recent-card-time">
                                 <Clock size={11} />
                                 {formatRelativeTime(sess.updatedAt || sess.createdAt)}
                               </span>
-                              <span className="recent-card-count">
-                                {sess.messages.length} tin
-                              </span>
+                              <span className="recent-card-count">{sess.messages.length} tin</span>
                               {sess.workspaceName && (
                                 <span className="recent-card-ws" title={sess.workspaceRoot}>
                                   <Folder size={11} /> {sess.workspaceName}
@@ -1321,30 +1981,103 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
                 {messages.map(msg => (
                   <article className={'message ' + msg.role} key={msg.id}>
                     <div className="message-avatar">
-                      {msg.role === 'user' ? <span>BẠN</span> : <Sparkles size={17} />}
+                      {msg.role === 'user' ? <span>BẠN</span> : <Sparkles size={16} />}
                     </div>
                     <div className="message-body">
                       <div className="message-label">
-                        {msg.role === 'user' ? 'Bạn' : 'Gemini Web'}
+                        <span className="message-author">{msg.role === 'user' ? 'Bạn' : 'Gemini'}</span>
+                        {msg.timestamp && (
+                          <span className="message-time">{formatRelativeTime(msg.timestamp)}</span>
+                        )}
                         {msg.status && (
                           <span className={'message-status ' + msg.status}>
-                            {msg.status === 'final' ? <Check size={12} /> : <LoaderCircle size={12} className="spin" />}
+                            {msg.status === 'final' ? <Check size={12} />
+                              : isInFlightStatus(msg.status) ? <LoaderCircle size={12} className="spin" />
+                              : null}
                             {statusText(msg.status)}
                           </span>
                         )}
+                        {msg.role === 'assistant' && msg.durationMs !== undefined && (
+                          <span
+                            className="message-timing"
+                            title={`Gemini trả lời trong ${formatDuration(msg.durationMs)}${msg.firstTokenMs !== undefined ? ` · chữ đầu tiên sau ${formatDuration(msg.firstTokenMs)}` : ''} (tính từ lúc gửi)`}
+                          >
+                            <Timer size={11} /> {formatDuration(msg.durationMs)}
+                          </span>
+                        )}
+                        {!isInFlightStatus(msg.status) && msg.role === 'user' && !inFlightChatMsg && (
+                          <button
+                            type="button"
+                            className="msg-action-btn"
+                            onClick={() => startEditMessage(msg)}
+                            disabled={busy}
+                            title="Sửa câu hỏi này rồi gửi lại (các tin nhắn sau nó sẽ được thay thế)"
+                          >
+                            <Pencil size={11} /> Sửa
+                          </button>
+                        )}
+                        {msg.role === 'assistant' && msg.jobId && !isInFlightStatus(msg.status) && msg.status !== 'manual' && !inFlightChatMsg && (
+                          <button
+                            type="button"
+                            className="msg-action-btn"
+                            onClick={() => regenerateFrom(msg.id)}
+                            disabled={busy || !connected}
+                            title={connected ? 'Hỏi lại Gemini câu này để có câu trả lời mới' : 'Cần kết nối extension để tạo lại'}
+                          >
+                            <RotateCcw size={11} /> Tạo lại
+                          </button>
+                        )}
+                        {msg.jobId && isInFlightStatus(msg.status) && (
+                          <button
+                            type="button"
+                            className="msg-cancel-btn"
+                            onClick={() => void handleCancelChatJob(msg.jobId)}
+                            title="Huỷ yêu cầu đang gửi"
+                          >
+                            <Square size={10} /> Dừng
+                          </button>
+                        )}
                       </div>
 
-                      {/* Professional Markdown & Code Block Viewer */}
                       <div className="message-text">
-                        <MarkdownRenderer content={msg.text} activeFile={activeFile} availableFiles={files} onFileWritten={handleFileWritten} />
+                        {msg.role === 'user' ? (
+                          <>
+                            {msg.tool && GEMINI_TOOLS[msg.tool] && (
+                              <span className="msg-tool" title="Công cụ Gemini đã bật khi gửi">{GEMINI_TOOLS[msg.tool].icon}<span>{GEMINI_TOOLS[msg.tool].chip}</span></span>
+                            )}
+                            {msg.text}
+                            {msg.attachments && msg.attachments.length > 0 && (
+                              <span className="msg-atts">
+                                {msg.attachments.map((a, i) => (
+                                  <span key={i} className="msg-att" title={`${a.name} · ${a.kind === 'image' ? 'ảnh' : 'văn bản'}`}>
+                                    {a.kind === 'image' ? <ImageIcon size={11} /> : <FileText size={11} />}<span>{a.name}</span>
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {msg.text && (
+                              <MarkdownRenderer
+                                content={msg.text}
+                                activeFile={activeFile}
+                                availableFiles={files}
+                                allowApply
+                                onProposeWrite={handleProposeWriteFromChat}
+                                onOpenFile={p => void openFileAtLine(p)}
+                              />
+                            )}
+                            <ReceivedFiles files={msg.files} fileErrors={msg.fileErrors} onNotice={inform} />
+                          </>
+                        )}
                       </div>
 
-                      {/* Manual Action Card when offline or error */}
                       {(msg.status === 'manual' || msg.status === 'error') && (
                         <div className="manual-action-card">
                           <div className="manual-card-header">
-                            <Lightbulb size={16} />
-                            <strong>{msg.status === 'error' ? 'Không gửi tự động được? 3 bước thao tác ngay:' : '3 bước lấy kết quả nhanh:'}</strong>
+                            <Lightbulb size={15} />
+                            <strong>{msg.status === 'error' ? 'Không gửi tự động được? 3 bước dự phòng:' : '3 bước lấy kết quả thủ công:'}</strong>
                           </div>
                           <div className="manual-card-actions">
                             <button className="primary-button compact" onClick={() => copyPrepared(msg.preparedPrompt)}>
@@ -1360,12 +2093,8 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
                         </div>
                       )}
 
-                      {/* Files included in context */}
                       {msg.included && msg.included.length > 0 && (
-                        <div className="context-chips">
-                          <Layers3 size={13} />
-                          <span>Ngữ cảnh: <strong>{msg.included.length} file</strong> ({msg.included.slice(0, 3).join(', ')}{msg.included.length > 3 ? '...' : ''})</span>
-                        </div>
+                        <ContextFilesBar files={msg.included} onOpenFile={p => void openFileAtLine(p)} />
                       )}
                     </div>
                   </article>
@@ -1375,258 +2104,611 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
             )}
           </div>
 
-          {/* Composer Input Area */}
+          {/* Unified Scientific Composer */}
           <div className="composer-area">
-            {prepared && (
-              <div className="context-badge">
-                <div>
-                  <CheckCircle2 size={14} /> Ngữ cảnh sẵn sàng: <strong>{prepared.included.length} files</strong> · {(prepared.characters / 1000).toFixed(1)}k ký tự
+            <div className={`composer ${agentMode ? 'is-agent-mode' : ''} ${composerDrag ? 'is-dragging' : ''}`} {...composerDropProps}>
+              <DropOverlay show={composerDrag} />
+              {/* Top Strip inside Composer: Pinned File & Prepared Context */}
+              {editingFromId && (
+                <div className="composer-context-strip editing">
+                  <div className="composer-pin-chip editing-chip">
+                    <Pencil size={12} />
+                    <span>Đang sửa câu hỏi · gửi sẽ thay các tin nhắn từ câu đó trở đi</span>
+                    <button
+                      type="button"
+                      className="pin-remove-btn"
+                      onClick={() => { setEditingFromId(null); setQuestion(''); }}
+                      title="Huỷ sửa (Esc)"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
                 </div>
-                <button onClick={() => copyPrepared()}>
-                  <Copy size={13} /> Copy prompt đã tạo
-                </button>
-              </div>
-            )}
+              )}
+              {pinnedMentions.length > 0 && (
+                <div className="composer-context-strip mentions">
+                  {pinnedMentions.map(p => (
+                    <div className="composer-pin-chip mention-chip" key={p} title={`Luôn gửi kèm ${p} trong ngữ cảnh`}>
+                      <AtSign size={12} />
+                      <button type="button" className="pin-file-link" onClick={() => void openFileAtLine(p)}>{p}</button>
+                      <button type="button" className="pin-remove-btn" onClick={() => unpinMention(p)} title="Bỏ ghim file này">
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {(!agentMode && (activeFile || prepared)) && (
+                <div className="composer-context-strip">
+                  {activeFile && (
+                    <div className="composer-pin-chip">
+                      <Pin size={12} />
+                      <span>Ưu tiên file:</span>
+                      <button type="button" className="pin-file-link" onClick={() => openInspectorTab('preview')}>
+                        {activeFile}
+                      </button>
+                      <button
+                        type="button"
+                        className="pin-remove-btn"
+                        onClick={() => { if (confirmDiscardUnsaved()) { setActiveFile(''); setFileContent(''); setEditorContent(''); } }}
+                        title="Bỏ ghim ưu tiên file này"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  )}
+                  {prepared && (
+                    <div className="composer-prepared-chip">
+                      <CheckCircle2 size={12} />
+                      <span>Đã gom <b>{prepared.included.length} file</b> ({(prepared.characters / 1000).toFixed(1)}k ký tự)</span>
+                      <button type="button" onClick={() => copyPrepared()}>
+                        <Copy size={11} /> Copy
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
-            <div className="composer">
+              {mention && mentionResults.length > 0 && (
+                <div className="mention-popup" role="listbox" aria-label="Chọn file để ghim">
+                  <div className="mention-popup-header">
+                    <AtSign size={12} /> Ghim file vào ngữ cảnh <small>↑↓ chọn · Enter/Tab ghim · Esc đóng</small>
+                  </div>
+                  {mentionResults.map((p, i) => {
+                    const slash = p.lastIndexOf('/');
+                    return (
+                      <button
+                        type="button"
+                        key={p}
+                        role="option"
+                        aria-selected={i === mentionIndex}
+                        className={`mention-item ${i === mentionIndex ? 'active' : ''}`}
+                        onMouseDown={e => { e.preventDefault(); pickMention(p); }}
+                        onMouseEnter={() => setMentionIndex(i)}
+                      >
+                        <FileCode2 size={13} />
+                        <span className="mention-name">{p.slice(slash + 1)}</span>
+                        {slash > 0 && <span className="mention-dir">{p.slice(0, slash)}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {!agentMode && geminiTool && (
+                <div className="composer-tool-row">
+                  <GeminiToolChip tool={geminiTool} onClear={() => setGeminiTool('')} />
+                  {!connection.connected && <span className="composer-note">Extension chưa kết nối: công cụ chỉ dùng được khi gửi qua Gemini Web.</span>}
+                </div>
+              )}
+              <AttachmentStrip
+                files={composerFiles}
+                onRemove={removeComposerFile}
+                note={!agentMode && !connection.connected && composerFiles.some(f => f.kind === 'image') ? 'Extension chưa kết nối: ảnh chưa gửi được.' : undefined}
+              />
+              {mention && mentionResults.length === 0 && (
+                <div className="mention-popup empty">Không có file nào khớp “{mention.query}”</div>
+              )}
               <textarea
                 ref={textAreaRef}
-                placeholder={workspace ? 'Hỏi Gemini bất cứ điều gì về dự án của bạn (ví dụ: giải thích luồng hoạt động, tìm lỗi...)' : 'Vui lòng mở thư mục dự án trước để bắt đầu...'}
+                placeholder={
+                  !workspace
+                    ? 'Hãy mở một thư mục dự án ở góc trên bên trái để bắt đầu…'
+                    : agentMode
+                    ? `Giao mục tiêu cho Agent (${effectiveModelDisplay}) — tự đọc code, lập kế hoạch, đề xuất Diff & chạy kiểm tra…`
+                    : `Hỏi Gemini (${effectiveModelDisplay}) về kiến trúc, lỗi, hoặc yêu cầu viết code cho dự án…`
+                }
                 disabled={!workspace || busy}
                 value={question}
                 onChange={handleQuestionChange}
                 onKeyDown={handleComposerKey}
+                onPaste={onComposerPaste}
+                onClick={e => refreshMention(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
+                onBlur={() => setMention(null)}
                 rows={3}
                 aria-label="Câu hỏi cho Gemini"
               />
+
               <div className="composer-actions">
                 <div className="composer-hints">
-                  <span><Layers3 size={12} /> Tự động gom code</span>
-                  <span><LockKeyhole size={12} /> Chỉ đọc (Read-only)</span>
-                  {!connected && <span className="offline-hint"><Globe2 size={12} /> Chế độ thủ công sẵn sàng</span>}
+                  {/* Primary Mode Switch: Chat vs Agent */}
+                  <div className="mode-seg" role="group" aria-label="Chế độ làm việc">
+                    <button
+                      type="button"
+                      className={!agentMode ? 'on' : ''}
+                      onClick={() => setAgentMode(false)}
+                      title="Chat: Hỏi đáp chỉ đọc với ngữ cảnh BM25 tự động (Ctrl+Shift+A)"
+                    >
+                      <LockKeyhole size={12} />
+                      <span>Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={agentMode ? 'on agent' : ''}
+                      onClick={() => setAgentMode(true)}
+                      title="Agent: Tự chủ đọc file, lập kế hoạch, sửa file kèm Diff & chạy lệnh có duyệt (Ctrl+Shift+A)"
+                    >
+                      <Bot size={13} />
+                      <span>Agent</span>
+                    </button>
+                  </div>
+
+                  {/* Secondary Contextual Controls */}
+                  {!agentMode ? (
+                    <div className="chip-dropdown-wrapper">
+                      <button
+                        type="button"
+                        className="lens-chip-btn"
+                        onClick={e => {
+                          e.stopPropagation();
+                          setShowModeMenu(prev => !prev);
+                        }}
+                        title="Chọn góc nhìn phân tích chuyên biệt cho chế độ Chat"
+                      >
+                        {modeIcon(analysisMode)}
+                        <span>{currentAnalysisDef.shortLabel}</span>
+                        <ChevronDown size={11} />
+                      </button>
+
+                      {showModeMenu && (
+                        <div className="chip-dropdown-menu composer-menu-up" onClick={e => e.stopPropagation()}>
+                          <div className="dropdown-menu-header">Góc nhìn phân tích (Chế độ Chat)</div>
+                          {ANALYSIS_MODES.map(m => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              className={`dropdown-menu-item ${analysisMode === m.id ? 'active' : ''}`}
+                              onClick={() => { setAnalysisMode(m.id); setShowModeMenu(false); }}
+                            >
+                              {modeIcon(m.id)}
+                              <div className="item-text">
+                                <strong>{m.label}</strong>
+                                <small>{m.desc}</small>
+                              </div>
+                              {analysisMode === m.id && <Check size={14} className="item-check" />}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <label
+                        className="auto-edit"
+                        title="Khi bật, các thao tác tạo/sửa/xoá file của Agent được tự áp dụng (có lưu checkpoint hoàn tác)."
+                      >
+                        <input
+                          type="checkbox"
+                          checked={agentAuto}
+                          onChange={e => { setAgentAuto(e.target.checked); void window.studio.agentFor(activeAgentId).setPolicy({ autoEdits: e.target.checked }); }}
+                        />
+                        <span>Tự ghi file</span>
+                      </label>
+                      <label
+                        className={`auto-edit ${agentFullAuto ? 'is-danger' : ''}`}
+                        title="Toàn quyền: Agent tự chạy lệnh terminal (run_command, tiến trình nền) mà không hỏi. Lệnh phá huỷ (xoá ngoài dự án, format, ép push…) vẫn luôn hỏi. Commit git và xem trước web vẫn cần duyệt."
+                      >
+                        <input
+                          type="checkbox"
+                          checked={agentFullAuto}
+                          onChange={e => { setAgentFullAuto(e.target.checked); void window.studio.agentFor(activeAgentId).setPolicy({ autoExec: e.target.checked }); }}
+                        />
+                        <span>Tự chạy lệnh</span>
+                      </label>
+                    </>
+                  )}
                 </div>
+
                 <div className="composer-buttons">
+                  {agentMode ? (
+                    <AttachButton
+                      disabled={!workspace || busy}
+                      count={composerFiles.length}
+                      onPick={list => void addComposerFiles(list)}
+                      title="Đính kèm ảnh chụp lỗi hoặc tệp văn bản cho Agent (dán Ctrl+V / kéo thả cũng được)"
+                    />
+                  ) : (
+                    <GeminiToolsMenu
+                      tool={geminiTool}
+                      onTool={setGeminiTool}
+                      personal={personalIntel}
+                      onPersonal={setPersonalIntel}
+                      onPickFiles={list => void addComposerFiles(list)}
+                      onUploadSource={(src: UploadSource) => {
+                        const api = window.studio.uploadSource;
+                        if (!api) { inform('Bản Amee này chưa hỗ trợ mở bộ chọn trong tab Gemini.'); return; }
+                        void api(src).then(r => { if (!r.ok) inform(r.error || 'Không mở được bộ chọn tệp.'); else inform('Đang mở bộ chọn trong tab Gemini…'); }).catch(err => inform(normalizedError(err)));
+                      }}
+                      connected={connection.connected}
+                      disabled={!workspace || busy}
+                    />
+                  )}
+                  {agentMode && agentCtx && agentCtx.context.chatIndex > 0 && (
+                    <ContextIndicator
+                      context={agentCtx.context}
+                      canRotate={agentCtx.status !== 'running' && agentCtx.status !== 'waiting_approval'}
+                      onRotate={() => { void window.studio.agentFor(activeAgentId).rotateNext().then(st => setAgentCtx({ context: st.context, status: st.status })).catch(() => undefined); }}
+                    />
+                  )}
+                  <ComposerModelPicker
+                    connected={connected}
+                    modelState={modelState}
+                    onSelectModel={id => handleSelectModel(id as ModelOption)}
+                    onSelectThinking={handleSelectThinking}
+                    onScan={handleScanModels}
+                  />
+                  {!agentMode && (
+                    <button
+                      type="button"
+                      className="toolbar-action subtle icon-only"
+                      onClick={openManual}
+                      title="Dán câu trả lời thủ công từ Gemini Web"
+                      aria-label="Dán câu trả lời thủ công"
+                    >
+                      <ClipboardCopy size={14} />
+                    </button>
+                  )}
+
+                  {!agentMode && (
+                    <button
+                      type="button"
+                      className="toolbar-action subtle icon-only"
+                      onClick={prepareDraft}
+                      disabled={!workspace || !question.trim() || busy}
+                      title="Soạn prompt kèm ngữ cảnh các file liên quan và copy vào clipboard"
+                      aria-label="Soạn context"
+                    >
+                      <WandSparkles size={14} />
+                    </button>
+                  )}
+
+                  {inFlightChatMsg && !agentMode && (
+                    <button
+                      type="button"
+                      className="toolbar-action danger"
+                      onClick={() => void handleCancelChatJob(inFlightChatMsg.jobId)}
+                      title="Huỷ câu hỏi đang chờ phản hồi"
+                    >
+                      <Square size={12} />
+                      <span>Dừng</span>
+                    </button>
+                  )}
+
+                  {agentMode && activeAgentWorking && (
+                    <button
+                      type="button"
+                      className="toolbar-action danger"
+                      onClick={() => { void window.studio.agentFor(activeAgentId).cancel().catch(err => setError(normalizedError(err))); }}
+                      title="Dừng Agent đang chạy"
+                    >
+                      <Square size={12} />
+                      <span>Dừng</span>
+                    </button>
+                  )}
                   <button
-                    className="toolbar-action"
-                    onClick={prepareDraft}
+                    type="button"
+                    className={`send-button-pill ${agentMode ? 'agent' : ''}`}
+                    onClick={() => void sendMessage()}
                     disabled={!workspace || !question.trim() || busy}
-                    title="Tạo context từ các file liên quan mà không gửi ngay"
+                    aria-label={agentMode ? 'Giao việc cho Agent' : 'Gửi câu hỏi'}
+                    title={agentMode ? 'Giao việc cho Agent (Enter)' : 'Gửi câu hỏi (Enter)'}
                   >
-                    <WandSparkles size={14} /> Soạn context
-                  </button>
-                  <button
-                    className="send-button"
-                    onClick={() => sendMessage()}
-                    disabled={!workspace || !question.trim() || busy}
-                    aria-label="Gửi câu hỏi"
-                    title="Gửi câu hỏi (Enter)"
-                  >
-                    {busy ? <LoaderCircle size={17} className="spin" /> : <ArrowUp size={18} />}
+                    {busy ? <LoaderCircle size={15} className="spin" /> : <ArrowUp size={15} />}
+                    <span>{agentMode ? 'Giao Agent' : 'Gửi'}</span>
                   </button>
                 </div>
               </div>
             </div>
 
             <div className="composer-note">
-              <span>Enter để gửi · Shift+Enter để xuống dòng</span>
-              <button onClick={openManual} title="Nhập câu trả lời từ Gemini Web nếu gửi thủ công">
-                <ClipboardCopy size={13} /> Dán câu trả lời thủ công
-              </button>
+              <span>Enter gửi · Shift+Enter xuống dòng · @ ghim file · Ctrl+K tìm mã · Ctrl+B cây thư mục · Ctrl+J Inspector</span>
+              <span className="composer-model-hint">
+                Model: <b>{effectiveModelDisplay}</b> {connected && modelState.current ? '(đồng bộ Web)' : ''}
+              </span>
             </div>
           </div>
+          </>)}
         </main>
 
-        {/* Right Sidebar: Inspector (Code Preview & Bridge Tab) */}
-        <aside className="inspector">
-          <div className="inspector-top">
-            <div className="inspector-caption">
-              <PanelRight size={16} /> INSPECTOR
+        {/* Right Sidebar: 4-Tab Scientific Inspector */}
+        {rightInspectorOpen && (
+          <aside className="inspector" aria-label="Bảng công cụ chi tiết">
+            <div className="inspector-top">
+              <div className="inspector-tabs" role="tablist" aria-label="Tab Inspector">
+                <button
+                  role="tab"
+                  aria-selected={inspectorTab === 'preview'}
+                  className={inspectorTab === 'preview' ? 'selected' : ''}
+                  onClick={() => setInspectorTab('preview')}
+                  title="Xem & chỉnh sửa file mã nguồn (Ctrl+1)"
+                >
+                  <FileCode2 size={13} />
+                  <span>Mã nguồn</span>
+                  {hasUnsavedChanges && <span className="tiny-dot-amber" />}
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={inspectorTab === 'agent'}
+                  className={inspectorTab === 'agent' ? 'selected' : ''}
+                  onClick={() => setInspectorTab('agent')}
+                  title="Agent tự chủ, duyệt Diff, Git, Terminal, Xem trước (Ctrl+2)"
+                >
+                  <Bot size={13} />
+                  <span>Agent</span>
+                  {agentPendingCount > 0 ? (
+                    <span className="tab-badge-amber" title={`${agentPendingCount} thao tác đang chờ bạn duyệt`}>{agentPendingCount}</span>
+                  ) : agentRunning ? (
+                    <span className="tiny-dot-cyan" title="Agent đang làm việc" />
+                  ) : null}
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={inspectorTab === 'bridge'}
+                  className={inspectorTab === 'bridge' ? 'selected' : ''}
+                  onClick={() => setInspectorTab('bridge')}
+                  title="Kết nối Extension & Đồng bộ Model Gemini Web (Ctrl+3)"
+                >
+                  <PlugZap size={13} />
+                  <span>Kết nối</span>
+                  {connected && <span className="tiny-dot-green" />}
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={inspectorTab === 'settings'}
+                  className={inspectorTab === 'settings' ? 'selected' : ''}
+                  onClick={() => setInspectorTab('settings')}
+                  title="Cài đặt giới hạn, cổng Bridge & cập nhật (Ctrl+4)"
+                >
+                  <SlidersHorizontal size={13} />
+                  <span>Cài đặt</span>
+                </button>
+              </div>
             </div>
-            <div className="inspector-tabs">
-              <button className={inspectorTab === 'preview' ? 'selected' : ''} onClick={setPreviewTab}>Xem file</button>
-              <button className={inspectorTab === 'agent' ? 'selected' : ''} onClick={setAgentTab}>Agent</button>
-              <button className={inspectorTab === 'bridge' ? 'selected' : ''} onClick={setBridgeTab}>
-                Bridge {connected && <span className="tiny-dot-green" />}
-              </button>
-            </div>
-          </div>
 
-          {inspectorTab === 'preview' ? (
-            <div className="preview-pane">
-              {activeFile ? (
-                <>
-                  <div className="preview-path">
-                    <FileCode2 size={15} />
-                    <span title={activeFile}>{activeFile}</span>
-                    {hasUnsavedChanges && (
-                      <span className="unsaved-badge" title="Có thay đổi chưa lưu">● Chưa lưu</span>
-                    )}
-                    <div className="preview-toggle-group">
-                      {/\.(md|markdown|txt)$/i.test(activeFile) && (
+            {inspectorTab === 'preview' ? (
+              <div className="preview-pane">
+                {activeFile ? (
+                  <>
+                    <div className="preview-path">
+                      <FileCode2 size={14} />
+                      <span title={activeFile}>{activeFile}</span>
+                      {hasUnsavedChanges && (
+                        <span className="unsaved-badge" title="Có thay đổi chưa lưu">● Chưa lưu</span>
+                      )}
+                      <div className="preview-toggle-group">
+                        {/\.(md|markdown|txt)$/i.test(activeFile) && (
+                          <button
+                            className={previewMode === 'preview' ? 'active' : ''}
+                            onClick={() => setPreviewMode('preview')}
+                            title="Xem định dạng văn bản"
+                          >
+                            Đọc
+                          </button>
+                        )}
                         <button
-                          className={previewMode === 'preview' ? 'active' : ''}
-                          onClick={() => setPreviewMode('preview')}
-                          title="Xem định dạng văn bản"
+                          className={previewMode === 'code' ? 'active' : ''}
+                          onClick={() => setPreviewMode('code')}
+                          title="Xem mã nguồn có số dòng"
                         >
-                          Định dạng
+                          Mã
+                        </button>
+                        <button
+                          className={`edit-toggle-btn ${previewMode === 'edit' ? 'active' : ''}`}
+                          onClick={() => setPreviewMode('edit')}
+                          title="Chỉnh sửa trực tiếp file này (có tạo checkpoint hoàn tác)"
+                        >
+                          <Edit3 size={11} />
+                          Sửa
+                        </button>
+                      </div>
+
+                      {previewMode === 'edit' ? (
+                        <div className="preview-edit-actions">
+                          <button
+                            className="save-file-btn"
+                            disabled={!hasUnsavedChanges || isSavingFile}
+                            onClick={() => void handleSaveActiveFile()}
+                            title="Lưu thay đổi vào file (Ctrl+S)"
+                          >
+                            {isSavingFile ? <LoaderCircle size={12} className="spin" /> : <Save size={12} />}
+                            <span>Lưu</span>
+                          </button>
+                          {hasUnsavedChanges && (
+                            <button
+                              className="revert-file-btn"
+                              onClick={() => setEditorContent(fileContent)}
+                              title="Khôi phục về nội dung đang lưu trên đĩa"
+                            >
+                              <Undo size={12} />
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <button className="icon-button" aria-label="Copy nội dung file" title="Sao chép toàn bộ file này" onClick={copyFile}>
+                          <Copy size={14} />
                         </button>
                       )}
-                      <button
-                        className={previewMode === 'code' ? 'active' : ''}
-                        onClick={() => setPreviewMode('code')}
-                        title="Xem mã nguồn"
-                      >
-                        Xem
-                      </button>
-                      <button
-                        className={`edit-toggle-btn ${previewMode === 'edit' ? 'active' : ''}`}
-                        onClick={() => setPreviewMode('edit')}
-                        title="Chỉnh sửa trực tiếp file này (Vibe Coding)"
-                      >
-                        <Edit3 size={12} />
-                        Sửa file
-                      </button>
                     </div>
 
                     {previewMode === 'edit' ? (
-                      <div className="preview-edit-actions">
-                        <button
-                          className="save-file-btn"
-                          disabled={!hasUnsavedChanges || isSavingFile}
-                          onClick={() => void handleSaveActiveFile()}
-                          title="Lưu thay đổi trực tiếp vào file (Ctrl+S)"
-                        >
-                          {isSavingFile ? <LoaderCircle size={13} className="spin" /> : <Save size={13} />}
-                          <span>Lưu (Ctrl+S)</span>
-                        </button>
-                        {hasUnsavedChanges && (
-                          <button
-                            className="revert-file-btn"
-                            onClick={() => setEditorContent(fileContent)}
-                            title="Hoàn tác về bản gốc"
-                          >
-                            <Undo size={13} />
-                          </button>
-                        )}
+                      <div className="preview-editor-container">
+                        <div className="preview-editor-gutter" ref={editorGutterRef} aria-hidden="true">
+                          {Array.from({ length: editorLines }, (_, idx) => (
+                            <div key={idx}>{idx + 1}</div>
+                          ))}
+                        </div>
+                        <textarea
+                          className="preview-editor-textarea"
+                          value={editorContent}
+                          onChange={e => setEditorContent(e.target.value)}
+                          onKeyDown={handleEditorKeyDown}
+                          onScroll={handleEditorScroll}
+                          spellCheck={false}
+                          autoCapitalize="off"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          placeholder="Nhập hoặc chỉnh sửa mã nguồn trực tiếp tại đây..."
+                        />
+                      </div>
+                    ) : previewMode === 'preview' && /\.(md|markdown|txt)$/i.test(activeFile) ? (
+                      <div className="preview-markdown-container">
+                        <MarkdownRenderer
+                          content={fileContent}
+                          activeFile={activeFile}
+                          availableFiles={files}
+                          allowApply={false}
+                          onOpenFile={p => void openFileAtLine(p)}
+                        />
                       </div>
                     ) : (
-                      <button aria-label="Copy nội dung file" title="Sao chép toàn bộ file này" onClick={copyFile}>
-                        <Copy size={14} />
-                      </button>
+                      <div className="preview-code" ref={previewCodeRef} aria-label="File preview">
+                        <pre>
+                          {previewLines.map((line, index) => {
+                            const ln = index + 1;
+                            const isHit = highlightedLine === ln;
+                            return (
+                              <span
+                                key={`${activeFile}:${index}`}
+                                data-line={ln}
+                                className={`code-line${isHit ? ' highlighted' : ''}`}
+                                onClick={() => setHighlightedLine(cur => (cur === ln ? null : ln))}
+                              >
+                                <i>{ln}</i>
+                                <span>{line || ' '}</span>
+                              </span>
+                            );
+                          })}
+                        </pre>
+                      </div>
                     )}
+                  </>
+                ) : (
+                  <div className="preview-empty">
+                    <div className="preview-empty-graphic"><Code2 size={30} /></div>
+                    <strong>Chưa chọn file mã nguồn</strong>
+                    <span>Chọn bất kỳ file nào ở cây thư mục bên trái hoặc bấm vào tên file trong tin nhắn để xem và sửa trực tiếp.</span>
                   </div>
+                )}
 
-                  {previewMode === 'edit' ? (
-                    <div className="preview-editor-container">
-                      <textarea
-                        className="preview-editor-textarea"
-                        value={editorContent}
-                        onChange={e => setEditorContent(e.target.value)}
-                        onKeyDown={handleEditorKeyDown}
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        autoComplete="off"
-                        autoCorrect="off"
-                        placeholder="Nhập hoặc chỉnh sửa mã nguồn trực tiếp tại đây..."
-                      />
-                    </div>
-                  ) : previewMode === 'preview' && /\.(md|markdown|txt)$/i.test(activeFile) ? (
-                    <div className="preview-markdown-container">
-                      <MarkdownRenderer content={fileContent} activeFile={activeFile} availableFiles={files} onFileWritten={handleFileWritten} />
-                    </div>
-                  ) : (
-                    <div className="preview-code" aria-label="File preview">
-                      <pre>
-                        {fileContent.split('\n').map((line, index) => (
-                          <span key={`${activeFile}:${index}`} className="code-line">
-                            <i>{index + 1}</i>
-                            <span>{line || ' '}</span>
-                          </span>
-                        ))}
-                      </pre>
+                <div className="inspector-info">
+                  <div className="inspector-info-row"><span>Dự án</span><b>{workspace?.name || '—'}</b></div>
+                  <div className="inspector-info-row"><span>Đã lập chỉ mục</span><b>{files.length} files{workspace?.truncated ? ' (cắt)' : ''}</b></div>
+                  {activeFile && (
+                    <div className="inspector-info-row">
+                      <span>{previewMode === 'edit' ? 'Đang soạn' : 'Chi tiết file'}</span>
+                      <b>
+                        {previewMode === 'edit'
+                          ? `${editorLines} dòng · ${editorContent.length.toLocaleString('vi-VN')} ký tự`
+                          : `${previewLines.length} dòng · ${shortBytes(files.find(f => f.path === activeFile)?.size || 0)}`}
+                      </b>
                     </div>
                   )}
-                </>
-              ) : (
-                <div className="preview-empty">
-                  <div className="preview-empty-graphic"><Code2 size={34} /></div>
-                  <strong>Chưa chọn file</strong>
-                  <span>Chọn một file trong Explorer bên trái để xem nội dung chi tiết.</span>
                 </div>
-              )}
-
-              <div className="inspector-info">
-                <div className="inspector-info-row"><span>Dự án</span><b>{workspace?.name || '—'}</b></div>
-                <div className="inspector-info-row"><span>Files đã quét</span><b>{files.length}</b></div>
-                <div className="inspector-info-row"><span>Bỏ qua (ẩn/lớn)</span><b>{workspace?.skipped ?? 0}</b></div>
-                {activeFile && (
-                  <div className="inspector-info-row">
-                    <span>Kích thước</span><b>{shortBytes(files.find(f => f.path === activeFile)?.size || 0)}</b>
+              </div>
+            ) : inspectorTab === 'agent' ? (
+              <AgentPanel
+                key={`tools-${activeAgentId}`}
+                layout="tools"
+                sessionId={activeAgentId}
+                connected={connected}
+                workspaceOpen={!!workspace}
+                onToast={inform}
+                onFilesChanged={refreshWorkspace}
+                onOpenFileInStudio={(rel: string, line?: number) => void openFileAtLine(rel, line)}
+              />
+            ) : inspectorTab === 'bridge' ? (
+              <div className="bridge-pane">
+                <div className="connection-card">
+                  <div>
+                    <span className={'connection-dot ' + (connected ? 'online' : '')} />
+                    <strong>{connected ? 'Extension đã kết nối sẵn sàng' : 'Chưa kết nối Extension trình duyệt'}</strong>
                   </div>
-                )}
-              </div>
-            </div>
-          ) : inspectorTab === 'agent' ? (
-            <AgentSessions connected={connected} workspaceOpen={!!workspace} onToast={inform} onFilesChanged={refreshWorkspace} />
-          ) : (
-            <div className="bridge-pane">
-              <div className="bridge-orb"><PlugZap size={26} /></div>
-              <h3>Gemini Web Bridge</h3>
-              <p>
-                Tương thích hoàn hảo cả <b>Microsoft Edge</b> và <b>Google Chrome</b>. Giúp Studio tự động đưa ngữ cảnh dự án vào tài khoản Gemini Web của bạn mà không cần API key.
-              </p>
-
-              <div className="connection-card">
-                <div>
-                  <span className={'connection-dot ' + (connected ? 'online' : '')} />
-                  <strong>{connected ? 'Đã kết nối thành công' : 'Chưa kết nối Extension'}</strong>
+                  <small>{connection.url}{connection.appVersion ? ` · Amee v${connection.appVersion}` : ''}</small>
+                  {connection.extension && connection.extension.status !== 'unknown' && (
+                    <small className={'bridge-compat ' + connection.extension.status} role="status">
+                      {connection.extension.status === 'ok' && `Extension khớp phiên bản (v${connection.extension.version}, giao thức ${connection.extension.protocol}) ✓`}
+                      {connection.extension.status === 'outdated' && `Extension CŨ${connection.extension.version ? ` (v${connection.extension.version})` : ''}: chạy cap-nhat-extension.bat rồi bấm Reload ở trang extensions của trình duyệt.`}
+                      {connection.extension.status === 'newer' && `Extension mới hơn Amee (v${connection.extension.version}): hãy cập nhật ứng dụng Amee.`}
+                    </small>
+                  )}
                 </div>
-                <small>{connection.url}{connection.appVersion ? ` · Studio v${connection.appVersion}` : ''}</small>
-                {connection.extension && connection.extension.status !== 'unknown' && (
-                  <small className={'bridge-compat ' + connection.extension.status} role="status">
-                    {connection.extension.status === 'ok' && `Extension khớp phiên bản (v${connection.extension.version}, giao thức ${connection.extension.protocol}) ✓`}
-                    {connection.extension.status === 'outdated' && `Extension CŨ${connection.extension.version ? ` (v${connection.extension.version})` : ' (chưa báo phiên bản)'}: chạy cap-nhat-extension.bat hoặc chép lại thư mục Extension rồi bấm Reload ở trang extensions của trình duyệt.`}
-                    {connection.extension.status === 'newer' && `Extension mới hơn Studio (v${connection.extension.version}): hãy cập nhật ứng dụng Studio.`}
-                  </small>
-                )}
-              </div>
 
-              <div className="bridge-steps">
-                <div><span>01</span><p>Mở thư mục Extension trên máy tính</p></div>
-                <div><span>02</span><p>Edge (edge://extensions) hoặc Chrome (chrome://extensions) → Bật Developer mode → Load unpacked</p></div>
-                <div><span>03</span><p>Copy pairing JSON và dán vào Extension</p></div>
-                <div><span>04</span><p>Mở tab gemini.google.com và giữ mở</p></div>
-              </div>
+                {/* Live Model Sync Control Card */}
+                <ModelSyncCard
+                  connected={connected}
+                  modelState={modelState}
+                  selectedModel={selectedModel}
+                  onSelectModel={handleSelectModel}
+                  onScanModels={handleScanModels}
+                />
 
-              <button className="outline-button" onClick={showExtension}>
-                <FolderOpen size={15} /> Mở thư mục Extension trên máy
-              </button>
-              <button className="primary-button full" onClick={copyPairInfo}>
-                <KeyRound size={15} /> Copy mã kết nối (Pairing JSON)
-              </button>
-              <div className="bridge-browser-actions">
-                <button className="ghost-button compact full" onClick={() => openGemini('edge')}>
-                  <Globe2 size={13} /> Mở Gemini Web bằng Microsoft Edge ↗
-                </button>
-                <button className="ghost-button compact full" onClick={() => openGemini('chrome')}>
-                  <Globe2 size={13} /> Mở Gemini Web bằng Google Chrome ↗
-                </button>
-              </div>
+                <div className="bridge-setup-box">
+                  <h4>Thiết lập nhanh Extension (1 lần duy nhất)</h4>
+                  <div className="bridge-steps">
+                    <div><span>1</span><p>Mở thư mục Extension đi kèm ứng dụng trên máy</p></div>
+                    <div><span>2</span><p>Mở <code>edge://extensions</code> hoặc <code>chrome://extensions</code> → Bật Developer mode → Load unpacked</p></div>
+                    <div><span>3</span><p>Copy mã kết nối (Pairing JSON) bên dưới và dán vào popup Extension</p></div>
+                    <div><span>4</span><p>Mở tab <code>gemini.google.com</code> và giữ mở khi làm việc</p></div>
+                  </div>
 
-              <div className="bridge-warning">
-                <ShieldCheck size={16} />
-                <span>Hoạt động trực tiếp trên Edge hoặc Chrome. Tuyệt đối không đọc mật khẩu, cookie cá nhân hay gửi dữ liệu ra máy chủ lạ.</span>
-              </div>
+                  <div className="bridge-actions-stack">
+                    <button className="primary-button full" onClick={copyPairInfo}>
+                      <KeyRound size={14} /> Copy mã kết nối (Pairing JSON)
+                    </button>
+                    <button className="outline-button full" onClick={showExtension}>
+                      <FolderOpen size={14} /> Mở thư mục Extension trên máy
+                    </button>
+                    <div className="bridge-browser-row">
+                      <button className="ghost-button compact" onClick={() => openGemini('edge')}>
+                        <Globe2 size={13} /> Mở bằng Edge ↗
+                      </button>
+                      <button className="ghost-button compact" onClick={() => openGemini('chrome')}>
+                        <Globe2 size={13} /> Mở bằng Chrome ↗
+                      </button>
+                    </div>
+                  </div>
+                </div>
 
-              <SettingsPanel />
+                <div className="bridge-warning">
+                  <ShieldCheck size={16} />
+                  <span>Cầu nối cục bộ 127.0.0.1 bảo vệ bằng token 256-bit. Không thu thập cookie Google, không gọi API nội bộ trái phép.</span>
+                </div>
+              </div>
+            ) : (
+              <div className="settings-pane-wrap">
+                <SettingsPanel />
+              </div>
+            )}
+
+            <div className="inspector-footer">
+              <TerminalSquare size={14} />
+              {agentMode
+                ? (agentFullAuto
+                  ? <span>Lệnh hệ thống: <strong>tự chạy</strong> · lệnh nguy hiểm vẫn hỏi duyệt</span>
+                  : <span>Lệnh hệ thống: <strong>luôn cần bạn duyệt</strong> trước khi chạy</span>)
+                : <span>Chế độ Chat: <strong>chỉ đọc</strong> · Mọi đề xuất ghi đều qua Diff</span>}
             </div>
-          )}
-
-          <div className="inspector-footer">
-            <TerminalSquare size={15} />
-            <span>Local execution <strong>disabled</strong> (Chỉ đọc)</span>
-          </div>
-        </aside>
+          </aside>
+        )}
       </div>
 
       {/* Floating Notifications */}
@@ -1650,14 +2732,14 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
             <div className="modal-head">
               <div>
                 <h3>Nhập phản hồi từ Gemini Web</h3>
-                <p>Dùng khi bạn gửi prompt thủ công sang Gemini Web và muốn đưa câu trả lời về Studio để lưu trữ và xem code định dạng chuẩn.</p>
+                <p>Dùng khi gửi prompt thủ công và muốn lưu câu trả lời về Amee để xem định dạng Markdown hoặc áp dụng code vào file.</p>
               </div>
               <button className="icon-button" onClick={closeManual} aria-label="Đóng"><X size={18} /></button>
             </div>
 
             <div className="modal-quick-actions">
               <button className="ghost-button compact" onClick={pasteFromClipboard}>
-                <ClipboardCopy size={13} /> ⚡ Dán nhanh từ bộ nhớ tạm (Clipboard)
+                <ClipboardCopy size={13} /> ⚡ Dán nhanh từ Clipboard
               </button>
               <span className="modal-hint-key">Phím tắt: Ctrl + Enter để lưu</span>
             </div>
@@ -1685,7 +2767,7 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
         </div>
       )}
 
-      {/* Chat History Drawer (Antigravity Style) */}
+      {/* Chat History Drawer */}
       <ChatHistoryDrawer
         isOpen={historyDrawerOpen}
         onClose={() => setHistoryDrawerOpen(false)}
@@ -1712,16 +2794,27 @@ Bạn là một AI Vibe Coding siêu hạng. Nhiệm vụ của bạn là trực
         onOpenGemini={openGemini}
         onSelectPrompt={handleSelectPrompt}
         isConnected={connected}
+        bridgeUrl={connection.url}
         hasWorkspace={!!workspace}
         workspaceName={workspace?.name}
         initialTab={onboardingTab}
         selectedModel={selectedModel}
-        onSelectModel={setSelectedModel}
+        onSelectModel={handleSelectModel}
         selectedMode={analysisMode}
         onSelectMode={setAnalysisMode}
       />
     </div>
   );
+}
+
+/** Lời chào theo giờ trong ngày cho màn hình chào. */
+function greeting(now = new Date()): string {
+  const h = now.getHours();
+  if (h < 5) return 'Khuya rồi, cùng làm nốt nhé';
+  if (h < 11) return 'Chào buổi sáng';
+  if (h < 14) return 'Chào buổi trưa';
+  if (h < 18) return 'Chào buổi chiều';
+  return 'Chào buổi tối';
 }
 
 export default function App() {

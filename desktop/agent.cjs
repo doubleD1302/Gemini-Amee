@@ -47,7 +47,12 @@ class AgentRunner extends EventEmitter {
     this._persistTimer = null;
     this._disposed = false;
     this._rotateReason = '';
-    this.policy = { autoEdits: false };
+    // Mặc định theo cài đặt "Agent tự ghi/tạo file" (chỉ thao tác sửa/tạo file; tool exec luôn cần duyệt).
+    this.defaultAutoEdits = deps.defaultAutoEdits === true;
+    // Chế độ toàn quyền (cài đặt autoRunCommands): run_command/process_start/process_send chạy KHÔNG cần duyệt,
+    // trừ lệnh nguy hiểm (tools.dangerousCommand). preview_*, git_commit vẫn luôn cần duyệt.
+    this.defaultAutoExec = deps.defaultAutoExec === true;
+    this.policy = { autoEdits: this.defaultAutoEdits, autoExec: this.defaultAutoExec };
     this.meter = new ContextMeter(deps.contextBudgetChars || undefined);
     this.ledger = new Ledger();
     this.steps = [];
@@ -113,8 +118,18 @@ class AgentRunner extends EventEmitter {
     this.emitState();
     return s;
   }
+  /** Đổi mặc định (từ Cài đặt) và áp dụng ngay cho phiên này. */
+  setDefaultAutoEdits(on) {
+    this.defaultAutoEdits = on === true;
+    this.setPolicy({ autoEdits: this.defaultAutoEdits });
+  }
+  setDefaultAutoExec(on) {
+    this.defaultAutoExec = on === true;
+    this.setPolicy({ autoExec: this.defaultAutoExec });
+  }
   setPolicy(p) {
     if (p && typeof p.autoEdits === 'boolean') this.policy.autoEdits = p.autoEdits;
+    if (p && typeof p.autoExec === 'boolean') this.policy.autoExec = p.autoExec;
     this.emitState();
     return { ...this.policy };
   }
@@ -138,15 +153,15 @@ class AgentRunner extends EventEmitter {
     if (existing && ['final', 'error', 'cancelled'].includes(existing.status)) return Promise.resolve(this.bridge.publicJob(existing));
     return new Promise(resolve => { this._waiter = { id: jobId, resolve }; });
   }
-  async _sendAndWait(prompt, { newChat, attachments }) {
-    this._lastPrompt = { prompt, newChat, attachments };
+  async _sendAndWait(prompt, { newChat, attachments, parts }) {
+    this._lastPrompt = { prompt, newChat, attachments, parts };
     this.run.liveText = '';
     const job = this.bridge.enqueue(this.run.goal.slice(0, 120), prompt, [], {
       kind: 'agent', newChat, expectConversation: newChat ? null : this.run.conversationUrl, attachments,
       session: this.slot || 'main', navigate: !!this.isMulti()
     });
     this.run.jobId = job.id;
-    if (newChat) this.meter.startChat(prompt.length); else this.meter.addSent(prompt.length);
+    if (newChat) this.meter.startChat(prompt.length, parts); else this.meter.addSent(prompt.length, parts);
     this.setStatus('running');
     const result = await this._waitFor(job.id);
     if (result && result.answer) this.meter.addReceived(String(result.answer).length);
@@ -154,6 +169,13 @@ class AgentRunner extends EventEmitter {
     return result;
   }
 
+  /** Phân bổ cho prompt bắt đầu bằng system prompt: các phần của system prompt + `restKey` cho phần còn lại. */
+  _withSystem(prompt, restKey, extra = {}) {
+    const hasSys = !!this._systemPrompt && prompt.startsWith(this._systemPrompt);
+    const sp = hasSys ? (this._sysParts || { system: this._systemPrompt.length }) : {};
+    const used = Object.values(sp).reduce((a, b) => a + b, 0) + Object.values(extra).reduce((a, b) => a + b, 0);
+    return { ...sp, ...extra, [restKey]: Math.max(0, prompt.length - used) };
+  }
   /** Bản tóm tắt để mở chat Gemini mới: mục tiêu + sổ tiến độ do ứng dụng ghi + việc cần xử lý ngay. */
   _buildRecap(followUp, reason) {
     return protocol.buildRecap({
@@ -167,10 +189,14 @@ class AgentRunner extends EventEmitter {
     try { checks = (this.detectChecks || projectHints.detectCheckCommands)(root); } catch { checks = []; }
     let rulesInfo = { text: '', status: 'none', skills: 0, hasRules: false };
     try { if (this.rules) rulesInfo = this.rules.promptSection(root); } catch { /* quy tắc hỏng không được làm hỏng phiên */ }
+    const specs = this.tools.specs();
+    const tree = this.ws.buildCondensedTree(index.files, 3500);
     const systemPrompt = protocol.buildSystemPrompt({
-      projectRules: rulesInfo.text, checks, specs: this.tools.specs(), projectName: index.name, fileCount: index.files.length, truncated: index.truncated,
-      tree: this.ws.buildCondensedTree(index.files, 3500)
+      projectRules: rulesInfo.text, checks, specs, projectName: index.name, fileCount: index.files.length, truncated: index.truncated, tree
     });
+    // Phân bổ ký tự của system prompt cho bảng "Ngữ cảnh" (phần còn lại là chỉ dẫn chung).
+    const toolDefs = protocol.describeTools(specs).length, rules = String(rulesInfo.text || '').length, treeLen = String(tree || '').length;
+    this._sysParts = { toolDefs, rules, tree: treeLen, system: Math.max(0, systemPrompt.length - toolDefs - rules - treeLen) };
     return { systemPrompt, checks, rulesInfo };
   }
   /** Báo trên timeline việc quy tắc project có được nạp hay không (để người dùng không bất ngờ). */
@@ -192,7 +218,7 @@ class AgentRunner extends EventEmitter {
       plan: this.run.plan,
       steps: this.steps.slice(-MAX_STEPS_KEPT).map(({ view, ...rest }) => rest),
       digest: this._digest.slice(-60),
-      meter: { chars: this.meter.chars, turns: this.meter.turns, chatIndex: this.meter.chatIndex, rotations: this.meter.rotations },
+      meter: { chars: this.meter.chars, turns: this.meter.turns, chatIndex: this.meter.chatIndex, rotations: this.meter.rotations, parts: { ...this.meter.parts } },
       ledger: this.ledger.toJSON(),
       // Chỉ để báo "hết hạn" sau khi mở lại; KHÔNG lưu diff/đối số nên không thể thực thi lại.
       expiredApprovals: this.pending.map(p => ({ tool: p.tool, label: p.label, summary: p.summary, source: p.source }))
@@ -340,7 +366,8 @@ class AgentRunner extends EventEmitter {
     this._noteRules(built.rulesInfo);
     if (checks.length) this.pushStep({ type: 'info', text: `Lệnh kiểm tra gợi ý cho agent: ${checks.map(c => c.command).join(' · ')}` });
     const att = this._takeAttachments();
-    this._loop(protocol.buildKickoff({ systemPrompt, goal: text }) + att.text, { newChat: true, attachments: att.images });
+    const kickoff = protocol.buildKickoff({ systemPrompt, goal: text }) + att.text;
+    this._loop(kickoff, { newChat: true, attachments: att.images, parts: this._withSystem(kickoff, 'user', { attachments: att.text.length }) });
     return this.snapshot();
   }
   /** Gửi tin nhắn tiếp theo (trả lời câu hỏi của agent hoặc giao thêm việc). */
@@ -355,7 +382,8 @@ class AgentRunner extends EventEmitter {
     this.pushStep({ type: 'user', text: t });
     this.ledger.recordUser(t);
     const att = this._takeAttachments();
-    this._loop(`Tin nhắn mới từ người dùng:\n${t}` + att.text, { newChat: false, attachments: att.images });
+    const msg = `Tin nhắn mới từ người dùng:\n${t}`;
+    this._loop(msg + att.text, { newChat: false, attachments: att.images, parts: { user: msg.length, attachments: att.text.length } });
     return this.snapshot();
   }
   /** Gửi lại prompt gần nhất (sau timeout/lỗi). */
@@ -366,8 +394,8 @@ class AgentRunner extends EventEmitter {
     this._cancelled = false;
     this.run.error = '';
     this.pushStep({ type: 'info', text: 'Thử lại lượt vừa rồi…' });
-    const { prompt, newChat, attachments } = this._lastPrompt;
-    this._loop(prompt, { newChat, attachments });
+    const { prompt, newChat, attachments, parts } = this._lastPrompt;
+    this._loop(prompt, { newChat, attachments, parts });
     return this.snapshot();
   }
   cancel() {
@@ -382,6 +410,52 @@ class AgentRunner extends EventEmitter {
     }
     return this.snapshot();
   }
+  /** Đặt lại phiên về trạng thái sẵn sàng cho mục tiêu mới (giữ đề xuất vibe chưa duyệt). */
+  reset({ clearSaved = false } = {}) {
+    const oldRoot = this._runRoot || this.getRoot();
+    if (!clearSaved) this.flushSession();
+    clearTimeout(this._persistTimer);
+    this._persistTimer = null;
+    this._cancelled = true;
+    if (this._abort) this._abort.abort();
+    if (this.run.jobId) this.bridge.cancel(this.run.jobId);
+    for (const p of [...this.pending]) if (p.source === 'agent') this._settle(p, 'reject', 'Đã đặt lại phiên.');
+    if (this._waiter) { const w = this._waiter; this._waiter = null; w.resolve({ id: w.id, status: 'cancelled', answer: '' }); }
+    const keepPending = this.pending.filter(p => p.source !== 'agent');
+    this.steps = [];
+    this.pending = keepPending;
+    this._digest = [];
+    this.attachments = [];
+    this.ledger.clear();
+    this.meter.resetAll();
+    this._runRoot = null;
+    this._rotateReason = '';
+    this._resetRun();
+    if (clearSaved && oldRoot && this.sessions) this.sessions.clear(oldRoot, this.slot);
+    this.emitState();
+    return this.snapshot();
+  }
+  /** Dọn sạch toàn bộ trạng thái khi chuyển sang project khác: lưu phiên project cũ, xoá mọi pending/autoEdits để không rò rỉ sang project mới. */
+  resetForWorkspaceChange() {
+    this.flushSession();
+    this._cancelled = true;
+    if (this._abort) this._abort.abort();
+    if (this.run.jobId) this.bridge.cancel(this.run.jobId);
+    for (const p of [...this.pending]) this._settle(p, 'reject', 'Đã chuyển sang dự án khác.');
+    if (this._waiter) { const w = this._waiter; this._waiter = null; w.resolve({ id: w.id, status: 'cancelled', answer: '' }); }
+    this.policy = { autoEdits: this.defaultAutoEdits, autoExec: this.defaultAutoExec };
+    this.steps = [];
+    this.pending = [];
+    this._digest = [];
+    this.attachments = [];
+    this.ledger.clear();
+    this.meter.resetAll();
+    this._runRoot = null;
+    this._rotateReason = '';
+    this._resetRun();
+    this.emitState();
+    return this.snapshot();
+  }
   getJobPrompt(id) { return this.bridge.getPrompt(id); }
 
   /* ---------- vòng lặp ---------- */
@@ -392,8 +466,7 @@ class AgentRunner extends EventEmitter {
       while (!this._cancelled) {
         if (this.run.turn >= this.maxTurns) {
           this.pushStep({ type: 'error', text: `Đã đạt giới hạn ${this.maxTurns} lượt. Hãy kiểm tra kết quả hoặc gửi tin nhắn để tiếp tục.` });
-          this.setStatus('waiting_user', { question: 'Đã đạt giới hạn số lượt. Bạn muốn agent tiếp tục không?' });
-          this.run.turn = 0;
+          this.setStatus('waiting_user', { turn: 0, question: 'Đã đạt giới hạn số lượt. Bạn muốn agent tiếp tục không?' });
           return;
         }
         // Hội thoại Gemini quá dài (hoặc người dùng yêu cầu): chuyển sang chat mới kèm bản tóm tắt TRƯỚC khi gửi.
@@ -408,7 +481,7 @@ class AgentRunner extends EventEmitter {
             ? 'Theo yêu cầu của bạn → chuyển sang chat Gemini mới kèm bản tóm tắt tiến độ.'
             : `Hội thoại Gemini đã dài (~${m.chars.toLocaleString('vi-VN')} ký tự ≈ ${m.tokens.toLocaleString('vi-VN')} token, ngân sách ${m.budgetChars.toLocaleString('vi-VN')}) → chuyển sang chat mới kèm bản tóm tắt tiến độ.` });
           prompt = this._buildRecap(prompt, restored ? 'phiên được khôi phục sau khi mở lại ứng dụng; hội thoại Gemini cũ không còn' : 'cuộc trò chuyện trước đã quá dài nên được chuyển sang chat mới');
-          opts = { newChat: true };
+          opts = { newChat: true, parts: this._withSystem(prompt, 'recap') };
           this.run.conversationUrl = null;
           this.meter.rotations++;
           this.meter.rotateRequested = false;
@@ -421,7 +494,7 @@ class AgentRunner extends EventEmitter {
             mismatchRetries++;
             this.pushStep({ type: 'info', text: 'Tab Gemini đang ở cuộc trò chuyện khác → mở chat mới và gửi lại bản tóm tắt tiến độ.' });
             prompt = this._buildRecap(prompt, 'cuộc trò chuyện trước bị mất');
-            opts = { newChat: true };
+            opts = { newChat: true, parts: this._withSystem(prompt, 'recap') };
             this.run.conversationUrl = null;
             continue;
           }
@@ -456,7 +529,7 @@ class AgentRunner extends EventEmitter {
         if (outcome.finished) { this.setStatus('done', { question: '' }); return; }
         if (outcome.question !== null) { this.setStatus('waiting_user', { question: outcome.question }); return; }
         prompt = protocol.formatToolResults(outcome.items);
-        opts = { newChat: false, attachments: outcome.images && outcome.images.length ? outcome.images : undefined };
+        opts = { newChat: false, attachments: outcome.images && outcome.images.length ? outcome.images : undefined, parts: { tools: prompt.length } };
       }
     } catch (err) {
       this.pushStep({ type: 'error', text: `Lỗi nội bộ: ${err && err.message ? err.message : err}` });
@@ -520,7 +593,13 @@ class AgentRunner extends EventEmitter {
       let go = true;
       const preApproved = tool.kind === 'edit' && groupApproved.has(item.label);
       if (preApproved) updateStep({ summary: `${prep.summary || ''} · đã duyệt theo nhóm` });
-      if (tool.kind === 'exec' || (tool.kind === 'edit' && !this.policy.autoEdits && !preApproved)) {
+      let autoExec = false;
+      if (tool.kind === 'exec' && tool.autoExec === true && this.policy.autoExec) {
+        const why = this.tools.dangerousCommand ? this.tools.dangerousCommand(String(call.args.command || call.args.body || '')) : 'không kiểm tra được';
+        if (why) updateStep({ summary: `${prep.summary || ''} · lệnh nguy hiểm (${why}), cần duyệt` });
+        else { autoExec = true; updateStep({ summary: `${prep.summary || ''} · toàn quyền` }); }
+      }
+      if ((tool.kind === 'exec' && !autoExec) || (tool.kind === 'edit' && !this.policy.autoEdits && !preApproved)) {
         updateStep({ status: 'waiting_approval' });
         const decision = await this._requestApproval({ tool: call.tool, label: item.label, summary: prep.summary || '', diff: prep.diff || '', view: prep.view, line: prep.line, group: groups.get(ci) || null, kind: tool.kind, source: 'agent', args: call.args, stepId: step.id });
         if (this._cancelled) break;
@@ -644,7 +723,7 @@ class AgentRunner extends EventEmitter {
     if (decision !== 'approve') { this.pushStep({ type: 'tool', tool: entry.tool, label: entry.label, status: 'rejected', summary: 'Đề xuất từ trang Gemini bị từ chối' }); return { ok: true }; }
     const root = this.getRoot();
     const ctx = { root, checkpoints: this.checkpoints, source: 'vibe' };
-    const step = this.pushStep({ type: 'tool', tool: entry.tool, label: entry.label, summary: entry.summary, diff: entry.diff, status: 'running' });
+    const step = this.pushStep({ type: 'tool', tool: entry.tool, label: entry.label, summary: entry.summary, diff: entry.diff, view: entry.view, line: entry.line, status: 'running' });
     try {
       const res = await this.tools.TOOLS.write_file.run(ctx, entry.args);
       Object.assign(step, { status: 'done', output: res.output, checkpoint: res.checkpoint || undefined });
@@ -658,14 +737,14 @@ class AgentRunner extends EventEmitter {
   /** Nút "Ghi vào Project" trên trang Gemini → chỉ tạo đề xuất chờ duyệt. */
   async proposeExternalWrite(relPath, content) {
     const root = this.getRoot();
-    if (!root) throw new Error('Hãy mở thư mục dự án trong Studio trước.');
+    if (!root) throw new Error('Hãy mở thư mục dự án trong Amee trước.');
     const args = { path: String(relPath), body: String(content) };
     const ctx = { root, checkpoints: this.checkpoints, source: 'vibe' };
     const prep = this.tools.TOOLS.write_file.prepare(ctx, args); // ném lỗi nếu đường dẫn bị chặn
     const entry = { id: uid('act'), createdAt: Date.now(), tool: 'write_file', label: prep.label, summary: `Từ trang Gemini · ${prep.summary}`, diff: prep.diff, view: prep.view, line: prep.line, kind: 'edit', source: 'vibe', args, resolve: null };
     this.pending.push(entry);
     this.emitState();
-    this.emit('attention', { id: entry.id, path: prep.label });
+    this.emit('attention', { kind: 'proposal', id: entry.id, path: prep.label });
     return { id: entry.id, path: prep.label };
   }
 

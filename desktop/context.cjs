@@ -18,17 +18,39 @@ const DEFAULT_BUDGET_CHARS = 240000;
 
 function estimateTokens(chars) { return Math.ceil(Math.max(0, chars) / CHARS_PER_TOKEN); }
 
+/** Nguồn của các ký tự trong cuộc trò chuyện (để hiển thị bảng "Ngữ cảnh"). Thứ tự = thứ tự hiển thị. */
+const CONTEXT_PARTS = Object.freeze(['system', 'toolDefs', 'tree', 'rules', 'user', 'attachments', 'tools', 'recap', 'assistant', 'other']);
+function emptyParts() { const o = {}; for (const k of CONTEXT_PARTS) o[k] = 0; return o; }
+/** Chuẩn hoá bảng phân bổ: chỉ khoá đã biết, số nguyên ≥ 0; tổng vượt `total` thì cắt bớt, phần thiếu dồn vào 'other'. */
+function normalizeParts(raw, total) {
+  const out = emptyParts();
+  let left = Math.max(0, Math.floor(Number(total) || 0));
+  for (const k of CONTEXT_PARTS) {
+    if (k === 'other') continue;
+    const v = raw && Number.isFinite(Number(raw[k])) ? Math.max(0, Math.floor(Number(raw[k]))) : 0;
+    const take = Math.min(v, left);
+    out[k] = take; left -= take;
+  }
+  out.other = left;
+  return out;
+}
+
 class ContextMeter {
   constructor(budgetChars = DEFAULT_BUDGET_CHARS) {
     this.budget = budgetChars;
     this.resetAll();
   }
-  resetAll() { this.chars = 0; this.turns = 0; this.chatIndex = 0; this.rotations = 0; this.rotateRequested = false; }
+  resetAll() { this.chars = 0; this.turns = 0; this.chatIndex = 0; this.rotations = 0; this.rotateRequested = false; this.parts = emptyParts(); }
   /** Bắt đầu một cuộc trò chuyện mới với prompt đầu tiên. */
-  startChat(promptChars) {
+  startChat(promptChars, parts) {
     this.chatIndex++;
     this.chars = promptChars;
     this.turns = 1;
+    this.parts = normalizeParts(parts, promptChars);
+  }
+  _addParts(n, parts) {
+    const add = normalizeParts(parts, n);
+    for (const k of CONTEXT_PARTS) this.parts[k] += add[k];
   }
   /** Khôi phục số liệu của phiên đã lưu. Gemini cũ không còn dùng được → chatIndex ≥ 1 để lần gửi kế tiếp mở chat mới. */
   restore(d) {
@@ -37,9 +59,10 @@ class ContextMeter {
     this.chatIndex = Math.max(1, (d && d.chatIndex) || 1);
     this.rotations = (d && d.rotations) || 0;
     this.rotateRequested = false;
+    this.parts = normalizeParts(d && d.parts, this.chars);
   }
-  addSent(n) { this.chars += n; this.turns++; }
-  addReceived(n) { this.chars += n; }
+  addSent(n, parts) { this.chars += n; this.turns++; this._addParts(n, parts); }
+  addReceived(n) { this.chars += n; this._addParts(n, { assistant: n }); }
   /** Có nên chuyển chat trước khi gửi prompt `nextChars` ký tự? Luôn để chat có ít nhất một lượt trao đổi (tránh quay vòng). */
   shouldRotate(nextChars) {
     if (this.chatIndex === 0) return false;
@@ -50,7 +73,8 @@ class ContextMeter {
     return {
       chars: this.chars, tokens: estimateTokens(this.chars), budgetChars: this.budget,
       budgetTokens: estimateTokens(this.budget), ratio: this.budget ? Math.min(1, this.chars / this.budget) : 0,
-      chatIndex: this.chatIndex, rotations: this.rotations, turnsInChat: this.turns, rotateRequested: this.rotateRequested
+      chatIndex: this.chatIndex, rotations: this.rotations, turnsInChat: this.turns, rotateRequested: this.rotateRequested,
+      parts: { ...this.parts }, charsPerToken: CHARS_PER_TOKEN
     };
   }
 }
@@ -152,4 +176,4 @@ class Ledger {
   }
 }
 
-module.exports = { ContextMeter, Ledger, estimateTokens, DEFAULT_BUDGET_CHARS, CHARS_PER_TOKEN };
+module.exports = { CONTEXT_PARTS, normalizeParts, ContextMeter, Ledger, estimateTokens, DEFAULT_BUDGET_CHARS, CHARS_PER_TOKEN };

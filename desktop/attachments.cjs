@@ -81,4 +81,20 @@ function imagePayload(list) {
   return (list || []).filter(a => a.kind === 'image').map(a => ({ name: a.name, mime: a.mime, data: a.data }));
 }
 
-module.exports = { MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, normalize, publicInfo, renderTextSection, imagePayload, sniffImage, safeName };
+/**
+ * Kiểm tra cả danh sách tệp do giao diện gửi kèm một tin nhắn ([{name, base64}]). Ném lỗi tiếng Việt nếu có tệp sai.
+ * Trả về danh sách đã chuẩn hoá (giữ dữ liệu, chỉ trong bộ nhớ).
+ */
+function normalizeList(raw) {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) throw new Error('Danh sách tệp đính kèm không hợp lệ.');
+  if (raw.length > MAX_ATTACHMENTS) throw new Error(`Tối đa ${MAX_ATTACHMENTS} tệp đính kèm cho mỗi tin nhắn.`);
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') throw new Error('Tệp đính kèm không hợp lệ.');
+    out.push(normalize({ name: item.name, base64: item.base64 }, out));
+  }
+  return out;
+}
+
+module.exports = { normalizeList, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, normalize, publicInfo, renderTextSection, imagePayload, sniffImage, safeName };

@@ -17,6 +17,8 @@ function agentApi(sid) {
     attach: (name, base64) => invoke('agent:attach', name, base64, sid),
     detach: id => invoke('agent:detach', id, sid),
     cancel: () => invoke('agent:cancel', sid),
+    reset: () => invoke('agent:reset', sid),
+    proposeWrite: (relPath, content) => invoke('agent:propose-write', relPath, content, sid),
     approve: (id, decision, reason) => invoke('agent:approve', id, decision, reason, sid),
     setPolicy: policy => invoke('agent:set-policy', policy, sid),
     jobPrompt: id => invoke('agent:job-prompt', id),
@@ -36,8 +38,11 @@ contextBridge.exposeInMainWorld('studio', {
   readFile: path => invoke('studio:read-file',path),
   writeFile: (path, content) => invoke('studio:write-file', path, content),
   search: query => invoke('studio:search',query),
-  prepare: (question,activePath,isFollowUp) => invoke('studio:prepare',question,activePath,isFollowUp),
-  send: (question,activePath,isFollowUp) => invoke('studio:send',question,activePath,isFollowUp),
+  prepare: (question,activePath,isFollowUp,opts) => invoke('studio:prepare',question,activePath,isFollowUp,opts),
+  send: (question,activePath,isFollowUp,opts) => invoke('studio:send',question,activePath,isFollowUp,opts),
+  cancelJob: id => invoke('studio:cancel', id),
+  resetChat: () => invoke('studio:reset-chat'),
+  proposeWrite: (path, content) => invoke('agent:propose-write', path, content, 'main'),
   connection: () => invoke('studio:connection'),
   pairInfo: () => invoke('studio:pair-info'),
   copy: value => invoke('studio:copy',value),
@@ -54,6 +59,31 @@ contextBridge.exposeInMainWorld('studio', {
     const listener = (_event,info) => callback(info);
     ipcRenderer.on('studio:connection',listener);
     return () => ipcRenderer.removeListener('studio:connection',listener);
+  },
+  // Tệp Gemini tạo ra (chỉ theo id; byte đọc qua read để tạo blob URL trong giao diện).
+  received: {
+    read: id => invoke('received:read', id),
+    open: id => invoke('received:open', id),
+    reveal: id => invoke('received:reveal', id),
+    save: id => invoke('received:save', id)
+  },
+  // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini; kết quả về qua onUi.
+  uploadSource: target => invoke('gemini:upload-source', target),
+  onUi: callback => {
+    const listener = (_event, ev) => callback(ev);
+    ipcRenderer.on('studio:ui', listener);
+    return () => ipcRenderer.removeListener('studio:ui', listener);
+  },
+  model: {
+    get: () => invoke('model:get'),
+    select: target => invoke('model:select', target),
+    scan: () => invoke('model:scan'),
+    thinking: level => invoke('model:thinking', level),
+    onChange: callback => {
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('studio:model', listener);
+      return () => ipcRenderer.removeListener('studio:model', listener);
+    }
   },
   settings: {
     get: () => invoke('settings:get'),
@@ -113,9 +143,43 @@ contextBridge.exposeInMainWorld('studio', {
       return () => ipcRenderer.removeListener('studio:sessions', listener);
     }
   },
+  // Codex CLI / Antigravity CLI: profile, model, hạn mức, phiên chạy trực tiếp trong thư mục project.
+  cli: {
+    profiles: () => invoke('cli:profiles'),
+    addProfile: (kind, name) => invoke('cli:add-profile', kind, name),
+    removeProfile: id => invoke('cli:remove-profile', id),
+    login: id => invoke('cli:login', id),
+    models: (id, refresh) => invoke('cli:models', id, refresh === true),
+    quota: (id, refresh) => invoke('cli:quota', id, refresh === true),
+    state: sid => invoke('cli:state', sid),
+    send: (sid, prompt, opts) => invoke('cli:send', sid, prompt, opts),
+    cancel: sid => invoke('cli:cancel', sid),
+    reset: sid => invoke('cli:reset', sid),
+    close: sid => invoke('cli:close', sid),
+    onState: callback => {
+      const listener = (_event, st) => callback(st);
+      ipcRenderer.on('studio:cli', listener);
+      return () => ipcRenderer.removeListener('studio:cli', listener);
+    }
+  },
+  // Điều khiển từ điện thoại (LAN): xem link ghép nối, đổi mã. Bật/tắt qua settings.
+  remote: {
+    info: () => invoke('remote:info'),
+    rotate: () => invoke('remote:rotate'),
+    onChange: callback => {
+      const listener = (_event, info) => callback(info);
+      ipcRenderer.on('studio:remote', listener);
+      return () => ipcRenderer.removeListener('studio:remote', listener);
+    }
+  },
   onFileWritten: callback => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('studio:file-written', listener);
     return () => ipcRenderer.removeListener('studio:file-written', listener);
+  },
+  onAttention: callback => {
+    const listener = (_event, info) => callback(info);
+    ipcRenderer.on('studio:attention', listener);
+    return () => ipcRenderer.removeListener('studio:attention', listener);
   }
 });

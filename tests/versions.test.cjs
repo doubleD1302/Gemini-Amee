@@ -19,7 +19,7 @@ test('app version in the bridge equals package.json; extension manifest is a val
 
 test('update scripts no longer hard-code a machine path or an old installer version', () => {
   const ps = read('scripts/update-installed.ps1');
-  assert.ok(!/Users\chann|0\.1\.1/.test(ps), 'no per-machine path / stale installer name');
+  assert.ok(!/[A-Za-z]:[\\/]Users[\\/]|0\.1\.1/i.test(ps), 'no per-machine path / stale installer name');
   assert.match(ps, /package\.json/);
   assert.match(ps, /Setup \$version\.exe/);
   assert.equal(fs.readFileSync(path.join(root, 'scripts/update-installed.ps1')).slice(0, 3).toString('hex'), 'efbbbf', 'keeps the UTF-8 BOM so Windows PowerShell reads Vietnamese correctly');
@@ -59,4 +59,12 @@ test('main.cjs exposes appVersion/protocol/extension to the UI but not the token
   const start = main.indexOf('function publicBridgeInfo()');
   const body = main.slice(start, main.indexOf('\n}', start));
   assert.ok(start > 0 && !/token/i.test(body), 'publicBridgeInfo never includes the token');
+});
+
+test('content.js clears a stale HUD left by an older extension build and explains the "reload the tab" situation', () => {
+  const src = read('extension/content.js');
+  assert.match(src, /getElementById\('gps-bridge-hud'\)\?\.remove\(\)/);
+  assert.ok(src.indexOf("getElementById('gps-bridge-hud')?.remove()") < src.indexOf('function addHud'), 'stale HUD is removed before the new one is built');
+  assert.match(src, /Extension vừa được cập nhật · nhấn F5/);
+  assert.match(src, /chrome\.runtime\.id/);
 });

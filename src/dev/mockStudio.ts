@@ -1,0 +1,215 @@
+/**
+ * Mock `window.studio` CHỈ để xem giao diện trong trình duyệt thường khi phát triển (vite dev, không có Electron/preload).
+ * Không được nạp trong bản build (main.tsx chỉ import khi import.meta.env.DEV và thiếu window.studio). Dữ liệu hoàn toàn giả.
+ */
+import type { AgentState, StudioApi } from '../types';
+
+const files = [
+  { path: 'README.md', name: 'README.md', size: 1800 },
+  { path: 'package.json', name: 'package.json', size: 900 },
+  { path: 'src/App.tsx', name: 'App.tsx', size: 5200 },
+  { path: 'src/auth/login.ts', name: 'login.ts', size: 2100 },
+  { path: 'src/auth/session.ts', name: 'session.ts', size: 1700 },
+  { path: 'src/utils/format.ts', name: 'format.ts', size: 640 },
+  { path: 'tests/login.test.ts', name: 'login.test.ts', size: 1200 }
+];
+const content: Record<string, string> = {
+  'src/auth/login.ts': "import { createSession } from './session';\n\nexport async function loginUser(name: string, password: string) {\n  if (!name) throw new Error('Thiếu tên đăng nhập');\n  if (!password) throw new Error('Mật khẩu rỗng');\n  return createSession(name);\n}\n",
+  'README.md': '# Demo\n\nMột dự án nhỏ để xem giao diện.\n\n- Đăng nhập\n- Phiên làm việc\n'
+};
+
+const noop = () => undefined;
+const agentState: AgentState = {
+  id: 'run_demo', goal: 'Sửa lỗi đăng nhập khi mật khẩu rỗng rồi chạy test', status: 'waiting_approval', turn: 3, maxTurns: 25,
+  conversationUrl: 'https://gemini.google.com/app/demo', jobId: null, liveText: '', error: '', question: '',
+  plan: { updatedAt: Date.now(), items: [
+    { text: 'Đọc src/auth/login.ts', status: 'done' },
+    { text: 'Thêm kiểm tra mật khẩu rỗng', status: 'in_progress' },
+    { text: 'Chạy npm test', status: 'pending' }
+  ] },
+  attachments: [{ id: 'a1', name: 'loi-dang-nhap.png', kind: 'image', size: 182000 }],
+  policy: { autoEdits: false, autoExec: true },
+  context: { chars: 96000, tokens: 27428, budgetChars: 240000, budgetTokens: 68572, ratio: 0.4, chatIndex: 1, rotations: 0, turnsInChat: 3, rotateRequested: false, charsPerToken: 3.5, parts: { system: 9200, toolDefs: 14800, tree: 3400, rules: 1200, user: 600, attachments: 0, tools: 52300, recap: 0, assistant: 13900, other: 600 } },
+  steps: [
+    { id: 's1', at: 1, type: 'info', text: 'Mục tiêu: Sửa lỗi đăng nhập khi mật khẩu rỗng rồi chạy test' },
+    { id: 's2', at: 2, type: 'assistant', text: 'Mình sẽ đọc file đăng nhập trước, rồi thêm kiểm tra **mật khẩu rỗng**.' },
+    { id: 's3', at: 3, type: 'tool', tool: 'read_file', label: 'src/auth/login.ts', status: 'done', output: 'FILE src/auth/login.ts · dòng 1-7 / 7' },
+    { id: 's4', at: 4, type: 'info', text: 'Cập nhật kế hoạch: 1/3 xong' },
+    { id: 's5', at: 5, type: 'tool', tool: 'edit_file', label: 'src/auth/login.ts', summary: 'Sửa 1 chỗ (+1 −0)', status: 'waiting_approval', diff: "--- a/src/auth/login.ts\n+++ b/src/auth/login.ts\n@@ -3,3 +3,4 @@\n   if (!name) throw new Error('Thiếu tên đăng nhập');\n+  if (!password) throw new Error('Mật khẩu rỗng');\n   return createSession(name);" }
+  ],
+  pending: [{ id: 'act1', tool: 'edit_file', label: 'src/auth/login.ts', summary: 'Sửa 1 chỗ (+1 −0)', kind: 'edit', source: 'agent', createdAt: Date.now(), diff: "--- a/src/auth/login.ts\n+++ b/src/auth/login.ts\n@@ -3,3 +3,4 @@\n   if (!name) throw new Error('Thiếu tên đăng nhập');\n+  if (!password) throw new Error('Mật khẩu rỗng');\n   return createSession(name);" }]
+};
+
+const agent = new Proxy({ state: async () => agentState, previous: async () => null, checkpoints: async () => [], onState: () => noop } as Record<string, unknown>, {
+  get: (t, k: string) => (k in t ? t[k] : async () => agentState)
+});
+// Giả lập job chat: trả lời được stream dần qua onJob để xem giao diện streaming trong trình duyệt.
+type MockFile = { id: string; name: string; mime: string; size: number; kind: 'image' | 'video' | 'audio' | 'file' };
+type MockJob = { id: string; question: string; included: string[]; status: string; answer?: string; files?: MockFile[]; tool?: string };
+// Ảnh giả (SVG) cho công cụ "Tạo hình ảnh" — chỉ để xem trình xem ảnh/lưới trong trình duyệt.
+const mockSvg = (hue: number, label: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},55%,62%)"/><stop offset="1" stop-color="hsl(${hue + 40},45%,30%)"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#g)"/><circle cx="512" cy="470" r="210" fill="rgba(255,255,255,.18)"/><text x="512" y="860" font-family="Segoe UI, sans-serif" font-size="64" fill="#fff" text-anchor="middle">${label}</text></svg>`;
+const mockBlobs: Record<string, { mime: string; data: string }> = {};
+function mockFile(kind: MockFile['kind'], name: string, mime: string, data: string): MockFile {
+  const id = Math.random().toString(16).slice(2, 10).padEnd(16, '0');
+  mockBlobs[id] = { mime, data };
+  return { id, name, mime, size: data.length, kind };
+}
+const jobListeners = new Set<(job: MockJob) => void>();
+let mockJobSeq = 0;
+const MOCK_ANSWER = '## Kiến trúc (dữ liệu giả)\n\nĐây là **câu trả lời giả lập** từ `mockStudio.ts` để xem giao diện.\n\n- `src/App.tsx` – giao diện chính\n- `src/auth/login.ts` – đăng nhập\n\n```ts\nexport async function loginUser(name: string) {\n  return createSession(name);\n}\n```\n';
+function simulateJob(job: MockJob) {
+  const emit = (patch: Partial<MockJob>) => { Object.assign(job, patch); jobListeners.forEach(fn => fn({ ...job })); };
+  let i = 0;
+  setTimeout(() => emit({ status: 'sent', answer: 'Đã gửi prompt. Đang chờ Gemini phản hồi…' }), 200);
+  const timer = setInterval(() => {
+    i = Math.min(MOCK_ANSWER.length, i + 40);
+    if (i >= MOCK_ANSWER.length) {
+      clearInterval(timer);
+      if (job.tool === 'image') emit({ status: 'final', answer: 'Đây là 2 phương án hình ảnh (dữ liệu giả).', files: [mockFile('image', 'gemini-image.svg', 'image/svg+xml', mockSvg(250, 'Amee · phương án 1')), mockFile('image', 'gemini-image-2.svg', 'image/svg+xml', mockSvg(20, 'Amee · phương án 2'))] });
+      else if (job.tool === 'canvas') emit({ status: 'final', answer: 'Đã tạo tài liệu (dữ liệu giả).', files: [mockFile('file', 'Bao-cao-du-an.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'PK')], });
+      else emit({ status: 'final', answer: MOCK_ANSWER });
+    }
+    else emit({ status: 'streaming', answer: MOCK_ANSWER.slice(0, i) });
+  }, 120);
+}
+
+// Model + cấp độ tư duy giả: CÙNG cấu trúc với menu thật của Gemini Web (chụp 2026-12-09).
+const MOCK_MODELS = [
+  { id: 'Tự động', label: 'Tự động', description: 'Thích ứng với nhu cầu của bạn' },
+  { id: 'Hydrogen', label: 'Trợ giúp hằng ngày', description: '4 Hydrogen' },
+  { id: 'Neon', label: 'Phân tích sâu hơn', description: '4 Neon' },
+  { id: 'Carbon', label: 'Lập trình và xử lý công việc phức tạp', description: '4 Carbon' }
+];
+const MOCK_LEVELS = [
+  { label: 'Thấp', description: 'Nhanh và hiệu quả' },
+  { label: 'Trung bình', description: 'Độ sâu cân bằng' },
+  { label: 'Cao', description: 'Cực kỳ kỹ lưỡng' }
+];
+const mockModel = { current: 'Carbon', desired: '', thinking: 'Cao' };
+const modelListeners = new Set<(st: unknown) => void>();
+function mockModelState() {
+  return {
+    desired: mockModel.desired,
+    current: mockModel.current,
+    available: MOCK_MODELS.map(m => ({ ...m, selected: m.id === mockModel.current })),
+    thinkingDesired: '',
+    thinkingCurrent: mockModel.current === 'Tự động' ? '' : mockModel.thinking,
+    thinkingLevels: mockModel.current === 'Tự động' ? [] : MOCK_LEVELS.map(l => ({ ...l, selected: l.label === mockModel.thinking })),
+    syncStatus: 'synced' as const,
+    syncError: '',
+    lastSyncAt: Date.now(),
+    connected: true
+  };
+}
+function emitModel() { const st = mockModelState(); modelListeners.forEach(fn => fn(st)); return st; }
+
+// CLI giả: profile Codex/Antigravity, model, hạn mức, một lượt chạy có lệnh + sửa file.
+type MockCliItem = { id: string; at: number; role: string; text?: string; title?: string; detail?: string; status?: string; meta?: string; changes?: { path: string; kind: string }[] };
+const cliListeners = new Set<(st: unknown) => void>();
+const cliProfiles = [
+  { id: 'codex:main', kind: 'codex', kindLabel: 'Codex CLI', name: 'main', home: 'C:/Users/demo/.codex-main', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: true } },
+  { id: 'codex:personal', kind: 'codex', kindLabel: 'Codex CLI', name: 'personal', home: 'C:/Users/demo/.codex-personal', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: true } },
+  { id: 'codex:work', kind: 'codex', kindLabel: 'Codex CLI', name: 'work', home: 'C:/Users/demo/.codex-work', exists: true, loggedIn: true, defaults: { model: 'gpt-6.1-terra', effort: 'high', speed: true } },
+  { id: 'codex:dev', kind: 'codex', kindLabel: 'Codex CLI', name: 'dev', home: 'C:/Users/demo/.codex-dev', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } },
+  { id: 'agy:account1', kind: 'agy', kindLabel: 'Antigravity CLI', name: 'account1', home: 'C:/Users/demo/.agy-account1', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: false } },
+  { id: 'agy:account2', kind: 'agy', kindLabel: 'Antigravity CLI', name: 'account2', home: 'C:/Users/demo/.agy-account2', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }
+];
+const cliState: Record<string, { id: string; status: string; profileId: string; kind: string; model: string; effort: string; speed: boolean; thread: string; items: MockCliItem[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string }> = {};
+const cliGet = (sid: string) => (cliState[sid] ||= { id: sid, status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '' });
+const cliEmit = (sid: string) => { const st = JSON.parse(JSON.stringify(cliGet(sid))); cliListeners.forEach(fn => fn(st)); };
+const cli = {
+  profiles: async () => cliProfiles,
+  addProfile: async (kind: string, name: string) => { const p = { id: `${kind}:${name}`, kind, kindLabel: kind === 'codex' ? 'Codex CLI' : 'Antigravity CLI', name, home: `C:/Users/demo/.${kind === 'codex' ? 'codex' : 'agy'}-${name}`, exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }; cliProfiles.push(p); return p; },
+  removeProfile: async (id: string) => { const i = cliProfiles.findIndex(p => p.id === id); if (i >= 0) cliProfiles.splice(i, 1); return { ok: true }; },
+  login: async () => ({ ok: true, hint: 'Đã mở cửa sổ đăng nhập (giả lập).' }),
+  models: async (id: string) => id.startsWith('codex')
+    ? { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: 'medium', speed: '1.5x nhanh hơn, tiêu hạn mức nhiều hơn' }, { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', efforts: ['low', 'medium', 'high'], defaultEffort: 'low', speed: '1.5x nhanh hơn' }], efforts: [] }
+    : { models: [{ id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', efforts: [], defaultEffort: '', speed: '' }, { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', efforts: [], defaultEffort: '', speed: '' }], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  quota: async (id: string) => id.startsWith('codex')
+    ? { windows: [{ label: '5 giờ', usedPercent: 9, resetsAt: Date.now() + 3 * 3600e3 }, { label: 'Tuần', usedPercent: 40, resetsAt: Date.now() + 4 * 86400e3 }], at: Date.now() }
+    : { windows: [{ group: 'Gemini Models', label: 'Tuần', usedPercent: 97, resetsAt: Date.now() + 4 * 86400e3 }, { group: 'Gemini Models', label: '5 giờ', usedPercent: 1, resetsAt: Date.now() + 2 * 3600e3 }, { group: 'Claude and GPT models', label: 'Tuần', usedPercent: 100, resetsAt: Date.now() + 86400e3 }], at: Date.now() },
+  state: async (sid: string) => cliGet(sid),
+  send: async (sid: string, prompt: string, opts: { profileId: string; model?: string; effort?: string; speed?: boolean }) => {
+    const st = cliGet(sid);
+    const mk = (x: Omit<MockCliItem, 'id' | 'at'>) => ({ id: `m${Math.random().toString(36).slice(2, 8)}`, at: Date.now(), ...x });
+    Object.assign(st, { status: 'running', profileId: opts.profileId, kind: opts.profileId.split(':')[0], model: opts.model || '', effort: opts.effort || '', speed: !!opts.speed });
+    st.items.push(mk({ role: 'user', text: prompt, status: 'done', meta: `${opts.profileId.replace(':', ' · ')}${opts.model ? ' · ' + opts.model : ''}${opts.speed ? ' · Fast' : ''}` }));
+    cliEmit(sid);
+    const steps: (() => void)[] = [
+      () => st.items.push(mk({ role: 'tool', title: 'rg -n "loginUser" src', detail: 'src/auth/login.ts:3:export async function loginUser', status: 'done' })),
+      () => st.items.push(mk({ role: 'file', title: 'src/auth/login.ts', changes: [{ path: 'src/auth/login.ts', kind: 'update' }, { path: 'tests/login.test.ts', kind: 'add' }], status: 'done' })),
+      () => st.items.push(mk({ role: 'tool', title: 'npm test', detail: '> demo@1.0.0 test\n> node --test\n\n# pass 12\n# fail 0', status: 'done' })),
+      () => { st.items.push(mk({ role: 'assistant', text: 'Đã thêm kiểm tra **mật khẩu rỗng** trong `src/auth/login.ts` và một test mới. `npm test`: 12/12 đạt.', status: 'done' })); Object.assign(st, { status: 'done', usage: { input_tokens: 18419, output_tokens: 412 }, thread: '01a256ef-e86e-7640' }); }
+    ];
+    steps.forEach((f, i) => setTimeout(() => { f(); cliEmit(sid); }, 700 * (i + 1)));
+    return { ok: true };
+  },
+  cancel: async (sid: string) => { Object.assign(cliGet(sid), { status: 'cancelled' }); cliEmit(sid); return { ok: true }; },
+  reset: async (sid: string) => { delete cliState[sid]; cliEmit(sid); return cliGet(sid); },
+  close: async (sid: string) => { delete cliState[sid]; return { ok: true }; },
+  onState: (fn: (st: unknown) => void) => { cliListeners.add(fn); return () => cliListeners.delete(fn); }
+};
+
+const remoteInfo = { enabled: false, running: false, port: 47823, error: '', connections: 0, urls: [{ name: 'Wi-Fi', address: '192.168.1.23', url: 'http://192.168.1.23:47823/#k=demo-token-khong-dung-that' }] };
+const remoteListeners = new Set<(info: unknown) => void>();
+function remoteEmit() { for (const fn of remoteListeners) fn({ ...remoteInfo }); }
+
+const handlers: Record<string, unknown> = {
+  cli,
+  prepare: async (question: string) => ({ prompt: `[prompt giả] ${question}`, included: ['package.json', 'src/App.tsx'], totalFiles: files.length, truncated: false, characters: 1200 }),
+  send: async (question: string, _p?: string, _f?: boolean, opts?: { tool?: string }) => {
+    const job: MockJob = { id: `mock-${Date.now().toString(36)}-${++mockJobSeq}`, question, included: ['package.json', 'src/App.tsx'], status: 'queued', tool: opts?.tool || '' };
+    simulateJob(job);
+    return { ...job };
+  },
+  onJob: (fn: (job: MockJob) => void) => { jobListeners.add(fn); return () => jobListeners.delete(fn); },
+  received: {
+    read: async (id: string) => { const b = mockBlobs[id]; if (!b) throw new Error('Không tìm thấy tệp (giả).'); const data = new TextEncoder().encode(b.data); return { id, name: id, mime: b.mime, kind: 'image', size: data.length, data }; },
+    open: async () => true, reveal: async () => true, save: async () => 'C:/Users/demo/Downloads/gemini-image.svg'
+  },
+  uploadSource: async () => ({ ok: true, id: 'ua_1' }),
+  init: async () => ({ workspace: { name: 'demo-app', root: 'C:/demo-app', files, skipped: 3, truncated: false }, connection: { url: 'http://127.0.0.1:47821', connected: true, appVersion: '0.3.0', protocol: 2, extension: { status: 'ok', version: '0.5.0', protocol: 2 } } }),
+  chooseFolder: async () => null,
+  readFile: async (p: string) => ({ path: p, content: content[p] || `// ${p}\nexport {};\n`, size: 200 }),
+  search: async () => [],
+  connection: async () => ({ url: 'http://127.0.0.1:47821', connected: true, appVersion: '0.3.0', protocol: 2, extension: { status: 'ok', version: '0.5.0', protocol: 2 } }),
+  pairInfo: async () => '{ "url": "http://127.0.0.1:47821", "token": "…" }',
+  copy: async () => true,
+  readClipboard: async () => '',
+  cancelJob: async () => true,
+  resetChat: async () => true,
+  proposeWrite: async (p: string) => ({ id: 'act_demo', path: p }),
+  agent,
+  agentFor: () => agent,
+  sessions: { list: async () => [{ id: 'main', goal: agentState.goal, status: 'waiting_approval', turn: 3, pending: 1 }], create: async () => 's2', close: async () => [], onChange: () => noop },
+  rules: { get: async () => ({ status: 'none', rules: '', skills: [], warnings: [], hash: '', limits: { rulesChars: 8000, skillChars: 20000, skills: 12 } }) },
+  git: { status: async () => ({ repo: true, branch: 'main', detached: false, ahead: 0, behind: 0, noCommits: false, outside: 0, files: [{ path: 'src/auth/login.ts', origPath: null, xy: ' M', untracked: false, conflict: false, staged: false, unstaged: true, label: 'sửa', blocked: false }] }) },
+  terminal: { list: async () => [], onUpdate: () => noop },
+  preview: { status: async () => ({ open: false, url: '' }), onChange: () => noop },
+  model: {
+    get: async () => mockModelState(),
+    select: async (target: string) => { mockModel.current = !target || target === 'auto' ? mockModel.current : target; mockModel.desired = target === 'auto' ? '' : target; return emitModel(); },
+    thinking: async (level: string) => { mockModel.thinking = level || mockModel.thinking; return emitModel(); },
+    scan: async () => emitModel(),
+    onChange: (fn: (st: unknown) => void) => { modelListeners.add(fn); return () => modelListeners.delete(fn); }
+  },
+  settings: { get: async () => ({ settings: { maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true, remoteEnabled: false, remotePort: 47823 }, defaults: { maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '' }, ranges: { maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] }, labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetTokens: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (token)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' }, restartKeys: ['bridgePort', 'checkpointDir'], version: '0.3.0', checkpointDirInUse: 'C:/Users/demo/AppData/Roaming/gps/checkpoints' }),
+    set: async (patch: Record<string, unknown>) => {
+      if ('remoteEnabled' in patch) { remoteInfo.enabled = remoteInfo.running = patch.remoteEnabled === true; remoteEmit(); }
+      return (handlers.settings as { get: () => Promise<unknown> }).get();
+    }
+  },
+  remote: {
+    info: async () => remoteInfo,
+    rotate: async () => { remoteInfo.urls = remoteInfo.urls.map(u => ({ ...u, url: u.url.replace(/#k=.*/, '#k=' + Math.random().toString(36).slice(2)) })); remoteEmit(); return remoteInfo; },
+    onChange: (fn: (info: unknown) => void) => { remoteListeners.add(fn); return () => remoteListeners.delete(fn); }
+  }
+};
+
+(window as unknown as { studio: StudioApi }).studio = new Proxy(handlers, {
+  get: (t, k: string) => {
+    if (k in t) return t[k];
+    if (k.startsWith('on')) return () => noop;
+    return async () => null;
+  }
+}) as unknown as StudioApi;

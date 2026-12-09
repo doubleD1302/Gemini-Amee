@@ -7,7 +7,7 @@ import './AgentPanel.css';
 const LABEL: Record<AgentStatus, string> = {
   idle: 'sẵn sàng', running: 'đang chạy', waiting_approval: 'chờ duyệt', waiting_user: 'chờ trả lời', done: 'xong', error: 'lỗi', cancelled: 'đã dừng'
 };
-const title = (s: SessionInfo, n: number) => `Phiên ${n}${s.goal ? ` · ${s.goal.slice(0, 28)}${s.goal.length > 28 ? '…' : ''}` : ''}`;
+const title = (s: SessionInfo, n: number) => `Phiên ${n}${s.goal ? ` · ${s.goal.slice(0, 26)}${s.goal.length > 26 ? '…' : ''}` : ''}`;
 
 function errText(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
@@ -15,15 +15,15 @@ function errText(err: unknown): string {
 }
 
 /**
- * Nhiều phiên Agent song song (Giai đoạn 3, mục 1): mỗi phiên một cuộc trò chuyện Gemini riêng, chung một cầu nối.
- * Tab hiển thị trạng thái của từng phiên (kể cả phiên nền đang chờ bạn duyệt). Extension chỉ điều khiển MỘT tab Gemini,
- * nên các lượt gửi của các phiên được xếp hàng và chạy lần lượt (chuyển qua lại giữa các cuộc trò chuyện).
+ * Nhiều phiên Agent song song (tối đa 3): mỗi phiên một cuộc trò chuyện Gemini riêng, chung một cầu nối.
+ * Tab hiển thị trạng thái của từng phiên (kể cả phiên nền đang chờ bạn duyệt).
  */
-export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChanged }: {
+export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio }: {
   connected: boolean;
   workspaceOpen: boolean;
   onToast: (message: string) => void;
   onFilesChanged?: () => void;
+  onOpenFileInStudio?: (rel: string, line?: number) => void;
 }) {
   const [list, setList] = useState<SessionInfo[]>([{ id: 'main', goal: '', status: 'idle', turn: 0, pending: 0 }]);
   const [active, setActive] = useState('main');
@@ -31,7 +31,7 @@ export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChange
 
   useEffect(() => {
     let alive = true;
-    window.studio.sessions.list().then(l => { if (alive && l.length) setList(l); }).catch(() => undefined);
+    window.studio.sessions.list().then(l => { if (alive && l.length) { setList(l); setActive(a => (l.some(s => s.id === a) ? a : 'main')); } }).catch(() => undefined);
     const off = window.studio.sessions.onChange(l => { if (alive && l.length) { setList(l); setActive(a => (l.some(s => s.id === a) ? a : 'main')); } });
     return () => { alive = false; off(); };
   }, [workspaceOpen]);
@@ -42,7 +42,7 @@ export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChange
   }, []);
   const close = useCallback((id: string) => {
     const s = list.find(x => x.id === id);
-    if (s && s.status !== 'idle' && s.status !== 'done' && !window.confirm('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?')) return;
+    if (s && s.status !== 'idle' && s.status !== 'done' && s.status !== 'cancelled' && !window.confirm('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?')) return;
     window.studio.sessions.close(id).then(l => { setList(l); setActive(a => (a === id ? 'main' : a)); }).catch(e => setErr(errText(e)));
   }, [list]);
 
@@ -54,8 +54,12 @@ export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChange
           {list.map((s, i) => (
             <div key={s.id} className={`agent-session-tab ${s.id === active ? 'on' : ''} ${s.status}`}>
               <button role="tab" aria-selected={s.id === active} onClick={() => setActive(s.id)} title={s.goal || 'Phiên chưa có mục tiêu'}>
-                {title(s, i + 1)}
-                {multi && <span className="agent-session-status">{LABEL[s.status]}{s.pending > 0 ? ` · ${s.pending} chờ duyệt` : ''}</span>}
+                <span>{title(s, i + 1)}</span>
+                {(multi || s.pending > 0) && (
+                  <span className="agent-session-status">
+                    {LABEL[s.status]}{s.pending > 0 ? ` · ${s.pending} chờ duyệt` : ''}
+                  </span>
+                )}
               </button>
               {s.id !== 'main' && <button className="agent-session-close" aria-label={`Đóng phiên ${i + 1}`} onClick={() => close(s.id)}><X size={11} /></button>}
             </div>
@@ -64,7 +68,15 @@ export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChange
         </div>
       )}
       {err && <div className="agent-step error">{err}</div>}
-      <AgentPanel key={active} sessionId={active} connected={connected} workspaceOpen={workspaceOpen} onToast={onToast} onFilesChanged={onFilesChanged} />
+      <AgentPanel
+        key={active}
+        sessionId={active}
+        connected={connected}
+        workspaceOpen={workspaceOpen}
+        onToast={onToast}
+        onFilesChanged={onFilesChanged}
+        onOpenFileInStudio={onOpenFileInStudio}
+      />
     </div>
   );
 }

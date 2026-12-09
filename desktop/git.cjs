@@ -10,7 +10,7 @@
  *  - Commit chỉ gồm các đường dẫn được liệt kê TƯỜNG MINH, phải có trong `git status` hiện tại, nằm trong project, không phải
  *    file nhạy cảm/bị chặn và không đi qua symlink ra ngoài. Dùng `git commit -- <paths>` nên KHÔNG kéo theo file khác đang staged.
  *  - Mặc định TẮT git hook của repo (hook là mã chạy tuỳ ý, có thể đến từ cấu hình repo lạ); người dùng phải bật rõ ràng.
- *  - Việc commit luôn cần người dùng duyệt (nút trong Studio, hoặc thẻ duyệt `run_command`-cấp cho tool git_commit của agent).
+ *  - Việc commit luôn cần người dùng duyệt (nút trong Amee, hoặc thẻ duyệt `run_command`-cấp cho tool git_commit của agent).
  */
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
@@ -39,7 +39,7 @@ function gitEnv() {
 function run(root, args, { timeout = READ_TIMEOUT_MS, env } = {}) {
   return new Promise((resolve, reject) => {
     execFile('git', [...HARDEN, ...args], { cwd: root, timeout, maxBuffer: MAX_BUFFER, windowsHide: true, env: env || gitEnv(), encoding: 'utf8' }, (err, stdout, stderr) => {
-      if (err && err.code === 'ENOENT') return reject(new Error('Không tìm thấy lệnh `git` trên máy. Hãy cài Git (git-scm.com) rồi mở lại Studio.'));
+      if (err && err.code === 'ENOENT') return reject(new Error('Không tìm thấy lệnh `git` trên máy. Hãy cài Git (git-scm.com) rồi mở lại Amee.'));
       if (err && err.killed) return reject(new Error('Lệnh git quá thời gian cho phép và đã bị dừng.'));
       resolve({ stdout: String(stdout || ''), stderr: String(stderr || ''), code: err ? (typeof err.code === 'number' ? err.code : 1) : 0 });
     });
@@ -159,7 +159,7 @@ async function planCommit(root, { message, paths }) {
     if (!p || p.includes('\0')) throw new Error('Đường dẫn trống hoặc không hợp lệ.');
     const f = byPath.get(p);
     if (!f) throw new Error(`"${p}" không có thay đổi nào trong git status (hoặc nằm ngoài project).`);
-    if (f.blocked) throw new Error(`"${p}" bị chặn vì lý do riêng tư/an toàn (file nhạy cảm hoặc đi qua symlink) nên không được commit qua Studio.`);
+    if (f.blocked) throw new Error(`"${p}" bị chặn vì lý do riêng tư/an toàn (file nhạy cảm hoặc đi qua symlink) nên không được commit qua Amee.`);
     if (f.conflict) throw new Error(`"${p}" đang xung đột; hãy giải quyết xung đột trước.`);
     for (const q of [p, f.origPath]) if (q && !seen.has(q)) { seen.add(q); chosen.push(q); }
     if ((f.untracked || f.unstaged) && !addPaths.includes(p)) addPaths.push(p);
