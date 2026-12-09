@@ -281,7 +281,12 @@ function MainApp() {
     if (!window.studio?.cli) return undefined;
     let alive = true;
     for (const id of cliIds) window.studio.cli.state(id).then(st => { if (alive) setCliStates(prev => ({ ...prev, [id]: st })); }).catch(() => undefined);
-    const off = window.studio.cli.onState(st => { if (alive) setCliStates(prev => ({ ...prev, [st.id]: st })); });
+    const off = window.studio.cli.onState(st => {
+      if (!alive) return;
+      setCliStates(prev => ({ ...prev, [st.id]: st }));
+      // Phiên được điều khiển từ điện thoại: hiện trong thanh trái nếu chưa có.
+      if (st.status === 'running') setCliIds(prev => (prev.includes(st.id) || prev.length >= 8 ? prev : [...prev, st.id]));
+    });
     return () => { alive = false; off(); };
   }, [cliIds]);
   const addCliSession = useCallback(() => {
@@ -2541,7 +2546,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             <div className="inspector-footer">
               <TerminalSquare size={14} />
               {agentMode
-                ? <span>Lệnh hệ thống: <strong>luôn cần bạn duyệt</strong> trước khi chạy</span>
+                ? (agentFullAuto
+                  ? <span>Lệnh hệ thống: <strong>tự chạy</strong> · lệnh nguy hiểm vẫn hỏi duyệt</span>
+                  : <span>Lệnh hệ thống: <strong>luôn cần bạn duyệt</strong> trước khi chạy</span>)
                 : <span>Chế độ Chat: <strong>chỉ đọc</strong> · Mọi đề xuất ghi đều qua Diff</span>}
             </div>
           </aside>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#161617">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Studio Remote</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="pair" class="pair" hidden>
+    <div class="pair-box">
+      <div class="mono-mark">GS</div>
+      <h1>Ghép nối với Studio</h1>
+      <p>Trên máy tính: Studio → Inspector → <b>Cài đặt</b> → <b>Điều khiển từ điện thoại</b>, rồi quét mã QR bằng camera điện thoại. Hoặc dán mã ghép nối vào đây.</p>
+      <input id="pair-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Mã ghép nối">
+      <button id="pair-btn" type="button" class="btn primary">Kết nối</button>
+      <p id="pair-err" class="err"></p>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="top">
+      <div class="top-title">
+        <span class="mono-mark sm">GS</span>
+        <span id="ws-name" class="ws">Studio</span>
+      </div>
+      <span id="conn" class="conn" title="Kết nối">đang kết nối…</span>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="cli" class="tab">CLI</button>
+      <button type="button" role="tab" data-tab="agent" class="tab">Agent Gemini</button>
+    </nav>
+
+    <section id="view-cli" class="view" hidden>
+      <div class="bar">
+        <select id="cli-session" aria-label="Phiên CLI"></select>
+        <span id="cli-status" class="status"></span>
+        <button id="cli-reset" type="button" class="btn ghost sm">Hội thoại mới</button>
+      </div>
+      <div class="controls">
+        <select id="cli-profile" aria-label="Profile"></select>
+        <select id="cli-model" aria-label="Model"></select>
+        <select id="cli-effort" aria-label="Mức suy nghĩ"></select>
+        <label id="cli-speed-wrap" class="check"><input id="cli-speed" type="checkbox"> Fast 1.5x</label>
+      </div>
+      <div id="cli-quota" class="quota"></div>
+      <div id="cli-log" class="log" aria-live="polite"></div>
+    </section>
+
+    <section id="view-agent" class="view" hidden>
+      <div class="bar">
+        <select id="agent-session" aria-label="Phiên Agent"></select>
+        <span id="agent-status" class="status"></span>
+      </div>
+      <div id="agent-model" class="sub"></div>
+      <div id="agent-pending" class="pending"></div>
+      <div id="agent-log" class="log" aria-live="polite"></div>
+    </section>
+
+    <footer class="composer">
+      <label id="new-goal-wrap" class="check sm" hidden><input id="new-goal" type="checkbox"> Mục tiêu mới</label>
+      <div class="composer-row">
+        <textarea id="input" rows="2" placeholder="Giao việc…" aria-label="Nội dung"></textarea>
+        <button id="send" type="button" class="btn primary send" aria-label="Gửi">Gửi</button>
+        <button id="stop" type="button" class="btn danger send" hidden>Dừng</button>
+      </div>
+      <p id="toast" class="toast" role="status"></p>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

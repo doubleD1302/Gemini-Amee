@@ -15,11 +15,14 @@ const DEFAULTS = Object.freeze({
   // Agent tự áp dụng thao tác TẠO/SỬA FILE (luôn có checkpoint hoàn tác). Người dùng chọn bật mặc định (2026-12-09).
   // KHÔNG ảnh hưởng lệnh terminal/tiến trình/git commit/xem trước: các tool `exec` luôn cần duyệt.
   autoApplyEdits: true,
-  autoRunCommands: true
+  autoRunCommands: true,
+  // Điều khiển từ điện thoại qua mạng LAN: TẮT mặc định; bật/tắt và đổi cổng áp dụng ngay.
+  remoteEnabled: false,
+  remotePort: 47823
 });
-const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands']);
+const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'remoteEnabled']);
 const RANGES = Object.freeze({
-  maxTurns: [5, 100], contextBudgetChars: [20000, 2000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535]
+  maxTurns: [5, 100], contextBudgetChars: [20000, 2000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535], remotePort: [1025, 65535]
 });
 const RESTART_KEYS = Object.freeze(['bridgePort', 'checkpointDir']);
 const MAX_FILE_BYTES = 64 * 1024;
@@ -118,7 +121,9 @@ const LABELS = {
   maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetChars: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (ký tự)', contextFiles: 'Số file tối đa gửi kèm',
   contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint',
   autoApplyEdits: 'Agent tự ghi/tạo/xoá file (có hoàn tác)',
-  autoRunCommands: 'Toàn quyền: Agent tự chạy lệnh terminal (lệnh nguy hiểm vẫn hỏi)'
+  autoRunCommands: 'Toàn quyền: Agent tự chạy lệnh terminal (lệnh nguy hiểm vẫn hỏi)',
+  remoteEnabled: 'Điều khiển từ điện thoại (mạng LAN)',
+  remotePort: 'Cổng điều khiển từ xa'
 };
 
 module.exports = { SettingsStore, DEFAULTS, RANGES, RESTART_KEYS, LABELS, BOOL_KEYS, sanitize, validateCheckpointDir, clampInt };

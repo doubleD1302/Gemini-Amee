@@ -148,6 +148,16 @@ contextBridge.exposeInMainWorld('studio', {
       return () => ipcRenderer.removeListener('studio:cli', listener);
     }
   },
+  // Điều khiển từ điện thoại (LAN): xem link ghép nối, đổi mã. Bật/tắt qua settings.
+  remote: {
+    info: () => invoke('remote:info'),
+    rotate: () => invoke('remote:rotate'),
+    onChange: callback => {
+      const listener = (_event, info) => callback(info);
+      ipcRenderer.on('studio:remote', listener);
+      return () => ipcRenderer.removeListener('studio:remote', listener);
+    }
+  },
   onFileWritten: callback => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('studio:file-written', listener);

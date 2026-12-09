@@ -101,7 +101,7 @@ export interface AgentApi {
   undo(id: string, force?: boolean): Promise<CheckpointInfo>;
   onState(fn: (state: AgentState) => void): () => void;
 }
-export interface AppSettings { maxTurns: number; contextBudgetChars: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; }
+export interface AppSettings { maxTurns: number; contextBudgetChars: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; }
 export interface SettingsPayload {
   settings: AppSettings; defaults: AppSettings; ranges: Record<string, [number, number]>; labels: Record<string, string>; restartKeys: string[];
   version: string; checkpointDirInUse: string; restartRequired?: string[];
@@ -212,8 +212,12 @@ export interface CliApi {
   onState(fn: (st: CliSessionState) => void): () => void;
 }
 
+export interface RemoteInfo { enabled: boolean; running: boolean; port: number; error: string; urls: { name: string; address: string; url: string }[]; connections: number; }
+export interface RemoteApi { info(): Promise<RemoteInfo>; rotate(): Promise<RemoteInfo>; onChange(fn: (info: RemoteInfo) => void): () => void; }
+
 export interface StudioApi {
   cli: CliApi;
+  remote: RemoteApi;
   init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection}>;
   chooseFolder():Promise<WorkspaceInfo|null>;
   readFile(path:string):Promise<{path:string;content:string;size:number}>;

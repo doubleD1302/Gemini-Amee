@@ -20,6 +20,7 @@
     "electron": "^35.0.0",
     "electron-builder": "^26.0.0",
     "lucide-react": "^0.468.0",
+    "qrcode-generator": "^2.0.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "typescript": "^5.8.0",

@@ -19,8 +19,64 @@ const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
 const { CliProfileStore } = require('./cli-profiles.cjs');
 const { CliService } = require('./cli-runner.cjs');
+const { RemoteServer, loadOrCreateToken, saveToken, newToken, lanAddresses, liteAgent } = require('./remote.cjs');
 let cliProfiles = null;
 let cli = null;
+let remote = null;            // điều khiển từ điện thoại (LAN); chỉ chạy khi bật trong Cài đặt
+let remoteTokenFile = '';
+const remoteAgentTimers = new Map();
+/** Đẩy trạng thái Agent sang điện thoại, gộp tối đa ~3 lần/giây mỗi phiên. */
+function remoteAgentPush(sid) {
+  if (!remote || !remote.isRunning() || remoteAgentTimers.has(sid)) return;
+  remoteAgentTimers.set(sid, setTimeout(() => {
+    remoteAgentTimers.delete(sid);
+    const r = runners.get(sid);
+    if (r && remote) { remote.broadcast('agent', liteAgent(r.snapshot(), sid)); remote.broadcast('sessions', listSessions()); }
+  }, 300));
+}
+function remoteController() {
+  const cliSid = id => { const s = String(id); return s; };
+  const needAgent = sid => { const r = runners.get(sid); if (!r) throw new Error('Không có phiên Agent này.'); return r; };
+  return {
+    state: async () => ({
+      app: 'Gemini Project Studio', version: APP_VERSION,
+      workspace: currentRoot ? { name: path.basename(currentRoot) } : null,
+      agents: listSessions(),
+      cli: { sessions: [...cli.sessions.values()].map(x => ({ id: x.id, status: x.state.status, kind: x.state.kind, title: (x.state.items.find(i => i.role === 'user') || {}).text || '' })), profiles: cliProfiles.list().map(p => ({ id: p.id, kind: p.kind, name: p.name, loggedIn: p.loggedIn, defaults: p.defaults })) },
+      model: bridge ? { current: bridge.modelState().current, thinking: bridge.modelState().thinkingCurrent, connected: bridge.isConnected() } : null
+    }),
+    agent: async sid => liteAgent(needAgent(sid).snapshot(), sid),
+    agentStart: async (sid, text) => { requireWorkspace(); return liteAgent(needAgent(sid).start(text), sid); },
+    agentReply: async (sid, text) => liteAgent(needAgent(sid).reply(text), sid),
+    agentApprove: async (sid, id, decision, reason) => { await needAgent(sid).approve(id, decision, reason); return liteAgent(needAgent(sid).snapshot(), sid); },
+    agentCancel: async sid => liteAgent(needAgent(sid).cancel(), sid),
+    cli: async sid => cli.session(cliSid(sid)).snapshot(),
+    cliSend: async (sid, prompt, o) => { requireWorkspace(); cli.session(cliSid(sid)).send(prompt, o); return cli.session(cliSid(sid)).snapshot(); },
+    cliCancel: async sid => { cli.session(cliSid(sid)).cancel(); return cli.session(cliSid(sid)).snapshot(); },
+    cliReset: async sid => cli.session(cliSid(sid)).reset(),
+    cliModels: async pid => cli.models(pid),
+    cliQuota: async (pid, refresh) => cli.quota(pid, { refresh })
+  };
+}
+function remoteInfo() {
+  const cfg = settingsStore.get();
+  const running = !!(remote && remote.isRunning());
+  const token = remote ? remote.token : '';
+  return {
+    enabled: cfg.remoteEnabled === true, running, port: cfg.remotePort, error: remote ? remote.error : '',
+    urls: running ? lanAddresses().map(a => ({ name: a.name, address: a.address, url: `http://${a.address}:${cfg.remotePort}/#k=${token}` })) : [],
+    connections: remote ? remote.streams.size : 0
+  };
+}
+/** Bật/tắt/đổi cổng theo cài đặt; áp dụng ngay. */
+async function applyRemoteSettings(s) {
+  if (!remote) return;
+  const want = s.remoteEnabled === true;
+  if (!want || remote.port !== s.remotePort) await remote.stop();
+  remote.port = s.remotePort;
+  if (want && !remote.isRunning()) { try { await remote.start(); } catch { /* lỗi hiển thị qua remoteInfo().error */ } }
+  send('studio:remote', remoteInfo());
+}
 let bridge = null;
 let runner = null;            // phiên chính ('main')
 let sessionStore = null;
@@ -67,6 +123,7 @@ function listSessions() {
 /** Cài đặt áp dụng ngay (không cần mở lại ứng dụng). */
 function applyLiveSettings(s) {
   workspace.configureContext({ files: s.contextFiles, chars: s.contextChars });
+  applyRemoteSettings(s).catch(() => {});
   for (const r of runners.values()) {
     r.setLimits({ maxTurns: s.maxTurns, contextBudgetChars: s.contextBudgetChars });
     if (typeof s.autoApplyEdits === 'boolean' && r.defaultAutoEdits !== s.autoApplyEdits) r.setDefaultAutoEdits(s.autoApplyEdits);
@@ -84,6 +141,7 @@ function makeRunner(slot) {
   let lastPendingIds = '';
   r.on('state', snapshot => {
     send('studio:agent', { ...snapshot, sessionId: sid }); send('studio:sessions', listSessions());
+    remoteAgentPush(sid);
     // Báo khi Agent chuyển sang trạng thái cần người dùng (chỉ khi cửa sổ không được focus — Notifier tự kiểm tra).
     const label = runners.size > 1 ? (sid === 'main' ? 'Phiên 1' : `Phiên ${sid.slice(1)}`) : '';
     const agentPending = (snapshot.pending || []).filter(p => p.source === 'agent');
@@ -177,13 +235,17 @@ app.whenReady().then(async () => {
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
   cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot });
   cli.emitNew = s => {
-    s.on('state', st => send('studio:cli', st));
+    s.on('state', st => { send('studio:cli', st); if (remote) remote.broadcast('cli', st); });
     s.on('finished', info => {
       cli.invalidateQuota(info.profileId);
       if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, info.kind === 'codex' ? 'Codex' : 'Antigravity');
       else if (info.status === 'error') notifier.agentAttention({ kind: 'cli-error', id: `cli:${info.sessionId}:${Date.now()}` }, info.kind === 'codex' ? 'Codex' : 'Antigravity');
     });
   };
+  // Điều khiển từ điện thoại: mã ghép nối riêng (userData), server chỉ chạy khi bật trong Cài đặt.
+  remoteTokenFile = path.join(userData, 'remote-state.json');
+  remote = new RemoteServer({ token: loadOrCreateToken(remoteTokenFile), port: settings.remotePort, uiDir: path.join(__dirname, 'remote-ui'), controller: remoteController() });
+  if (settings.remoteEnabled) { try { await remote.start(); } catch { /* lỗi hiển thị trong Cài đặt */ } }
   runner = makeRunner('');
   workspace.configureContext({ files: settings.contextFiles, chars: settings.contextChars });
   bridge.on('job', job => {
@@ -326,6 +388,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('rules:revoke', () => rulesStore.revoke(requireWorkspace()));
   // ----- Cài đặt + kiểm tra cập nhật (chỉ khi người dùng bấm; không tự tải/cài) -----
   ipcMain.handle('settings:get', () => settingsPayload());
+  ipcMain.handle('remote:info', () => remoteInfo());
+  ipcMain.handle('remote:rotate', () => {
+    const t = saveToken(remoteTokenFile, newToken());
+    remote.setToken(t);
+    const info = remoteInfo();
+    send('studio:remote', info);
+    return info;
+  });
   ipcMain.handle('settings:set', (_event, patch) => {
     const r = settingsStore.set(patch, { projectRoot: currentRoot });
     applyLiveSettings(r.settings);
@@ -451,4 +521,4 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 });
 app.on('window-all-closed', () => { if(process.platform!=='darwin') app.quit(); });
-app.on('before-quit', () => { if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });
+app.on('before-quit', () => { if (remote) remote.stop().catch(() => {}); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });

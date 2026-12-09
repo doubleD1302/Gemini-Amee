@@ -1,3 +1,4 @@
+import { RemotePanel } from './RemotePanel';
 import { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AppSettings, SettingsPayload, UpdateResult } from '../types';
@@ -18,7 +19,7 @@ const NUM_KEYS: { key: NumKey; hint: string; restart?: boolean }[] = [
 ];
 
 /**
- * Cài đặt ứng dụng + kiểm tra cập nhật. Không có tuỳ chọn nào làm yếu cơ chế duyệt (lệnh luôn cần duyệt).
+ * Cài đặt ứng dụng + kiểm tra cập nhật + điều khiển từ điện thoại. Toàn quyền chạy lệnh do người dùng bật; lệnh nguy hiểm vẫn cần duyệt.
  * Kiểm tra cập nhật chỉ chạy khi bạn bấm; ứng dụng không tự tải hay cài bản mới, chỉ mở trang phát hành trên GitHub.
  */
 export function SettingsPanel() {
@@ -76,6 +77,7 @@ export function SettingsPanel() {
         <input type="checkbox" checked={autoRun} onChange={e => setAutoRun(e.target.checked)} />
         <small>Lệnh chạy trong thư mục dự án với quyền của bạn · lệnh nguy hiểm vẫn hỏi</small>
       </label>
+      <RemotePanel />
       {NUM_KEYS.map(({ key, hint, restart }) => (
         <label key={key} className="settings-row" title={hint}>
           <span>{data.labels[key]}{restart ? ' *' : ''}</span>

@@ -136,6 +136,10 @@ const cli = {
   onState: (fn: (st: unknown) => void) => { cliListeners.add(fn); return () => cliListeners.delete(fn); }
 };
 
+const remoteInfo = { enabled: false, running: false, port: 47823, error: '', connections: 0, urls: [{ name: 'Wi-Fi', address: '192.168.1.23', url: 'http://192.168.1.23:47823/#k=demo-token-khong-dung-that' }] };
+const remoteListeners = new Set<(info: unknown) => void>();
+function remoteEmit() { for (const fn of remoteListeners) fn({ ...remoteInfo }); }
+
 const handlers: Record<string, unknown> = {
   cli,
   prepare: async (question: string) => ({ prompt: `[prompt giả] ${question}`, included: ['package.json', 'src/App.tsx'], totalFiles: files.length, truncated: false, characters: 1200 }),
@@ -170,7 +174,17 @@ const handlers: Record<string, unknown> = {
     scan: async () => emitModel(),
     onChange: (fn: (st: unknown) => void) => { modelListeners.add(fn); return () => modelListeners.delete(fn); }
   },
-  settings: { get: async () => ({ settings: { maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true }, defaults: { maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '' }, ranges: { maxTurns: [5, 100], contextBudgetChars: [20000, 2000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] }, labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetChars: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (ký tự)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' }, restartKeys: ['bridgePort', 'checkpointDir'], version: '0.3.0', checkpointDirInUse: 'C:/Users/demo/AppData/Roaming/gps/checkpoints' }) }
+  settings: { get: async () => ({ settings: { maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true, remoteEnabled: false, remotePort: 47823 }, defaults: { maxTurns: 25, contextBudgetChars: 240000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '' }, ranges: { maxTurns: [5, 100], contextBudgetChars: [20000, 2000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] }, labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetChars: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (ký tự)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' }, restartKeys: ['bridgePort', 'checkpointDir'], version: '0.3.0', checkpointDirInUse: 'C:/Users/demo/AppData/Roaming/gps/checkpoints' }),
+    set: async (patch: Record<string, unknown>) => {
+      if ('remoteEnabled' in patch) { remoteInfo.enabled = remoteInfo.running = patch.remoteEnabled === true; remoteEmit(); }
+      return (handlers.settings as { get: () => Promise<unknown> }).get();
+    }
+  },
+  remote: {
+    info: async () => remoteInfo,
+    rotate: async () => { remoteInfo.urls = remoteInfo.urls.map(u => ({ ...u, url: u.url.replace(/#k=.*/, '#k=' + Math.random().toString(36).slice(2)) })); remoteEmit(); return remoteInfo; },
+    onChange: (fn: (info: unknown) => void) => { remoteListeners.add(fn); return () => remoteListeners.delete(fn); }
+  }
 };
 
 (window as unknown as { studio: StudioApi }).studio = new Proxy(handlers, {
