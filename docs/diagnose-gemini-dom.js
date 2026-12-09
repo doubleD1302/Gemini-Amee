@@ -168,7 +168,21 @@
       'generated-image img', 'single-image img', 'generated-video img', 'generated-video video', 'generated-music audio',
       'video', 'audio', 'response-element img', '.attachment-container img'
     ],
-    responseFileLink: ['a[download]', 'a[href^="blob:"]']
+    responseFileLink: ['a[download]', 'a[href^="blob:"]'],
+    // Tiến trình suy nghĩ (ĐÃ thấy thật 2026-12-09): trong lúc trả lời, Gemini hiện TỪNG bước một dòng
+    // thinking-overlay > div.thinking-container > div.animated-thinking-content > span ("Evaluating…"); xong thì trống.
+    // Giao diện cũ có khung suy nghĩ đầy đủ (model-thoughts / .thoughts-content) — giữ làm dự phòng, chưa thấy thật.
+    thinkingStep: [
+      'thinking-overlay .animated-thinking-content',
+      'thinking-overlay .thinking-container',
+      'model-thoughts .thoughts-content',
+      '.thoughts-container .thoughts-content'
+    ],
+    // Gợi ý bước tiếp theo (ĐÃ thấy thật): <elicitations><div.elicitations-container>
+    //   <div.elicitations-message role=heading>tiêu đề</div><button.elicitation-item><div.elicitation-label>…</div></button>…
+    elicitations: ['elicitations .elicitations-container', 'elicitations'],
+    elicitationTitle: ['.elicitations-message'],
+    elicitationItem: ['button.elicitation-item', '.elicitation-item']
   };
 
   // Mô tả từng mục để HUD giải thích khi không tìm thấy.
@@ -971,7 +985,50 @@
     return out.slice(0, opts.max || 8);
   }
 
+  function cleanLine(t, max) {
+    return String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  }
+
+  /** Bước suy nghĩ Gemini đang hiển thị trong một câu trả lời ('' nếu không có). */
+  function readThinkingStep(responseEl) {
+    if (!responseEl) return '';
+    for (const sel of SELECTORS.thinkingStep) {
+      for (const el of safeAll(responseEl, sel).list) {
+        if (isOwnUi(el)) continue;
+        const t = cleanLine(el.innerText != null ? el.innerText : el.textContent, 2000);
+        if (t) return t;
+      }
+    }
+    return '';
+  }
+
+  /** Khối gợi ý bước tiếp theo của Gemini: { title, items[] } hoặc null. Tối đa 6 mục, mỗi mục ≤200 ký tự. */
+  function findElicitations(responseEl) {
+    if (!responseEl) return null;
+    for (const sel of SELECTORS.elicitations) {
+      for (const box of safeAll(responseEl, sel).list) {
+        if (isOwnUi(box)) continue;
+        let title = '';
+        for (const ts of SELECTORS.elicitationTitle) {
+          const t = safeAll(box, ts).list[0];
+          if (t) { title = cleanLine(t.textContent, 300); break; }
+        }
+        const items = [];
+        for (const is of SELECTORS.elicitationItem) {
+          for (const b of safeAll(box, is).list) {
+            const label = cleanLine(b.textContent, 200);
+            if (label && !items.includes(label)) items.push(label);
+          }
+          if (items.length) break;
+        }
+        if (items.length) return { title, items: items.slice(0, 6) };
+      }
+    }
+    return null;
+  }
+
   const api = {
+    readThinkingStep, findElicitations,
     TOOL_DEFS, TOOL_IDS, UPLOAD_DEFS, findToolsButton, findToolMenuItems, matchToolOption, matchUploadOption, findToolChips, chipMatchesTool, findPersonalToggle, findResponseMedia,
     SELECTORS, TARGETS, findFirst, findComposer, findResponses, findResponseContent, findStopButton, findNewChat,
     findCodeBlocks, findSendButton, countAttachmentPreviews, findFileInputs,

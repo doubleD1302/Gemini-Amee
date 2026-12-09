@@ -2,7 +2,7 @@
  * Mock `window.studio` CHỈ để xem giao diện trong trình duyệt thường khi phát triển (vite dev, không có Electron/preload).
  * Không được nạp trong bản build (main.tsx chỉ import khi import.meta.env.DEV và thiếu window.studio). Dữ liệu hoàn toàn giả.
  */
-import type { AgentState, StudioApi } from '../types';
+import type { AgentState, AppSettings, SettingsPayload, StudioApi } from '../types';
 
 const files = [
   { path: 'README.md', name: 'README.md', size: 1800 },
@@ -45,7 +45,7 @@ const agent = new Proxy({ state: async () => agentState, previous: async () => n
 });
 // Giả lập job chat: trả lời được stream dần qua onJob để xem giao diện streaming trong trình duyệt.
 type MockFile = { id: string; name: string; mime: string; size: number; kind: 'image' | 'video' | 'audio' | 'file' };
-type MockJob = { id: string; question: string; included: string[]; status: string; answer?: string; files?: MockFile[]; tool?: string };
+type MockJob = { id: string; question: string; included: string[]; status: string; answer?: string; files?: MockFile[]; tool?: string; thoughts?: string[]; thinkingMs?: number; suggestions?: { title: string; items: string[] } };
 // Ảnh giả (SVG) cho công cụ "Tạo hình ảnh" — chỉ để xem trình xem ảnh/lưới trong trình duyệt.
 const mockSvg = (hue: number, label: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},55%,62%)"/><stop offset="1" stop-color="hsl(${hue + 40},45%,30%)"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#g)"/><circle cx="512" cy="470" r="210" fill="rgba(255,255,255,.18)"/><text x="512" y="860" font-family="Segoe UI, sans-serif" font-size="64" fill="#fff" text-anchor="middle">${label}</text></svg>`;
 const mockBlobs: Record<string, { mime: string; data: string }> = {};
@@ -60,17 +60,22 @@ const MOCK_ANSWER = '## Kiến trúc (dữ liệu giả)\n\nĐây là **câu tr�
 function simulateJob(job: MockJob) {
   const emit = (patch: Partial<MockJob>) => { Object.assign(job, patch); jobListeners.forEach(fn => fn({ ...job })); };
   let i = 0;
+  // Các bước suy nghĩ giả: cùng dạng Gemini Web hiện thật (mỗi bước một dòng, lần lượt).
+  const steps = ['Đọc cấu trúc thư mục và package.json', 'Xác định luồng đăng nhập trong src/auth/login.ts', 'Đối chiếu cách App.tsx gọi loginUser', 'Soạn câu trả lời ngắn gọn kèm ví dụ'];
+  const thoughts: string[] = [];
   setTimeout(() => emit({ status: 'sent', answer: 'Đã gửi prompt. Đang chờ Gemini phản hồi…' }), 200);
-  const timer = setInterval(() => {
+  steps.forEach((st, k) => setTimeout(() => { thoughts.push(st); emit({ status: 'sent', thoughts: thoughts.slice() }); }, 500 + k * 900));
+  const started = Date.now();
+  setTimeout(() => { const timer = setInterval(() => {
     i = Math.min(MOCK_ANSWER.length, i + 40);
     if (i >= MOCK_ANSWER.length) {
       clearInterval(timer);
       if (job.tool === 'image') emit({ status: 'final', answer: 'Đây là 2 phương án hình ảnh (dữ liệu giả).', files: [mockFile('image', 'gemini-image.svg', 'image/svg+xml', mockSvg(250, 'Amee · phương án 1')), mockFile('image', 'gemini-image-2.svg', 'image/svg+xml', mockSvg(20, 'Amee · phương án 2'))] });
       else if (job.tool === 'canvas') emit({ status: 'final', answer: 'Đã tạo tài liệu (dữ liệu giả).', files: [mockFile('file', 'Bao-cao-du-an.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'PK')], });
-      else emit({ status: 'final', answer: MOCK_ANSWER });
+      else emit({ status: 'final', answer: MOCK_ANSWER, thinkingMs: 3600, suggestions: { title: 'Bạn có thể làm tiếp theo một trong các hướng sau:', items: ['Viết test cho loginUser', 'Thêm kiểm tra mật khẩu rỗng', 'Giải thích luồng tạo session'] } });
     }
-    else emit({ status: 'streaming', answer: MOCK_ANSWER.slice(0, i) });
-  }, 120);
+    else emit({ status: 'streaming', answer: MOCK_ANSWER.slice(0, i), thinkingMs: Date.now() - started });
+  }, 120); }, 500 + steps.length * 900);
 }
 
 // Model + cấp độ tư duy giả: CÙNG cấu trúc với menu thật của Gemini Web (chụp 2026-12-09).
@@ -153,6 +158,27 @@ const cli = {
 const remoteInfo = { enabled: false, running: false, port: 47823, error: '', connections: 0, urls: [{ name: 'Wi-Fi', address: '192.168.1.23', url: 'http://192.168.1.23:47823/#k=demo-token-khong-dung-that' }] };
 const remoteListeners = new Set<(info: unknown) => void>();
 function remoteEmit() { for (const fn of remoteListeners) fn({ ...remoteInfo }); }
+const defaultSettings: AppSettings = {
+  maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000,
+  bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true,
+  remoteEnabled: false, remotePort: 47823, replyLanguage: 'auto',
+};
+let mockSettings = { ...defaultSettings };
+function settingsPayload(): SettingsPayload {
+  return {
+    settings: mockSettings, defaults: defaultSettings,
+    ranges: { maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] },
+    labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetTokens: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (token)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' },
+    languages: [
+      { id: 'auto', label: 'Tự động (theo câu hỏi)' }, { id: 'vi', label: 'Tiếng Việt' }, { id: 'en', label: 'English' },
+      { id: 'zh', label: '中文（简体）' }, { id: 'ja', label: '日本語' }, { id: 'ko', label: '한국어' },
+      { id: 'fr', label: 'Français' }, { id: 'de', label: 'Deutsch' }, { id: 'es', label: 'Español' },
+      { id: 'pt', label: 'Português' }, { id: 'th', label: 'ไทย' }, { id: 'id', label: 'Bahasa Indonesia' },
+    ],
+    restartKeys: ['bridgePort', 'checkpointDir'],
+    version: '0.3.0', checkpointDirInUse: 'C:/Users/demo/AppData/Roaming/gps/checkpoints',
+  };
+}
 
 const handlers: Record<string, unknown> = {
   cli,
@@ -193,11 +219,19 @@ const handlers: Record<string, unknown> = {
     scan: async () => emitModel(),
     onChange: (fn: (st: unknown) => void) => { modelListeners.add(fn); return () => modelListeners.delete(fn); }
   },
-  settings: { get: async () => ({ settings: { maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true, remoteEnabled: false, remotePort: 47823 }, defaults: { maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '' }, ranges: { maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] }, labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetTokens: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (token)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' }, restartKeys: ['bridgePort', 'checkpointDir'], version: '0.3.0', checkpointDirInUse: 'C:/Users/demo/AppData/Roaming/gps/checkpoints' }),
-    set: async (patch: Record<string, unknown>) => {
+  settings: {
+    get: async () => settingsPayload(),
+    set: async (patch: Partial<AppSettings>) => {
+      mockSettings = { ...mockSettings, ...patch };
       if ('remoteEnabled' in patch) { remoteInfo.enabled = remoteInfo.running = patch.remoteEnabled === true; remoteEmit(); }
-      return (handlers.settings as { get: () => Promise<unknown> }).get();
-    }
+      return settingsPayload();
+    },
+    reset: async () => {
+      mockSettings = { ...defaultSettings };
+      remoteInfo.enabled = remoteInfo.running = false;
+      remoteEmit();
+      return settingsPayload();
+    },
   },
   remote: {
     info: async () => remoteInfo,

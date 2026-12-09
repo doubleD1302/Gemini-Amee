@@ -7,6 +7,7 @@ const workspace = require('./workspace.cjs');
 const tools = require('./tools.cjs');
 const { Bridge, loadOrCreateState, saveState } = require('./bridge.cjs');
 const { SettingsStore, budgetCharsFromSettings, DEFAULTS: SETTING_DEFAULTS, RANGES: SETTING_RANGES, RESTART_KEYS, LABELS: SETTING_LABELS, validateCheckpointDir } = require('./settings.cjs');
+const { REPLY_LANGUAGES } = require('./language.cjs');
 const { checkForUpdate, safeReleaseUrl, RELEASES_URL } = require('./update-check.cjs');
 const APP_VERSION = require('../package.json').version;
 const { CheckpointStore } = require('./checkpoints.cjs');
@@ -96,6 +97,7 @@ let currentRoot = null;
 let lastChatUrl = null;          // cuộc trò chuyện Gemini đang dùng cho chế độ chat
 let chatActive = false;          // đã có ít nhất 1 lượt chat hoàn tất trong chuỗi hội thoại này (lần chạy app này)
 let lastChatSessionId = null;    // phiên chat UI đang nối với cuộc trò chuyện Gemini hiện tại
+let lastChatReplyLanguage = 'auto';
 const chatJobs = new Map();       // jobId -> { question, activePath, priorMessages, retried }
 // Thông báo hệ thống khi cửa sổ không được focus (Gemini trả lời xong, Agent cần duyệt/hỏi/xong).
 const notifier = new Notifier({ Notification, getWindow: () => mainWindow });
@@ -125,21 +127,23 @@ function listSessions() {
 }
 /** Cài đặt áp dụng ngay (không cần mở lại ứng dụng). */
 function applyLiveSettings(s) {
-  workspace.configureContext({ files: s.contextFiles, chars: s.contextChars });
+  workspace.configureContext({ files: s.contextFiles, chars: s.contextChars, replyLanguage: s.replyLanguage });
   applyRemoteSettings(s).catch(() => {});
   for (const r of runners.values()) {
     r.setLimits({ maxTurns: s.maxTurns, contextBudgetChars: budgetCharsFromSettings(s) });
+    r.setReplyLanguage(s.replyLanguage);
     if (typeof s.autoApplyEdits === 'boolean' && r.defaultAutoEdits !== s.autoApplyEdits) r.setDefaultAutoEdits(s.autoApplyEdits);
     if (typeof s.autoRunCommands === 'boolean' && r.defaultAutoExec !== s.autoRunCommands) r.setDefaultAutoExec(s.autoRunCommands);
   }
 }
 function settingsPayload(extra = {}) {
-  return { settings: settingsStore.get(), defaults: SETTING_DEFAULTS, ranges: SETTING_RANGES, labels: SETTING_LABELS, restartKeys: RESTART_KEYS, version: APP_VERSION, checkpointDirInUse: checkpoints ? checkpoints.dir : '', ...extra };
+  const languages = Object.entries(REPLY_LANGUAGES).map(([id, { label }]) => ({ id, label }));
+  return { settings: settingsStore.get(), defaults: SETTING_DEFAULTS, ranges: SETTING_RANGES, labels: SETTING_LABELS, languages, restartKeys: RESTART_KEYS, version: APP_VERSION, checkpointDirInUse: checkpoints ? checkpoints.dir : '', ...extra };
 }
 function makeRunner(slot) {
   const sid = slot || 'main';
   const cfg = settingsStore ? settingsStore.get() : SETTING_DEFAULTS;
-  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), bridge, workspace, tools, checkpoints, getRoot: () => currentRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
+  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), replyLanguage: cfg.replyLanguage, bridge, workspace, tools, checkpoints, getRoot: () => currentRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
   let lastStatus = '';
   let lastPendingIds = '';
   r.on('state', snapshot => {
@@ -192,6 +196,7 @@ function createWindow() {
       webSecurity:true
     }
   });
+  if (process.platform !== 'darwin') mainWindow.removeMenu();
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -271,7 +276,7 @@ app.whenReady().then(async () => {
   remote = new RemoteServer({ token: loadOrCreateToken(remoteTokenFile), port: settings.remotePort, uiDir: path.join(__dirname, 'remote-ui'), controller: remoteController() });
   if (settings.remoteEnabled) { try { await remote.start(); } catch { /* lỗi hiển thị trong Cài đặt */ } }
   runner = makeRunner('');
-  workspace.configureContext({ files: settings.contextFiles, chars: settings.contextChars });
+  workspace.configureContext({ files: settings.contextFiles, chars: settings.contextChars, replyLanguage: settings.replyLanguage });
   bridge.on('job', job => {
     if (job.kind === 'chat') {
       const m = job.conversationUrl && CONV_RE.exec(job.conversationUrl);
@@ -279,12 +284,13 @@ app.whenReady().then(async () => {
       if (job.status === 'final') chatActive = true;
       const meta = chatJobs.get(job.id);
       // Tab Gemini đang ở cuộc trò chuyện khác → gửi lại kèm TOÀN BỘ ngữ cảnh trong chat mới (bản cũ làm mất snapshot).
-      if (job.status === 'error' && job.code === 'conversation_mismatch' && meta && !meta.retried && currentRoot) {
+      if (job.status === 'error' && job.code === 'conversation_mismatch' && meta && !meta.retried && (currentRoot || meta.media)) {
         meta.retried = true;
         try {
-          const ctx = workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, isFollowUp: false, priorMessages: meta.priorMessages });
+          const prompt = meta.media ? meta.question : workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, priorMessages: meta.priorMessages, replyLanguage: meta.replyLanguage }).prompt;
           lastChatUrl = null; chatActive = false;
-          bridge.requeue(job.id, { prompt: ctx.prompt + (meta.attText || ''), newChat: true });
+          lastChatReplyLanguage = meta.media ? 'auto' : meta.replyLanguage;
+          bridge.requeue(job.id, { prompt: prompt + (meta.attText || ''), newChat: true });
           return;
         } catch { /* rơi xuống: báo lỗi như bình thường */ }
       }
@@ -347,6 +353,8 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('studio:send', (_event, question, activePath='', isFollowUp=false, opts=null) => {
     const sessionId = opts && typeof opts.sessionId === 'string' ? opts.sessionId : null;
+    const replyLanguage = settingsStore.get().replyLanguage;
+    const media = isMediaTool(opts);
     const priorMessages = opts && Array.isArray(opts.priorMessages) ? opts.priorMessages : undefined;
     if (sessionId && lastChatSessionId && sessionId !== lastChatSessionId) {
       lastChatUrl = null;
@@ -355,16 +363,17 @@ app.whenReady().then(async () => {
     if (sessionId) lastChatSessionId = sessionId;
     // Chỉ coi là follow-up khi lần chạy app này THỰC SỰ có một cuộc chat Gemini đang diễn ra cho đúng phiên này.
     // Mở lại lịch sử cũ sau khi khởi động lại app → Gemini chưa có snapshot → gửi lại đầy đủ trong chat mới.
-    const followUp = !!isFollowUp && chatActive;
+    const followUp = !!isFollowUp && chatActive && (media || replyLanguage === lastChatReplyLanguage);
     if (!followUp) { lastChatUrl = null; chatActive = false; }
     const list = attachmentsLib.normalizeList(opts && opts.attachments);   // kiểm tra TRƯỚC khi xếp hàng
     const attText = attachmentsLib.renderTextSection(list);
     const images = attachmentsLib.imagePayload(list);
-    const context = isMediaTool(opts)
+    const context = media
       ? { prompt: String(question), included: [], characters: String(question).length }
       : workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp: followUp, priorMessages: followUp ? undefined : priorMessages });
     const queued = bridge.enqueue(String(question), context.prompt + attText, context.included, { kind: 'chat', newChat: !followUp, expectConversation: followUp ? lastChatUrl : null, attachments: images, tool: opts && opts.tool, personal: opts && typeof opts.personal === 'boolean' ? opts.personal : undefined });
-    chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, attText, retried: false });
+    if (!media || !followUp) lastChatReplyLanguage = media ? 'auto' : replyLanguage;
+    chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, attText, media, replyLanguage, retried: false });
     return { ...queued, characters: context.characters + attText.length, attachmentCount: list.length };
   });
   // ---- Tệp nhận từ Gemini: chỉ theo id đã kiểm tra (ReceivedStore.get), không nhận đường dẫn từ giao diện ----

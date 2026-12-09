@@ -1,4 +1,5 @@
 'use strict';
+const { replyLanguageLine } = require('./language.cjs');
 /**
  * Giao thức tool-call dạng VĂN BẢN giữa Amee và Gemini Web.
  *
@@ -163,7 +164,8 @@ function describeChecks(checks) {
   ].join('\n');
 }
 
-function buildSystemPrompt({ specs, projectName, tree, fileCount, truncated, checks, projectRules }) {
+function buildSystemPrompt({ specs, projectName, tree, fileCount, truncated, checks, projectRules, replyLanguage }) {
+  const language = replyLanguageLine(replyLanguage);
   return [
     'Bạn là một AGENT lập trình điều khiển một dự án trên máy người dùng thông qua ứng dụng "Amee".',
     'Bạn KHÔNG tự chạy code hay sửa file. Bạn yêu cầu ứng dụng làm việc đó bằng các khối tool bên dưới; ứng dụng sẽ thực thi (một số cần người dùng duyệt) rồi gửi KẾT QUẢ về cho bạn ở tin nhắn kế tiếp.',
@@ -177,6 +179,7 @@ function buildSystemPrompt({ specs, projectName, tree, fileCount, truncated, che
     '6. Giải thích ngắn gọn bằng ngôn ngữ của người dùng trước các khối tool (kế hoạch 1-3 câu). Khi xong việc, gọi `finish`; phần thân của `finish` là TIN NHẮN HOÀN THÀNH gửi người dùng (markdown ngắn gọn bằng ngôn ngữ của họ: đã làm gì, file nào thay đổi, cách kiểm tra), Amee hiển thị nó trực tiếp trong khung chat.',
     '7. Đường dẫn luôn tương đối so với thư mục gốc dự án, dùng dấu `/`.',
     '8. Với nhiệm vụ nhiều bước, hãy gọi `plan` ĐẦU TIÊN và cập nhật khi tiến triển (mỗi lần gọi thay toàn bộ danh sách). `plan` chỉ để hiển thị cho người dùng, không thực thi gì và không thay thế các tool khác.',
+    ...(language ? [language] : []),
     '',
     '## TOOL KHẢ DỤNG',
     describeTools(specs),

@@ -6,8 +6,8 @@
  * để có thể kiểm thử bằng Node không cần jsdom.
  */
 (function (root) {
-  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'BUTTON', 'MAT-ICON', 'SVG', 'TEXTAREA', 'INPUT']);
-  const HIDDEN_CLASS = /(?:^|\s)(?:cdk-visually-hidden|sr-only|visually-hidden)(?:\s|$)/;
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'BUTTON', 'MAT-ICON', 'SVG', 'TEXTAREA', 'INPUT', 'ELICITATIONS', 'THINKING-OVERLAY', 'MODEL-THOUGHTS']);
+  const HIDDEN_CLASS = /(?:^|\s)(?:cdk-visually-hidden|sr-only|visually-hidden|model-response-label-announcer|screen-reader-model-response-label|thoughts-container)(?:\s|$)/;
 
   const kids = n => (n && n.childNodes ? Array.from(n.childNodes) : []);
   const tag = n => (n && n.nodeType === 1 && n.tagName ? String(n.tagName).toUpperCase() : '');

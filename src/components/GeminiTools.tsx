@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import type { GeminiTool, UploadSource } from '../types';
 import './GeminiTools.css';
+import { t } from '../i18n';
 
 /**
  * Menu "+" giống Gemini Web (chế độ Chat): tải tệp lên, nguồn tải lên trong tab Gemini (Drive/Photos/…),
@@ -58,16 +59,16 @@ export function GeminiToolsMenu({ tool, onTool, personal, onPersonal, onPickFile
   const close = () => { setOpen(false); setSub(''); };
   const pickTool = (t: GeminiTool) => { onTool(tool === t ? '' : t); close(); };
   const needsWeb = !connected;
-  const webTitle = needsWeb ? 'Cần extension đã kết nối với tab Gemini Web' : undefined;
+  const webTitle = needsWeb ? t('Cần extension đã kết nối với tab Gemini Web') : undefined;
 
-  const toolRow = (t: GeminiTool) => {
-    const d = GEMINI_TOOLS[t];
+  const toolRow = (id: GeminiTool) => {
+    const d = GEMINI_TOOLS[id];
     return (
-      <button key={t} type="button" role="menuitemcheckbox" aria-checked={tool === t} className={`gt-item ${tool === t ? 'on' : ''}`}
-        disabled={needsWeb} title={webTitle} onClick={() => pickTool(t)} onMouseEnter={() => !d.more && setSub('')}>
+      <button key={id} type="button" role="menuitemcheckbox" aria-checked={tool === id} className={`gt-item ${tool === id ? 'on' : ''}`}
+        disabled={needsWeb} title={webTitle} onClick={() => pickTool(id)} onMouseEnter={() => !d.more && setSub('')}>
         <span className="gt-ico">{d.icon}</span>
-        <span className="gt-text"><b>{d.label}</b><small>{d.desc}</small></span>
-        {tool === t && <span className="gt-check" aria-hidden="true">✓</span>}
+        <span className="gt-text"><b>{t(d.label)}</b><small>{t(d.desc)}</small></span>
+        {tool === id && <span className="gt-check" aria-hidden="true">✓</span>}
       </button>
     );
   };
@@ -75,30 +76,30 @@ export function GeminiToolsMenu({ tool, onTool, personal, onPersonal, onPickFile
   return (
     <div className="gt-wrap" ref={wrap}>
       <button type="button" className={`gt-plus ${open ? 'open' : ''} ${tool ? 'has-tool' : ''}`} disabled={disabled}
-        aria-haspopup="menu" aria-expanded={open} aria-label="Tải tệp lên và công cụ Gemini" title="Tải tệp lên và công cụ Gemini"
+        aria-haspopup="menu" aria-expanded={open} aria-label={t('Tải tệp lên và công cụ Gemini')} title={t('Tải tệp lên và công cụ Gemini')}
         onClick={() => { setOpen(v => !v); setSub(''); }}>
         <Plus size={16} />
       </button>
       <input ref={input} type="file" multiple hidden onChange={e => { const list = Array.from(e.target.files || []); e.target.value = ''; if (list.length) onPickFiles(list); }} />
       {open && (
-        <div className="gt-menu" role="menu" aria-label="Tải tệp lên và công cụ">
+        <div className="gt-menu" role="menu" aria-label={t('Tải tệp lên và công cụ')}>
           <button type="button" role="menuitem" className="gt-item" onMouseEnter={() => setSub('')} onClick={() => { close(); input.current?.click(); }}>
-            <span className="gt-ico"><Paperclip size={15} /></span><span className="gt-text"><b>Tải tệp lên</b><small>Ảnh, tài liệu, tệp mã nguồn</small></span>
+            <span className="gt-ico"><Paperclip size={15} /></span><span className="gt-text"><b>{t('Tải tệp lên')}</b><small>{t('Ảnh, tài liệu, tệp mã nguồn')}</small></span>
           </button>
           <button type="button" role="menuitem" className="gt-item" disabled={needsWeb} title={webTitle} onMouseEnter={() => setSub('')} onClick={() => { close(); onUploadSource('drive'); }}>
-            <span className="gt-ico"><HardDrive size={15} /></span><span className="gt-text"><b>Thêm từ Drive</b><small>Chọn tệp trong tab Gemini</small></span>
+            <span className="gt-ico"><HardDrive size={15} /></span><span className="gt-text"><b>{t('Thêm từ Drive')}</b><small>{t('Chọn tệp trong tab Gemini')}</small></span>
           </button>
           <div className={`gt-item gt-parent ${sub === 'uploads' ? 'on' : ''}`} role="menuitem" aria-haspopup="menu" aria-expanded={sub === 'uploads'} tabIndex={0}
             onMouseEnter={() => setSub('uploads')} onClick={() => setSub(s => (s === 'uploads' ? '' : 'uploads'))} onKeyDown={e => { if (e.key === 'Enter' || e.key === 'ArrowRight') setSub('uploads'); }}>
-            <span className="gt-ico"><Ellipsis size={15} /></span><span className="gt-text"><b>Lựa chọn tải lên khác</b></span><ChevronRight size={14} className="gt-chev" />
+            <span className="gt-ico"><Ellipsis size={15} /></span><span className="gt-text"><b>{t('Lựa chọn tải lên khác')}</b></span><ChevronRight size={14} className="gt-chev" />
             {sub === 'uploads' && (
               <div className="gt-menu gt-submenu" role="menu" onClick={e => e.stopPropagation()}>
                 {UPLOAD_MORE.map(u => (
                   <button key={u.id} type="button" role="menuitem" className="gt-item" disabled={needsWeb} title={webTitle} onClick={() => { close(); onUploadSource(u.id); }}>
-                    <span className="gt-ico">{u.icon}</span><span className="gt-text"><b>{u.label}</b></span>
+                    <span className="gt-ico">{u.icon}</span><span className="gt-text"><b>{t(u.label)}</b></span>
                   </button>
                 ))}
-                <p className="gt-note">Mở bộ chọn trong tab Gemini; tệp sẽ đi kèm câu hỏi kế tiếp.</p>
+                <p className="gt-note">{t('Mở bộ chọn trong tab Gemini; tệp sẽ đi kèm câu hỏi kế tiếp.')}</p>
               </div>
             )}
           </div>
@@ -106,20 +107,20 @@ export function GeminiToolsMenu({ tool, onTool, personal, onPersonal, onPickFile
           {(['search', 'image', 'video'] as GeminiTool[]).map(toolRow)}
           <div className={`gt-item gt-parent ${sub === 'tools' ? 'on' : ''}`} role="menuitem" aria-haspopup="menu" aria-expanded={sub === 'tools'} tabIndex={0}
             onMouseEnter={() => setSub('tools')} onClick={() => setSub(s => (s === 'tools' ? '' : 'tools'))} onKeyDown={e => { if (e.key === 'Enter' || e.key === 'ArrowRight') setSub('tools'); }}>
-            <span className="gt-ico"><Ellipsis size={15} /></span><span className="gt-text"><b>Các công cụ khác</b></span><ChevronRight size={14} className="gt-chev" />
+            <span className="gt-ico"><Ellipsis size={15} /></span><span className="gt-text"><b>{t('Các công cụ khác')}</b></span><ChevronRight size={14} className="gt-chev" />
             {sub === 'tools' && (
               <div className="gt-menu gt-submenu up" role="menu" onClick={e => e.stopPropagation()}>
                 {(['music', 'canvas', 'deep_research', 'guided'] as GeminiTool[]).map(toolRow)}
-                <label className="gt-item gt-toggle" title="Bật/tắt Trí thông minh cá nhân trên Gemini Web (Labs) trước khi gửi">
+                <label className="gt-item gt-toggle" title={t('Bật/tắt Trí thông minh cá nhân trên Gemini Web (Labs) trước khi gửi')}>
                   <span className="gt-ico"><UserRound size={15} /></span>
-                  <span className="gt-text"><b>Trí thông minh cá nhân</b><small>{personal === undefined ? 'Labs · đang theo Gemini Web' : 'Labs'}</small></span>
+                  <span className="gt-text"><b>{t('Trí thông minh cá nhân')}</b><small>{personal === undefined ? t('Labs · đang theo Gemini Web') : 'Labs'}</small></span>
                   <input type="checkbox" role="switch" checked={personal === true} disabled={needsWeb} onChange={e => onPersonal(e.target.checked)} />
                   <span className="gt-switch" aria-hidden="true" />
                 </label>
               </div>
             )}
           </div>
-          {needsWeb && <p className="gt-note">Công cụ Gemini cần extension đã kết nối với tab Gemini Web.</p>}
+          {needsWeb && <p className="gt-note">{t('Công cụ Gemini cần extension đã kết nối với tab Gemini Web.')}</p>}
         </div>
       )}
     </div>
@@ -129,10 +130,11 @@ export function GeminiToolsMenu({ tool, onTool, personal, onPersonal, onPickFile
 /** Nút công cụ đang chọn, hiện trong khung nhập (giống "Bỏ chọn Hình ảnh" của Gemini). */
 export function GeminiToolChip({ tool, onClear }: { tool: GeminiTool; onClear: () => void }) {
   const d = GEMINI_TOOLS[tool];
+  const label = t('Bỏ chọn {tool}', { tool: t(d.chip) });
   return (
-    <button type="button" className="gt-chip" onClick={onClear} aria-label={`Bỏ chọn ${d.chip}`} title={MEDIA_TOOLS.has(tool) ? `${d.label}: chỉ gửi đúng câu mô tả, không kèm mã nguồn dự án. Bấm để bỏ chọn.` : `Bỏ chọn ${d.chip}`}>
+    <button type="button" className="gt-chip" onClick={onClear} aria-label={label} title={MEDIA_TOOLS.has(tool) ? t('{tool}: chỉ gửi đúng câu mô tả, không kèm mã nguồn dự án. Bấm để bỏ chọn.', { tool: t(d.label) }) : label}>
       <span className="gt-chip-ico">{d.icon}</span>
-      <span>{d.chip}</span>
+      <span>{t(d.chip)}</span>
       <X size={12} className="gt-chip-x" />
     </button>
   );

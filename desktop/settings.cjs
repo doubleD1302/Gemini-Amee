@@ -10,6 +10,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { normalizeReplyLanguage, REPLY_LANGUAGES } = require('./language.cjs');
 
 const DEFAULTS = Object.freeze({
   maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '',
@@ -19,7 +20,9 @@ const DEFAULTS = Object.freeze({
   autoRunCommands: true,
   // Điều khiển từ điện thoại qua mạng LAN: TẮT mặc định; bật/tắt và đổi cổng áp dụng ngay.
   remoteEnabled: false,
-  remotePort: 47823
+  remotePort: 47823,
+  // Ngôn ngữ AI trả lời (Chat + Agent): 'auto' = theo câu hỏi. Xem desktop/language.cjs.
+  replyLanguage: 'auto'
 });
 const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'remoteEnabled']);
 const RANGES = Object.freeze({
@@ -76,6 +79,7 @@ function sanitize(raw) {
   for (const k of Object.keys(RANGES)) out[k] = clampInt(r[k], RANGES[k], DEFAULTS[k]);
   out.checkpointDir = typeof r.checkpointDir === 'string' && r.checkpointDir.length <= 500 && !r.checkpointDir.includes('\0') ? r.checkpointDir.trim() : '';
   for (const k of BOOL_KEYS) out[k] = typeof r[k] === 'boolean' ? r[k] : DEFAULTS[k];
+  out.replyLanguage = normalizeReplyLanguage(r.replyLanguage);
   return out;
 }
 
@@ -98,6 +102,11 @@ class SettingsStore {
     for (const k of Object.keys(p)) {
       if (!(k in DEFAULTS)) throw new Error(`Cài đặt không tồn tại: ${k}`);
       if (k === 'checkpointDir') { next.checkpointDir = validateCheckpointDir(p[k], projectRoot); continue; }
+      if (k === 'replyLanguage') {
+        if (normalizeReplyLanguage(p[k]) !== p[k]) throw new Error(`${LABELS[k]} không hợp lệ.`);
+        next[k] = p[k];
+        continue;
+      }
       if (BOOL_KEYS.includes(k)) {
         if (typeof p[k] !== 'boolean') throw new Error(`${LABELS[k]} phải là bật/tắt.`);
         next[k] = p[k];
@@ -129,7 +138,8 @@ const LABELS = {
   autoApplyEdits: 'Agent tự ghi/tạo/xoá file (có hoàn tác)',
   autoRunCommands: 'Toàn quyền: Agent tự chạy lệnh terminal (lệnh nguy hiểm vẫn hỏi)',
   remoteEnabled: 'Điều khiển từ điện thoại (mạng LAN)',
-  remotePort: 'Cổng điều khiển từ xa'
+  remotePort: 'Cổng điều khiển từ xa',
+  replyLanguage: 'Ngôn ngữ AI trả lời'
 };
 
-module.exports = { SettingsStore, budgetCharsFromSettings, DEFAULTS, RANGES, RESTART_KEYS, LABELS, BOOL_KEYS, sanitize, validateCheckpointDir, clampInt };
+module.exports = { REPLY_LANGUAGES, SettingsStore, budgetCharsFromSettings, DEFAULTS, RANGES, RESTART_KEYS, LABELS, BOOL_KEYS, sanitize, validateCheckpointDir, clampInt };

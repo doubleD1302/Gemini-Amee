@@ -63,6 +63,20 @@ test('SettingsStore: strict validation on set, atomic persistence, restart flags
   assert.ok(!fs.existsSync(file));
 });
 
+test('reply language: old settings default to auto and only supported IDs can be saved', () => {
+  const file = path.join(tmp('gps-language-'), 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({ maxTurns: 33 }));
+  const store = new SettingsStore(file);
+  assert.equal(store.get().replyLanguage, 'auto');
+  assert.equal(store.get().maxTurns, 33);
+  assert.throws(() => store.set({ replyLanguage: 'constructor' }), /không hợp lệ/);
+  assert.throws(() => store.set({ replyLanguage: null }), /không hợp lệ/);
+  assert.deepEqual(store.set({ replyLanguage: 'ja' }).restartRequired, []);
+  assert.equal(new SettingsStore(file).get().replyLanguage, 'ja');
+  assert.equal(sanitize({ replyLanguage: 'unknown' }).replyLanguage, 'auto');
+  assert.equal(store.reset().replyLanguage, 'auto');
+});
+
 test('checkpoint directory must be absolute, writable, not a drive root, and OUTSIDE (and not containing) the project', () => {
   const base = tmp('gps-cp-');
   const project = path.join(base, 'proj');

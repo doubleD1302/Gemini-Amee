@@ -17,6 +17,33 @@ const UPLOAD_TARGETS = ['drive', 'photos', 'notebook', 'code'];
 /** '' = không công cụ nào (extension bỏ công cụ đang chọn). Mọi giá trị lạ → ''. */
 function normalizeTool(t) { return typeof t === 'string' && TOOL_IDS.includes(t) ? t : ''; }
 
+/** Một dòng văn bản hiển thị: bỏ ký tự điều khiển/ẩn, gộp khoảng trắng, cắt độ dài. */
+function cleanLine(raw, max) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+/** Các bước suy nghĩ Gemini hiển thị (dữ liệu không tin cậy, chỉ để hiện chữ): ≤40 bước, mỗi bước ≤600 ký tự, bỏ trùng liền kề. */
+function cleanThoughts(raw) {
+  if (!Array.isArray(raw)) return null;
+  const out = [];
+  for (const t of raw.slice(0, 80)) {
+    const line = cleanLine(t, 600);
+    if (line && out[out.length - 1] !== line) out.push(line);
+  }
+  return out.slice(-40);
+}
+/** Gợi ý bước tiếp theo của Gemini: { title ≤300, items ≤6 × ≤200 } hoặc null. */
+function cleanSuggestions(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return null;
+  const items = [];
+  for (const it of raw.items.slice(0, 12)) {
+    const line = cleanLine(it, 200);
+    if (line && !items.includes(line)) items.push(line);
+  }
+  if (!items.length) return null;
+  return { title: cleanLine(raw.title, 300), items: items.slice(0, 6) };
+}
+
 function cleanModelText(raw, max = 80) {
   if (typeof raw !== 'string') return '';
   const s = raw.replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -622,6 +649,10 @@ class Bridge extends EventEmitter {
         if (job.status === 'final') return this.json(res, 200, { ok: true, duplicate: true });
         const patch = { status: body.status, answer: body.text.slice(0, 200_000), code: typeof body.code === 'string' ? body.code.slice(0, 40) : '' };
         if (Number.isInteger(body.fileErrors) && body.fileErrors > 0) patch.fileErrors = Math.min(body.fileErrors, this.maxFilesPerJob);
+        const thoughts = cleanThoughts(body.thoughts);
+        if (thoughts && thoughts.length) patch.thoughts = thoughts;
+        if (Number.isFinite(body.thinkingMs) && body.thinkingMs > 0) patch.thinkingMs = Math.min(Math.round(body.thinkingMs), 3_600_000);
+        if (body.status === 'final') { const sug = cleanSuggestions(body.suggestions); if (sug) patch.suggestions = sug; }
         if (typeof body.conversationUrl === 'string' && /^https:\/\/gemini\.google\.com\//.test(body.conversationUrl)) patch.conversationUrl = body.conversationUrl.slice(0, 300);
         this.setJob(job, patch);
         return this.json(res, 200, { ok: true });
@@ -676,4 +707,4 @@ class Bridge extends EventEmitter {
     }
   }
 }
-module.exports = { Bridge, loadOrCreateState, saveState, VERSION, PROTOCOL, DEFAULT_PORT, TOOL_IDS, UPLOAD_TARGETS, normalizeTool };
+module.exports = { Bridge, loadOrCreateState, saveState, VERSION, PROTOCOL, DEFAULT_PORT, TOOL_IDS, UPLOAD_TARGETS, normalizeTool, cleanThoughts, cleanSuggestions };

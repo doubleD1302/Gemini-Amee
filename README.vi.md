@@ -1,0 +1,64 @@
+<div align="center">
+
+<img src="public/favicon.svg" width="80" height="80" alt="Logo Amee">
+
+# Amee
+
+**Trợ lý lập trình trên máy tính dùng Gemini Web**
+
+Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc chạy Codex và Antigravity CLI trong cùng một dự án. Amee dùng phiên Gemini Web đang mở trong trình duyệt của bạn.
+
+[![Tải cho Windows](https://img.shields.io/badge/T%E1%BA%A3i%20cho%20Windows-GitHub%20Releases-A5A3F2?style=for-the-badge)](https://github.com/doubleD1302/Gemini-Amee/releases/latest)
+
+[English](README.md) · Tiếng Việt · [Tải mã nguồn ZIP](https://github.com/doubleD1302/Gemini-Amee/archive/refs/heads/main.zip)
+
+</div>
+
+## Amee làm được gì
+
+| Chế độ | Cách dùng |
+| --- | --- |
+| **Chat** | Hỏi đáp chỉ đọc về dự án. Amee chọn file liên quan và bạn có thể ghim thêm bằng `@`. Xem các bước suy nghĩ Gemini hiển thị và bấm gửi câu hỏi gợi ý khi có. |
+| **Agent** | Giao việc nhiều bước cho Gemini. Amee hiện kế hoạch và diff, tạo điểm hoàn tác và hỗ trợ tối đa ba phiên Agent song song. |
+| **CLI** | Chạy Codex CLI hoặc Antigravity CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. |
+
+Chọn **Tiếng Việt hoặc English** cho giao diện desktop chính và đặt ngôn ngữ Gemini trả lời riêng trong **Cài đặt → Ngôn ngữ**. Một số nhãn trong bảng Agent, Git, Terminal, CLI, Hướng dẫn và giao diện điện thoại vẫn dùng tiếng Việt.
+
+Vào **Cài đặt → Lối tắt** để gán lại phím hoặc bấm **Ctrl+/** để xem các phím đang dùng. Mặc định **Ctrl+K** tìm file, **Ctrl+N** mở chat mới và **Ctrl+Shift+A** chuyển giữa Chat và Agent.
+
+## Chạy Amee
+
+Nút tải mở trang GitHub Releases. Nếu trang chưa có bộ cài, hãy tải mã nguồn ZIP hoặc clone repo. Cần Node.js 22 trở lên.
+
+```sh
+git clone https://github.com/doubleD1302/Gemini-Amee.git
+cd Gemini-Amee
+npm ci
+npm run dev
+```
+
+Trên Windows, `npm run package:win` tạo bộ cài và bản chạy thẳng trong thư mục `release/`. Xem [hướng dẫn đóng gói](docs/PACKAGING.md) để biết tên file và cách ký số.
+
+### Kết nối Gemini Web
+
+1. Mở `chrome://extensions` hoặc `edge://extensions` và bật **Chế độ dành cho nhà phát triển**.
+2. Chọn **Tải tiện ích đã giải nén** rồi chọn [thư mục `extension/`](extension/).
+3. Đăng nhập [Gemini Web](https://gemini.google.com/app), mở hoặc tải lại tab, rồi bấm **Cho phép** khi Amee hỏi ghép nối.
+
+Amee cũng có thể chép prompt đã chuẩn bị vào bộ nhớ tạm để bạn dán câu hỏi và đưa câu trả lời về thủ công.
+
+## Dữ liệu dự án và quyền
+
+- Amee Bridge kết nối với ứng dụng qua loopback. Tiện ích gửi prompt và các file đi kèm tới Gemini Web trong trình duyệt đã đăng nhập. Không cần API key Gemini.
+- Agent có thể ghi file và chạy lệnh theo cài đặt của bạn. Kiểm tra **Tự ghi file** và **Tự chạy lệnh** trước khi giao việc. Lệnh phá huỷ, commit Git và xem trước web vẫn cần duyệt.
+- Tiện ích đọc giao diện Gemini Web trực tiếp. Nếu Gemini đổi giao diện và làm gián đoạn kết nối, hãy tải lại tiện ích hoặc dùng cách sao chép và dán. Công cụ Gemini và tải tệp tạo ra đang ở giai đoạn thử nghiệm.
+
+## Phát triển
+
+```sh
+npm test
+npm run typecheck
+npm run build
+```
+
+[Kiến trúc và quy ước đóng góp](CLAUDE.md) · [Giấy phép MIT](LICENSE)
