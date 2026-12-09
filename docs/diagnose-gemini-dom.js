@@ -253,6 +253,18 @@
     return findFirst(responseEl, SELECTORS.responseContent, { requireVisible: false });
   }
 
+  function findResponseParts(responseEl) {
+    const selectors = [...SELECTORS.responseContent, 'table-block', 'table', '[role="table"]'];
+    const candidates = safeAll(responseEl, selectors.join(',')).list;
+    const selected = new Set(candidates);
+    return candidates.filter(part => {
+      for (let parent = part.parentElement; parent && parent !== responseEl; parent = parent.parentElement) {
+        if (selected.has(parent)) return false;
+      }
+      return true;
+    });
+  }
+
   function findStopButton(doc, opts) {
     return findFirst(doc, SELECTORS.stopButton, opts);
   }
@@ -1030,7 +1042,7 @@
   const api = {
     readThinkingStep, findElicitations,
     TOOL_DEFS, TOOL_IDS, UPLOAD_DEFS, findToolsButton, findToolMenuItems, matchToolOption, matchUploadOption, findToolChips, chipMatchesTool, findPersonalToggle, findResponseMedia,
-    SELECTORS, TARGETS, findFirst, findComposer, findResponses, findResponseContent, findStopButton, findNewChat,
+    SELECTORS, TARGETS, findFirst, findComposer, findResponses, findResponseContent, findResponseParts, findStopButton, findNewChat,
     findCodeBlocks, findSendButton, countAttachmentPreviews, findFileInputs,
     findModelSwitcher, extractModelNameFromLabel, readCurrentModel, findModelMenuItems, matchModelOption,
     findModeMenuRoot, findGemModeItems, findThinkingTrigger, findThinkingMenuItems, matchThinkingOption, shortModelName,

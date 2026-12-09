@@ -35,6 +35,18 @@ function agentApi(sid) {
 contextBridge.exposeInMainWorld('studio', {
   init: () => invoke('studio:init'),
   chooseFolder: () => invoke('studio:choose-folder'),
+  projects: {
+    list: () => invoke('projects:list'),
+    open: (id, root) => invoke('projects:open', id, root),
+    addFolders: id => invoke('projects:add-folders', id),
+    edit: (id, patch) => invoke('projects:edit', id, patch),
+    reorder: (id, direction) => invoke('projects:reorder', id, direction),
+    removeFolder: (id, root) => invoke('projects:remove-folder', id, root),
+    remove: id => invoke('projects:remove', id),
+    reveal: (id, root) => invoke('projects:reveal', id, root),
+    search: (id, query) => invoke('projects:search', id, query),
+    runAction: (id, index) => invoke('projects:run-action', id, index)
+  },
   readFile: path => invoke('studio:read-file',path),
   writeFile: (path, content) => invoke('studio:write-file', path, content),
   search: query => invoke('studio:search',query),

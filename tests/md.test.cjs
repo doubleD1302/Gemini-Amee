@@ -72,6 +72,42 @@ test('skips buttons, icons and visually-hidden labels; collapses blank lines',()
 
 test('empty / null input is safe',()=>{assert.equal(htmlToMarkdown(null),'');assert.equal(htmlToMarkdown(el('div')),'');});
 
+test('retains numbered list start and nesting across paragraphs and code fences', () => {
+  const code = 'const a = 1;  \n\n\nconst b = 2;';
+  const list = el('ol', { start: '9' },
+    el('li', {}, el('p', {}, 'Kiến trúc'), el('ul', {}, el('li', {}, 'Thành chính'))),
+    el('li', {}, el('p', {}, 'Quy luật'), el('p', {}, 'Giải thích thêm'), codeBlock('typescript', code)),
+    el('li', {}, 'Cân bằng'));
+  const md = htmlToMarkdown(list);
+  assert.match(md, /^9\. Kiến trúc\n {3}- Thành chính\n10\. Quy luật\n\n {4}Giải thích thêm/m);
+  assert.ok(md.includes('const a = 1;  \n\n\n    const b = 2;'));
+  assert.match(md, / {4}\x60{3}\n11\. Cân bằng$/);
+});
+
+test('serializes wrapped tables with alignment, escaped pipes and multiline cells', () => {
+  const table = el('response-element', { class: 'no-md' }, el('table-block', {}, el('div', { class: 'table-content' },
+    el('table', {},
+      el('thead', {}, el('tr', {}, el('th', {}, 'Ghi chú'), el('th', { style: 'text-align: right' }, 'Điểm'))),
+      el('tbody', {},
+        el('tr', {}, el('td', {}, 'Quartz | Jade', el('br'), el('strong', {}, 'Cedar')), el('td', {}, '10')),
+        el('tr', {}, el('td', { colspan: '2' }, 'Tổng')))))));
+  assert.equal(htmlToMarkdown(table), [
+    '| Ghi chú | Điểm |',
+    '| --- | ---: |',
+    '| Quartz \\| Jade<br>**Cedar** | 10 |',
+    '| Tổng |  |',
+  ].join('\n'));
+});
+
+test('extracts the original TeX once from a Gemini formula with MathML and visual copies', () => {
+  const formula = el('div', { 'data-math': 'true' }, el('span', { class: 'katex' },
+    el('span', { class: 'katex-mathml' }, el('math', {}, el('semantics', {},
+      el('mrow', {}, 'a2+b2=c2'), el('annotation', { encoding: 'application/x-tex' }, 'a^2+b^2=c^2')))),
+    el('span', { class: 'katex-html', 'aria-hidden': 'true' }, 'a2+b2=c2')));
+  assert.equal(htmlToMarkdown(formula), '$$\na^2+b^2=c^2\n$$');
+  assert.equal(htmlToMarkdown(el('p', {}, 'Với ', el('span', { 'data-math': 'x^2' }), '.')), 'Với $x^2$.');
+});
+
 /* ---------- Cấu trúc THẬT của Gemini Web (khung xương chụp bằng chẩn đoán ngày 2026-11-14, giao diện tiếng Việt) ----------
    message-content > div.markdown > p/ol/ul/h3 + response-element.no-md > code-block > div.code-block > div.formatted-code-block-internal-container
    > div.animated-opacity > [div.code-block-decoration > span(nhãn) + div.buttons > gem-icon-button > button > gem-icon > mat-icon] + pre > code#code-content > span.hljs-*  */

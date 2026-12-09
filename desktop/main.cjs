@@ -15,6 +15,7 @@ const { AgentRunner } = require('./agent.cjs');
 const { SessionStore } = require('./sessions.cjs');
 const { openInEditor } = require('./editor.cjs');
 const { RulesStore } = require('./project-rules.cjs');
+const { ProjectStore, resolveFolder, sameFolder } = require('./projects.cjs');
 const git = require('./git.cjs');
 const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
@@ -94,10 +95,13 @@ let terminal = null;
 let preview = null;
 let mainWindow = null;
 let currentRoot = null;
+let projects = null;
+let restoreWarning = '';
 let lastChatUrl = null;          // cuộc trò chuyện Gemini đang dùng cho chế độ chat
 let chatActive = false;          // đã có ít nhất 1 lượt chat hoàn tất trong chuỗi hội thoại này (lần chạy app này)
 let lastChatSessionId = null;    // phiên chat UI đang nối với cuộc trò chuyện Gemini hiện tại
 let lastChatReplyLanguage = 'auto';
+let chatGeneration = 0;
 const chatJobs = new Map();       // jobId -> { question, activePath, priorMessages, retried }
 // Thông báo hệ thống khi cửa sổ không được focus (Gemini trả lời xong, Agent cần duyệt/hỏi/xong).
 const notifier = new Notifier({ Notification, getWindow: () => mainWindow });
@@ -111,11 +115,12 @@ function toUI(index) {
   return { name:index.name, root:index.root, files:index.files, skipped:index.skipped, truncated:index.truncated };
 }
 function currentIndex() {
-  return currentRoot ? toUI(workspace.scanProject(currentRoot)) : null;
+  if (!currentRoot) return null;
+  try { return toUI(workspace.scanProject(resolveFolder(currentRoot, true))); } catch { return null; }
 }
 function requireWorkspace() {
   if (!currentRoot) throw new Error('Open a project folder first');
-  return currentRoot;
+  return resolveFolder(currentRoot, true);
 }
 function R(sid) {
   const r = runners.get(sid == null || sid === '' ? 'main' : String(sid));
@@ -143,7 +148,8 @@ function settingsPayload(extra = {}) {
 function makeRunner(slot) {
   const sid = slot || 'main';
   const cfg = settingsStore ? settingsStore.get() : SETTING_DEFAULTS;
-  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), replyLanguage: cfg.replyLanguage, bridge, workspace, tools, checkpoints, getRoot: () => currentRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
+  const root = currentRoot;
+  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), replyLanguage: cfg.replyLanguage, bridge, workspace, tools, checkpoints, getRoot: () => root, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
   let lastStatus = '';
   let lastPendingIds = '';
   r.on('state', snapshot => {
@@ -179,9 +185,41 @@ function closeSession(id) {
   runners.delete(id);
   if (currentRoot && sessionStore) sessionStore.clear(currentRoot, id);
 }
-function dropExtraSessions() {
-  for (const id of [...runners.keys()]) if (id !== 'main') { const r = runners.get(id); try { r.dispose(); } catch { /* ignore */ } runners.delete(id); }
+function startProjectRunners(restoreSlots = true) {
+  runner = makeRunner('');
+  if (restoreSlots && currentRoot) {
+    for (const slot of EXTRA_SLOTS) if (sessionStore.load(currentRoot, slot)) makeRunner(slot);
+  }
+}
+function activateWorkspace(index, { force = false, restoreSlots = true } = {}) {
+  restoreWarning = '';
+  const nextRoot = index?.root || null;
+  if (!force && (nextRoot === currentRoot || sameFolder(nextRoot, currentRoot))) return index ? toUI(index) : null;
+  for (const r of runners.values()) {
+    r.resetForWorkspaceChange();
+    r.dispose();
+    r.removeAllListeners();
+  }
+  runners.clear();
+  for (const id of chatJobs.keys()) bridge.cancel(id);
+  chatJobs.clear();
+  lastChatUrl = null;
+  chatActive = false;
+  lastChatSessionId = null;
+  lastChatReplyLanguage = 'auto';
+  chatGeneration++;
+  terminal.stopAll();
+  cli.disposeAll();
+  preview.close();
+  try {
+    if (nextRoot && checkpoints.dir !== defaultCheckpointDir) validateCheckpointDir(checkpoints.dir, nextRoot);
+  } catch { checkpoints.dir = defaultCheckpointDir; }
+  currentRoot = nextRoot;
+  workspace.clearScanCache();
+  startProjectRunners(restoreSlots);
   send('studio:sessions', listSessions());
+  if (remote) remote.broadcast('sessions', listSessions());
+  return index ? toUI(index) : null;
 }
 function createWindow() {
   const iconPath = path.join(__dirname, '../public/icon128.png');
@@ -224,6 +262,11 @@ app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   // Token + cổng được lưu lại: không phải ghép nối lại extension mỗi lần mở app.
   settingsStore = new SettingsStore(path.join(userData, 'settings.json'));
+  projects = new ProjectStore(path.join(userData, 'projects.json'));
+  try {
+    const root = projects.restore();
+    if (root) { workspace.scanProject(root); currentRoot = root; }
+  } catch (error) { restoreWarning = error.message; }
   const settings = settingsStore.get();
   const stateFile = path.join(userData, 'bridge-state.json');
   const state = loadOrCreateState(stateFile);
@@ -253,7 +296,7 @@ app.whenReady().then(async () => {
   await bridge.start();
   defaultCheckpointDir = path.join(userData, 'checkpoints');
   let cpDir = defaultCheckpointDir;
-  if (settings.checkpointDir) { try { cpDir = validateCheckpointDir(settings.checkpointDir, null); } catch { cpDir = defaultCheckpointDir; } }
+  if (settings.checkpointDir) { try { cpDir = validateCheckpointDir(settings.checkpointDir, currentRoot); } catch { cpDir = defaultCheckpointDir; } }
   checkpoints = new CheckpointStore(cpDir);
   rulesStore = new RulesStore(path.join(userData, 'rules'));
   preview = new WebPreview({ createWindow: opts => new BrowserWindow(opts), onChange: st => send('studio:preview', st) });
@@ -275,16 +318,23 @@ app.whenReady().then(async () => {
   remoteTokenFile = path.join(userData, 'remote-state.json');
   remote = new RemoteServer({ token: loadOrCreateToken(remoteTokenFile), port: settings.remotePort, uiDir: path.join(__dirname, 'remote-ui'), controller: remoteController() });
   if (settings.remoteEnabled) { try { await remote.start(); } catch { /* lỗi hiển thị trong Cài đặt */ } }
-  runner = makeRunner('');
+  startProjectRunners();
   workspace.configureContext({ files: settings.contextFiles, chars: settings.contextChars, replyLanguage: settings.replyLanguage });
   bridge.on('job', job => {
     if (job.kind === 'chat') {
-      const m = job.conversationUrl && CONV_RE.exec(job.conversationUrl);
-      if (m && job.status !== 'queued') lastChatUrl = m[0];
-      if (job.status === 'final') chatActive = true;
       const meta = chatJobs.get(job.id);
+      if (!meta) {
+        notifyJob(job);
+        return;
+      }
+      const current = meta.generation === chatGeneration;
+      if (current) {
+        const m = job.conversationUrl && CONV_RE.exec(job.conversationUrl);
+        if (m && job.status !== 'queued') lastChatUrl = m[0];
+        if (job.status === 'final') chatActive = true;
+      }
       // Tab Gemini đang ở cuộc trò chuyện khác → gửi lại kèm TOÀN BỘ ngữ cảnh trong chat mới (bản cũ làm mất snapshot).
-      if (job.status === 'error' && job.code === 'conversation_mismatch' && meta && !meta.retried && (currentRoot || meta.media)) {
+      if (current && job.status === 'error' && job.code === 'conversation_mismatch' && !meta.retried && (currentRoot || meta.media)) {
         meta.retried = true;
         try {
           const prompt = meta.media ? meta.question : workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, priorMessages: meta.priorMessages, replyLanguage: meta.replyLanguage }).prompt;
@@ -304,32 +354,64 @@ app.whenReady().then(async () => {
   // Trình duyệt chỉ được ĐỀ XUẤT ghi file; người dùng duyệt (kèm diff) trong Amee.
   bridge.onProposeWrite = (relPath, content) => runner.proposeExternalWrite(relPath, content);
   bridge.onGetWorkspace = async () => currentIndex();
-  ipcMain.handle('studio:init', () => ({ workspace: currentIndex(), connection: publicBridgeInfo() }));
+  ipcMain.handle('studio:init', () => ({ workspace: currentIndex(), connection: publicBridgeInfo(), projects: projects.snapshot(), restoreWarning }));
+  ipcMain.handle('projects:list', () => projects.snapshot());
+  ipcMain.handle('projects:open', (_event, id, root) => {
+    const index = workspace.scanProject(projects.folder(id, root));
+    projects.activate(id, index.root);
+    return { workspace: activateWorkspace(index), projects: projects.snapshot() };
+  });
+  ipcMain.handle('projects:add-folders', async (_event, id) => {
+    projects.get(id);
+    const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'multiSelections'], title: 'Thêm thư mục vào dự án' });
+    return result.canceled || !result.filePaths.length ? projects.snapshot() : projects.addFolders(id, result.filePaths);
+  });
+  ipcMain.handle('projects:edit', (_event, id, patch) => projects.update(id, patch));
+  ipcMain.handle('projects:reorder', (_event, id, direction) => projects.reorder(id, direction));
+  ipcMain.handle('projects:remove-folder', (_event, id, root) => projects.removeFolder(id, root));
+  ipcMain.handle('projects:remove', (_event, id) => {
+    const wasActive = projects.snapshot().active?.projectId === id;
+    const list = projects.remove(id);
+    if (wasActive && currentRoot) activateWorkspace(null);
+    if (wasActive) restoreWarning = '';
+    return list;
+  });
+  ipcMain.handle('projects:reveal', async (_event, id, root) => {
+    const error = await shell.openPath(projects.folder(id, root));
+    if (error) throw new Error(error);
+    return true;
+  });
+  ipcMain.handle('projects:search', async (_event, id, rawQuery) => {
+    const query = typeof rawQuery === 'string' ? rawQuery.trim().slice(0, 160) : '';
+    const project = projects.get(id);
+    const hits = [];
+    const unavailable = [];
+    if (query.length < 2) return { hits, unavailable };
+    for (const folder of project.folders) {
+      try {
+        const root = projects.folder(id, folder);
+        const matches = await workspace.grepProject(root, query, { max: 20 });
+        hits.push(...matches.map(match => ({ ...match, root })));
+      } catch { unavailable.push(folder); }
+    }
+    return { hits, unavailable };
+  });
+  ipcMain.handle('projects:run-action', (_event, id, index) => {
+    if (projects.snapshot().active?.projectId !== id) throw new Error('Hãy mở dự án trước khi chạy lệnh.');
+    const action = Number.isInteger(index) ? projects.get(id).actions[index] : null;
+    if (!action) throw new Error('Lệnh đã lưu không còn tồn tại.');
+    return terminal.start(projects.folder(id), action.command, { name: action.name, source: 'user' });
+  });
   ipcMain.handle('model:get', () => bridge.modelState());
   ipcMain.handle('model:select', (_event, target) => bridge.requestModelSwitch(String(target == null ? '' : target)));
   ipcMain.handle('model:scan', () => bridge.requestModelScan());
   ipcMain.handle('model:thinking', (_event, level) => bridge.requestThinking(String(level == null ? '' : level)));
   ipcMain.handle('studio:choose-folder', async () => {
-    const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'], title:'Select project folder' });
+    const result = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'], title: 'Mở thư mục dự án' });
     if (result.canceled || !result.filePaths[0]) return null;
-    for (const [id, r] of runners.entries()) {
-      if (id === 'main') r.resetForWorkspaceChange();
-      else { try { r.cancel(); } catch { /* ignore */ } }
-    }
-    dropExtraSessions();   // phiên song song thuộc project cũ
-    lastChatUrl = null;
-    chatActive = false;
-    lastChatSessionId = null;
-    chatJobs.clear();
-    if (terminal) terminal.stopAll();   // tiến trình nền thuộc project cũ không được mồ côi
-    if (cli) cli.resetAll();            // phiên CLI chạy trong thư mục project cũ
-    if (preview) preview.close();
-    // Bất biến: checkpoint nằm NGOÀI project. Nếu thư mục checkpoint tuỳ chọn trùng/nằm trong project mới → quay về mặc định.
-    try { if (checkpoints && checkpoints.dir !== defaultCheckpointDir) validateCheckpointDir(checkpoints.dir, result.filePaths[0]); } catch { checkpoints.dir = defaultCheckpointDir; }
-    currentRoot = result.filePaths[0];
-    workspace.clearScanCache();
-    send('studio:sessions', listSessions());
-    return currentIndex();
+    const index = workspace.scanProject(resolveFolder(result.filePaths[0]));
+    projects.openFolder(index.root);
+    return activateWorkspace(index, { force: true, restoreSlots: !sameFolder(index.root, currentRoot) });
   });
   ipcMain.handle('studio:read-file', (_event, relative) => workspace.readProjectFile(requireWorkspace(), relative));
   ipcMain.handle('studio:write-file', (_event, relative, content) => {
@@ -356,24 +438,25 @@ app.whenReady().then(async () => {
     const replyLanguage = settingsStore.get().replyLanguage;
     const media = isMediaTool(opts);
     const priorMessages = opts && Array.isArray(opts.priorMessages) ? opts.priorMessages : undefined;
-    if (sessionId && lastChatSessionId && sessionId !== lastChatSessionId) {
-      lastChatUrl = null;
-      chatActive = false;
-    }
-    if (sessionId) lastChatSessionId = sessionId;
+    const sameSession = !sessionId || !lastChatSessionId || sessionId === lastChatSessionId;
     // Chỉ coi là follow-up khi lần chạy app này THỰC SỰ có một cuộc chat Gemini đang diễn ra cho đúng phiên này.
     // Mở lại lịch sử cũ sau khi khởi động lại app → Gemini chưa có snapshot → gửi lại đầy đủ trong chat mới.
-    const followUp = !!isFollowUp && chatActive && (media || replyLanguage === lastChatReplyLanguage);
-    if (!followUp) { lastChatUrl = null; chatActive = false; }
+    const followUp = !!isFollowUp && chatActive && sameSession && (media || replyLanguage === lastChatReplyLanguage);
     const list = attachmentsLib.normalizeList(opts && opts.attachments);   // kiểm tra TRƯỚC khi xếp hàng
     const attText = attachmentsLib.renderTextSection(list);
     const images = attachmentsLib.imagePayload(list);
     const context = media
       ? { prompt: String(question), included: [], characters: String(question).length }
       : workspace.buildContext(requireWorkspace(), question, { activePath, isFollowUp: followUp, priorMessages: followUp ? undefined : priorMessages });
+    if (!followUp) {
+      lastChatUrl = null;
+      chatActive = false;
+      chatGeneration++;
+    }
+    if (sessionId) lastChatSessionId = sessionId;
     const queued = bridge.enqueue(String(question), context.prompt + attText, context.included, { kind: 'chat', newChat: !followUp, expectConversation: followUp ? lastChatUrl : null, attachments: images, tool: opts && opts.tool, personal: opts && typeof opts.personal === 'boolean' ? opts.personal : undefined });
     if (!media || !followUp) lastChatReplyLanguage = media ? 'auto' : replyLanguage;
-    chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, attText, media, replyLanguage, retried: false });
+    chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, attText, media, replyLanguage, generation: chatGeneration, retried: false });
     return { ...queued, characters: context.characters + attText.length, attachmentCount: list.length };
   });
   // ---- Tệp nhận từ Gemini: chỉ theo id đã kiểm tra (ReceivedStore.get), không nhận đường dẫn từ giao diện ----
@@ -402,6 +485,7 @@ app.whenReady().then(async () => {
     lastChatUrl = null;
     chatActive = false;
     lastChatSessionId = null;
+    chatGeneration++;
     return true;
   });
   ipcMain.handle('studio:connection',() => publicBridgeInfo());

@@ -1,5 +1,31 @@
 export interface ProjectFile { path:string; name:string; size:number; }
 export interface WorkspaceInfo { name:string; root:string; files:ProjectFile[]; skipped:number; truncated:boolean; }
+export interface ProjectAction { name: string; command: string; }
+export interface LocalProject {
+  id: string;
+  name: string;
+  folders: string[]; // Thư mục chính đứng đầu.
+  pinned: boolean;
+  section: string;
+  order: number | null;
+  lastOpened: number;
+  actions: ProjectAction[];
+}
+export interface ProjectLibrary { projects: LocalProject[]; active: { projectId: string; root: string } | null; }
+export interface ProjectPatch { name?: string; pinned?: boolean; section?: string; primary?: string; actions?: ProjectAction[]; }
+export interface ProjectSearchResult { hits: (SearchMatch & { root: string })[]; unavailable: string[]; }
+export interface ProjectsApi {
+  list(): Promise<ProjectLibrary>;
+  open(id: string, root?: string): Promise<{ workspace: WorkspaceInfo; projects: ProjectLibrary }>;
+  addFolders(id: string): Promise<ProjectLibrary>;
+  edit(id: string, patch: ProjectPatch): Promise<ProjectLibrary>;
+  reorder(id: string, direction: -1 | 1): Promise<ProjectLibrary>;
+  removeFolder(id: string, root: string): Promise<ProjectLibrary>;
+  remove(id: string): Promise<ProjectLibrary>;
+  reveal(id: string, root?: string): Promise<boolean>;
+  search(id: string, query: string): Promise<ProjectSearchResult>;
+  runAction(id: string, index: number): Promise<unknown>;
+}
 export interface ExtensionCompat { status:'unknown'|'ok'|'outdated'|'newer'; version:string; protocol:number; }
 export interface BridgeConnection { url:string; connected:boolean; appVersion?:string; protocol?:number; extension?:ExtensionCompat; }
 export interface Prepared { prompt:string; included:string[]; pinned?:string[]; totalFiles:number; truncated:boolean; characters:number; }
@@ -58,6 +84,8 @@ export interface ChatSession {
   updatedAt: number;
   workspaceRoot?: string;
   workspaceName?: string;
+  pinned?: boolean;
+  archived?: boolean;
   model?: string;
   mode?: string;
   messages: ChatMessage[];
@@ -255,7 +283,8 @@ export interface RemoteApi { info(): Promise<RemoteInfo>; rotate(): Promise<Remo
 export interface StudioApi {
   cli: CliApi;
   remote: RemoteApi;
-  init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection}>;
+  projects?: ProjectsApi;
+  init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;restoreWarning?:string}>;
   chooseFolder():Promise<WorkspaceInfo|null>;
   readFile(path:string):Promise<{path:string;content:string;size:number}>;
   writeFile(path:string,content:string):Promise<{path:string;size:number;backup?:string|null;checkpoint?:string}>;

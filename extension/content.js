@@ -45,11 +45,13 @@
   }
 
   function latestResponse() {
-    const els = responses();
-    if (els.length <= seenCount) return '';
-    const last = els[els.length - 1];
-    const hit = S.findResponseContent(last);
-    const content = hit ? hit.el : last;
+    const last = lastResponseEl();
+    if (!last) return '';
+    const parts = S.findResponseParts(last);
+    return (parts.length ? parts : [last]).map(readResponsePart).filter(Boolean).join('\n\n');
+  }
+
+  function readResponsePart(content) {
     // Giữ nguyên rào chắn ``` của gps-tool. Markdown rỗng là hợp lệ khi Gemini mới chỉ hiện suy nghĩ.
     if (typeof globalThis.__gpsHtmlToMarkdown === 'function') {
       try { return globalThis.__gpsHtmlToMarkdown(content); } catch (_) { /* dùng chữ thuần nếu bộ chuyển Markdown lỗi */ }

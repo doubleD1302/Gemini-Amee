@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const Module = require('node:module');
 const net = require('node:net');
+const { ProjectStore } = require('../desktop/projects.cjs');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-ud-'));
 const project = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-proj-'));
@@ -13,6 +14,7 @@ fs.writeFileSync(path.join(project, 'src', 'app.ts'), 'export const answer = 42;
 const handlers = new Map(), appEvents = new Map(), sent = [];
 let readyResolve;
 let menuRemoved = false;
+let chosenFolders = [project];
 const electronStub = {
   app: { whenReady: () => new Promise(r => { readyResolve = r; }), getPath: () => userData, on: (evt, fn) => appEvents.set(evt, fn), quit() {}, isPackaged: false },
   BrowserWindow: class {
@@ -21,7 +23,7 @@ const electronStub = {
     once() {} loadFile() {} loadURL() {} show() {} isDestroyed() { return false; } isFocused() { return true; } flashFrame() {}
     static getAllWindows() { return [{}]; }
   },
-  dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: [project] }), showMessageBox: async () => ({ response: global.__commitChoice === undefined ? 0 : global.__commitChoice }) },
+  dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: chosenFolders }), showMessageBox: async () => ({ response: global.__commitChoice === undefined ? 0 : global.__commitChoice }) },
   ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
   shell: { openExternal(url) { (global.__openedUrls = global.__openedUrls || []).push(url); }, openPath(p) { (global.__openedPaths = global.__openedPaths || []).push(p); return ''; }, showItemInFolder() {} },
   clipboard: { writeText() {}, readText: () => '' }
@@ -267,6 +269,64 @@ test('git over IPC: status/diff are read-only; a commit needs the native confirm
     assert.deepEqual(G('show', '--name-only', '--format=', 'HEAD').split(/\r?\n/).filter(Boolean), ['src/app.ts']);
     assert.deepEqual((await invoke('git:status')).files.map(f => f.path), ['src/extra.ts']);
   } finally { electronStub.dialog.showMessageBox = async () => ({ response: 0 }); }
+});
+
+test('project IPC organizes folders, searches both sources and isolates jobs when opening another root', async () => {
+  const initial = await invoke('studio:init');
+  const root = initial.workspace.root;
+  const { projectId } = initial.projects.active;
+  const added = path.join(userData, 'secondary-source');
+  fs.mkdirSync(added);
+  fs.writeFileSync(path.join(added, 'secondary.txt'), 'secondary project needle');
+  const secondary = fs.realpathSync(added);
+  chosenFolders = [added];
+  try {
+    const list = await invoke('projects:add-folders', projectId);
+    assert.deepEqual(list.projects.find(p => p.id === projectId).folders, [root, secondary]);
+    await assert.rejects(async () => invoke('projects:open', projectId, userData), /chưa được thêm/);
+    assert.equal((await invoke('studio:init')).workspace.root, root);
+    const match = await invoke('projects:search', projectId, 'secondary project needle');
+    assert.deepEqual(match.hits.map(hit => [hit.root, hit.path]), [[secondary, 'secondary.txt']]);
+    await invoke('projects:edit', projectId, {
+      name: 'Dự án thử', pinned: true, primary: secondary,
+      actions: [{ name: 'Check folder', command: "node -e \"console.log(require('node:path').basename(process.cwd()))\"" }]
+    });
+    assert.equal((await invoke('studio:init')).workspace.root, root);
+    const action = await invoke('projects:run-action', projectId, 0);
+    let log;
+    for (let i = 0; i < 50; i++) {
+      log = await invoke('term:read', action.id);
+      if (/^secondary-source\r?$/m.test(log.text)) break;
+      await sleep(30);
+    }
+    assert.match(log.text, /^secondary-source\r?$/m, 'saved action runs in the primary folder');
+    const pending = await invoke('studio:send', 'Chat work in the original folder', '', false);
+    const opened = await invoke('projects:open', projectId);
+    assert.equal(opened.workspace.root, secondary);
+    assert.equal(jobUpdates(pending.id).at(-1).status, 'cancelled');
+    assert.match((await invoke('studio:read-file', 'secondary.txt')).content, /secondary project needle/);
+    assert.equal(new ProjectStore(path.join(userData, 'projects.json')).restore(), secondary);
+    assert.equal((await invoke('studio:init')).projects.projects.find(p => p.id === projectId).name, 'Dự án thử');
+    const removed = await invoke('projects:remove', projectId);
+    assert.equal(removed.active, null);
+    assert.equal((await invoke('studio:init')).workspace, null);
+    assert.equal(fs.readFileSync(path.join(secondary, 'secondary.txt'), 'utf8'), 'secondary project needle');
+  } finally { chosenFolders = [project]; }
+});
+
+test('a late reply in an earlier chat cannot change the active conversation for a new chat', async () => {
+  await invoke('studio:choose-folder');
+  const first = await invoke('studio:send', 'Earlier', '', false, { sessionId: 'earlier' });
+  assert.equal((await http('/v1/next')).job.id, first.id);
+  const second = await invoke('studio:send', 'Current', '', false, { sessionId: 'current' });
+  assert.equal((await http('/v1/next')).job.id, second.id);
+  const current = 'https://gemini.google.com/app/current-test';
+  await http('/v1/result', 'POST', { id: second.id, status: 'final', text: 'Current answer', conversationUrl: current });
+  await http('/v1/result', 'POST', { id: first.id, status: 'final', text: 'Late answer', conversationUrl: 'https://gemini.google.com/app/old-test' });
+  await invoke('studio:send', 'Follow-up', '', true, { sessionId: 'current' });
+  const { job } = await http('/v1/next');
+  assert.equal(job.expectConversation, current);
+  await invoke('studio:cancel', job.id);
 });
 
 test('terminal over IPC: user-started background process, log reads, input, stop; switching project stops everything', async () => {

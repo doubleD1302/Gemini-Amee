@@ -26,6 +26,8 @@ Chọn **Tiếng Việt hoặc English** cho giao diện desktop chính và đ�
 
 Vào **Cài đặt → Lối tắt** để gán lại phím hoặc bấm **Ctrl+/** để xem các phím đang dùng. Mặc định **Ctrl+K** tìm file, **Ctrl+N** mở chat mới và **Ctrl+Shift+A** chuyển giữa Chat và Agent.
 
+Mở mục **Dự án** ở thanh bên để gom các thư mục và chat, chọn thư mục chính, tìm file trong nhiều thư mục, ghim hoặc lưu trữ chat. Bạn có thể ghim dự án, xếp vào nhóm có tên và đổi thứ tự trong nhóm. Lệnh lưu sẵn chạy ở thư mục chính khi bấm **Chạy**. Amee tự mở lại thư mục dùng gần nhất ở lần khởi động sau.
+
 ## Chạy Amee
 
 Nút tải mở trang GitHub Releases. Nếu trang chưa có bộ cài, hãy tải mã nguồn ZIP hoặc clone repo. Cần Node.js 22 trở lên.

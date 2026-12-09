@@ -420,10 +420,11 @@ function StepRow({ step, onOpenFile, changed }: { step: AgentStep; onOpenFile?: 
  *  - 'transcript': chỉ luồng bước + thẻ duyệt, hiển thị trong khung chat giữa (khung nhập chung của Amee điều khiển Agent).
  *  - 'tools': chỉ tuỳ chọn diff + dock công cụ (Thay đổi/Git/Terminal/Xem trước/Quy tắc) cho khung bên phải.
  */
-export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, layout = 'full', hidePlan = false }: {
+export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, layout = 'full', hidePlan = false, dockRequest }: {
   layout?: 'full' | 'transcript' | 'tools';
   /** Ẩn checklist kế hoạch (transcript) khi tab Agent bên phải đang hiện nó. */
   hidePlan?: boolean;
+  dockRequest?: { tab: DockTab; revision: number } | null;
   sessionId?: string;
   connected: boolean;
   workspaceOpen: boolean;
@@ -446,6 +447,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
   const [checkpoints, setCheckpoints] = useState<CheckpointInfo[]>([]);
   const [runningProcs, setRunningProcs] = useState(0);
   const [dock, setDock] = useState<DockTab | null>(null);
+  useEffect(() => { if (dockRequest) setDock(dockRequest.tab); }, [dockRequest]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastStepCount = useRef(0);
 

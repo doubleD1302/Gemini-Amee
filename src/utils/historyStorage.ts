@@ -62,6 +62,8 @@ export function sanitizeSessions(rawList: unknown): ChatSession[] {
       updatedAt,
       workspaceRoot: typeof s.workspaceRoot === 'string' ? s.workspaceRoot : undefined,
       workspaceName: typeof s.workspaceName === 'string' ? s.workspaceName : undefined,
+      pinned: s.pinned === true || undefined,
+      archived: s.archived === true || undefined,
       model: typeof s.model === 'string' ? s.model : undefined,
       mode: typeof s.mode === 'string' ? s.mode : undefined,
       messages
