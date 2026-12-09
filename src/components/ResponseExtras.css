@@ -1,0 +1,40 @@
+/* Tiến trình suy nghĩ + gợi ý bước tiếp theo (theme Amee). */
+.think { margin: 2px 0 12px; }
+.think-head {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 10px 5px 8px;
+  border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent;
+  color: var(--text-muted); font-size: 13px; cursor: pointer; text-align: left;
+}
+.think-head:hover { background: var(--bg-surface-elevated); color: var(--text-main); border-color: var(--border-medium); }
+.think-ico { color: var(--accent); flex: 0 0 auto; }
+.think.live .think-ico { animation: think-pulse 1.6s ease-in-out infinite; }
+.think-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.think-current, .think-count { color: var(--text-dim); }
+.think-chev { flex: 0 0 auto; color: var(--text-dim); transition: transform .15s var(--ease, ease); }
+.think.open .think-chev { transform: rotate(90deg); }
+.think-steps {
+  list-style: none; margin: 8px 0 0 15px; padding: 2px 0 2px 16px; border-left: 1px solid var(--border-medium);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.think-steps li { position: relative; font-size: 13px; line-height: 1.5; color: var(--text-dim); }
+.think-steps li::before {
+  content: ''; position: absolute; left: -20.5px; top: 7px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--bg-app); box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+.think-steps li.now { color: var(--text-main); }
+.think-steps li.now::before { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: think-pulse 1.6s ease-in-out infinite; }
+@keyframes think-pulse { 50% { opacity: .45; } }
+
+.suggest { margin-top: 16px; }
+.suggest-title { margin: 0 0 10px; font-size: 13.5px; color: var(--text-muted); }
+.suggest-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.suggest-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 11px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-m, 12px);
+  background: var(--bg-surface-elevated); color: var(--text-main); font-size: 13.5px; line-height: 1.45; text-align: left; cursor: pointer;
+}
+.suggest-item svg { flex: 0 0 auto; color: var(--text-dim); transition: color .15s, transform .15s; }
+.suggest-item:hover:not(:disabled) { border-color: rgba(165, 163, 242, 0.45); background: var(--bg-elev-2, #2f2e2b); }
+.suggest-item:hover:not(:disabled) svg { color: var(--accent); transform: translateX(2px); }
+.suggest-item:disabled { opacity: .55; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .think.live .think-ico, .think-steps li.now::before { animation: none; } }

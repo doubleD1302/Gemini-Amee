@@ -2,6 +2,9 @@ import { RemotePanel } from './RemotePanel';
 import { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AppSettings, SettingsPayload, UpdateResult } from '../types';
+import { getUiLanguage, t, type UiLanguage } from '../i18n';
+import { ShortcutSettings } from './ShortcutSettings';
+import type { ShortcutOverrides } from '../utils/shortcuts';
 import './AgentPanel.css';
 
 function errText(err: unknown): string {
@@ -22,12 +25,20 @@ const NUM_KEYS: { key: NumKey; hint: string; restart?: boolean }[] = [
  * Cài đặt ứng dụng + kiểm tra cập nhật + điều khiển từ điện thoại. Toàn quyền chạy lệnh do người dùng bật; lệnh nguy hiểm vẫn cần duyệt.
  * Kiểm tra cập nhật chỉ chạy khi bạn bấm; ứng dụng không tự tải hay cài bản mới, chỉ mở trang phát hành trên GitHub.
  */
-export function SettingsPanel() {
+interface SettingsPanelProps {
+  onUiLanguage: (value: UiLanguage) => void;
+  shortcuts: ShortcutOverrides;
+  onShortcutsChange: (shortcuts: ShortcutOverrides) => void;
+  onOpenShortcuts: () => void;
+}
+
+export function SettingsPanel({ onUiLanguage, shortcuts, onShortcutsChange, onOpenShortcuts }: SettingsPanelProps) {
   const [data, setData] = useState<SettingsPayload | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [cpDir, setCpDir] = useState('');
   const [autoEdits, setAutoEdits] = useState(true);
   const [autoRun, setAutoRun] = useState(true);
+  const [languageError, setLanguageError] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [update, setUpdate] = useState<UpdateResult | null>(null);
@@ -39,11 +50,23 @@ export function SettingsPanel() {
     setCpDir(p.settings.checkpointDir);
     setAutoEdits(p.settings.autoApplyEdits !== false);
     setAutoRun(p.settings.autoRunCommands !== false);
+    setLanguageError('');
     setMsg(note);
   }, []);
   useEffect(() => { window.studio.settings.get().then(p => apply(p)).catch(e => setErr(errText(e))); }, [apply]);
 
   const act = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); try { await fn(); } catch (e) { setErr(errText(e)); } finally { setBusy(false); } };
+  const changeReplyLanguage = async (replyLanguage: string) => {
+    setBusy(true);
+    setLanguageError('');
+    try {
+      setData(await window.studio.settings.set({ replyLanguage }));
+    } catch (error) {
+      setLanguageError(errText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
   const save = () => act(async () => {
     if (!data) return;
     const patch: Partial<AppSettings> = {};
@@ -56,59 +79,83 @@ export function SettingsPanel() {
     if (autoRun !== (data.settings.autoRunCommands !== false)) patch.autoRunCommands = autoRun;
     if (!Object.keys(patch).length) { setMsg('Không có thay đổi.'); return; }
     const p = await window.studio.settings.set(patch);
-    apply(p, p.restartRequired && p.restartRequired.length ? `Đã lưu. Cần mở lại ứng dụng để áp dụng: ${p.restartRequired.map(k => p.labels[k] || k).join(', ')}.` : 'Đã lưu và áp dụng ngay.');
+    apply(p, p.restartRequired?.length
+      ? t('Đã lưu. Cần mở lại ứng dụng để áp dụng: {fields}.', { fields: p.restartRequired.map(k => t(p.labels[k] || k)).join(', ') })
+      : 'Đã lưu và áp dụng ngay.');
   });
   const reset = () => act(async () => { apply(await window.studio.settings.reset(), 'Đã khôi phục mặc định. Cổng/thư mục checkpoint áp dụng khi mở lại ứng dụng.'); });
   const pick = () => act(async () => { const d = await window.studio.settings.pickDir(); if (d) setCpDir(d); });
   const check = () => act(async () => { setUpdate(await window.studio.settings.checkUpdate()); });
 
   if (!data) return err ? <div className="agent-step error">{err}</div> : null;
+  const number = new Intl.NumberFormat(getUiLanguage());
   return (
     <div className="settings-panel">
-      <h4>Cài đặt</h4>
-      <p className="agent-rules-note">Phiên bản Amee {data.version}. Cài đặt lưu ngoài dự án.</p>
-      <label className="settings-row settings-toggle" title="Khi bật, Agent tự tạo/sửa/xoá file theo câu trả lời của Gemini (mỗi thay đổi đều có checkpoint để Hoàn tác).">
-        <span>{data.labels.autoApplyEdits || 'Agent tự ghi/tạo/xoá file'}</span>
+      <h4>{t("Cài đặt")}</h4>
+      <p className="agent-rules-note">{t('Phiên bản Amee {version}. Cài đặt lưu ngoài dự án.', { version: data.version })}</p>
+      <section className="settings-section" aria-labelledby="settings-language">
+        <h5 id="settings-language">{t('Ngôn ngữ')}</h5>
+        <label className="settings-row">
+          <span>{t('Ngôn ngữ giao diện')}</span>
+          <select value={getUiLanguage()} onChange={e => onUiLanguage(e.target.value === 'en' ? 'en' : 'vi')}>
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label className="settings-row">
+          <span>{t('Ngôn ngữ AI trả lời')}</span>
+          <select value={data.settings.replyLanguage ?? 'auto'} disabled={busy || !data.languages?.length} onChange={e => void changeReplyLanguage(e.target.value)}>
+            {data.languages?.length
+              ? data.languages.map(({ id, label }) => <option key={id} value={id}>{id === 'auto' ? t(label) : label}</option>)
+              : <option value="auto">{t('Tự động (theo câu hỏi)')}</option>}
+          </select>
+          <small>{t('Áp dụng từ lượt tiếp theo trong Gemini Chat và Agent.')}</small>
+        </label>
+        {languageError && <div className="agent-step error" role="alert">{languageError}</div>}
+      </section>
+      <ShortcutSettings shortcuts={shortcuts} onChange={onShortcutsChange} onOpen={onOpenShortcuts} />
+      <label className="settings-row settings-toggle" title={t("Khi bật, Agent tự tạo/sửa/xoá file theo câu trả lời của Gemini (mỗi thay đổi đều có checkpoint để Hoàn tác).")}>
+        <span>{t(data.labels.autoApplyEdits || 'Agent tự ghi/tạo/xoá file')}</span>
         <input type="checkbox" checked={autoEdits} onChange={e => setAutoEdits(e.target.checked)} />
-        <small>Mỗi thay đổi có checkpoint để hoàn tác</small>
+        <small>{t("Mỗi thay đổi có checkpoint để hoàn tác")}</small>
       </label>
-      <label className="settings-row settings-toggle" title="Khi bật, Agent tự chạy lệnh terminal và tiến trình nền theo câu trả lời của Gemini, không hỏi. Lệnh phá huỷ (xoá ngoài dự án, format, ép push, tải-và-chạy script…) vẫn luôn hỏi. Commit git và xem trước web vẫn cần duyệt.">
-        <span>{data.labels.autoRunCommands || 'Toàn quyền: tự chạy lệnh terminal'}</span>
+      <label className="settings-row settings-toggle" title={t("Khi bật, Agent tự chạy lệnh terminal và tiến trình nền theo câu trả lời của Gemini, không hỏi. Lệnh phá huỷ (xoá ngoài dự án, format, ép push, tải-và-chạy script…) vẫn luôn hỏi. Commit git và xem trước web vẫn cần duyệt.")}>
+        <span>{t(data.labels.autoRunCommands || 'Toàn quyền: tự chạy lệnh terminal')}</span>
         <input type="checkbox" checked={autoRun} onChange={e => setAutoRun(e.target.checked)} />
-        <small>Lệnh chạy trong thư mục dự án với quyền của bạn · lệnh nguy hiểm vẫn hỏi</small>
+        <small>{t("Lệnh chạy trong thư mục dự án với quyền của bạn · lệnh nguy hiểm vẫn hỏi")}</small>
       </label>
       <RemotePanel />
       {NUM_KEYS.map(({ key, hint, restart }) => (
-        <label key={key} className="settings-row" title={hint}>
-          <span>{data.labels[key]}{restart ? ' *' : ''}</span>
+        <label key={key} className="settings-row" title={t(hint)}>
+          <span>{t(data.labels[key])}{restart ? ' *' : ''}</span>
           <input type="number" inputMode="numeric" min={data.ranges[key][0]} max={data.ranges[key][1]} value={draft[key] ?? ''} onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))} />
-          <small>{data.ranges[key][0].toLocaleString('vi-VN')}–{data.ranges[key][1].toLocaleString('vi-VN')} · mặc định {data.defaults[key].toLocaleString('vi-VN')}</small>
+          <small>{t('{min}–{max} · mặc định {value}', { min: number.format(data.ranges[key][0]), max: number.format(data.ranges[key][1]), value: number.format(data.defaults[key]) })}</small>
         </label>
       ))}
-      <label className="settings-row" title="Checkpoint (hoàn tác) luôn nằm NGOÀI dự án. Để trống = thư mục mặc định của ứng dụng.">
-        <span>Thư mục checkpoint *</span>
+      <label className="settings-row" title={t("Checkpoint (hoàn tác) luôn nằm NGOÀI dự án. Để trống = thư mục mặc định của ứng dụng.")}>
+        <span>{t("Thư mục checkpoint *")}</span>
         <div className="agent-row">
-          <input className="agent-term-input" value={cpDir} onChange={e => setCpDir(e.target.value)} placeholder="(mặc định)" maxLength={500} />
-          <button type="button" className="agent-btn small" onClick={pick} disabled={busy}><FolderOpen size={12} /> Chọn…</button>
+          <input className="agent-term-input" value={cpDir} onChange={e => setCpDir(e.target.value)} placeholder={t("(mặc định)")} maxLength={500} />
+          <button type="button" className="agent-btn small" onClick={pick} disabled={busy}><FolderOpen size={12} /> {t("Chọn…")}</button>
         </div>
-        <small>Đang dùng: <code>{data.checkpointDirInUse}</code></small>
+        <small>{t("Đang dùng:")} <code>{data.checkpointDirInUse}</code></small>
       </label>
-      <small className="agent-rules-note">* áp dụng khi mở lại ứng dụng.</small>
+      <small className="agent-rules-note">{t("* áp dụng khi mở lại ứng dụng.")}</small>
       <div className="agent-row">
-        <button className="agent-btn primary" disabled={busy} onClick={save}>Lưu cài đặt</button>
-        <button className="agent-btn ghost" disabled={busy} onClick={reset}><RotateCcw size={12} /> Mặc định</button>
+        <button className="agent-btn primary" disabled={busy} onClick={save}>{t("Lưu cài đặt")}</button>
+        <button className="agent-btn ghost" disabled={busy} onClick={reset}><RotateCcw size={12} /> {t("Mặc định")}</button>
       </div>
-      {msg && <div className="agent-rules-status trusted">{msg}</div>}
+      {msg && <div className="agent-rules-status trusted" role="status">{t(msg)}</div>}
       {err && <div className="agent-step error">{err}</div>}
       <div className="settings-update">
-        <button className="agent-btn" disabled={busy} onClick={check}><RefreshCw size={13} /> Kiểm tra bản cập nhật</button>
+        <button className="agent-btn" disabled={busy} onClick={check}><RefreshCw size={13} /> {t("Kiểm tra bản cập nhật")}</button>
         {update && (
           <div className={`agent-rules-status ${update.status === 'update' ? 'review' : 'trusted'}`}>
             {update.message}
-            {update.status === 'update' && <> <button className="agent-link" onClick={() => void window.studio.settings.openRelease(update.url)}>Mở trang tải về</button></>}
+            {update.status === 'update' && <> <button className="agent-link" onClick={() => void window.studio.settings.openRelease(update.url)}>{t("Mở trang tải về")}</button></>}
           </div>
         )}
-        <small className="agent-rules-note">Chỉ chạy khi bạn bấm; hỏi GitHub Releases, không gửi dữ liệu của bạn, không tự tải hay cài.</small>
+        <small className="agent-rules-note">{t("Chỉ chạy khi bạn bấm; hỏi GitHub Releases, không gửi dữ liệu của bạn, không tự tải hay cài.")}</small>
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ const {test, after} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const Module = require('node:module');
+const net = require('node:net');
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-ud-'));
 const project = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-proj-'));
@@ -11,10 +12,12 @@ fs.mkdirSync(path.join(project, 'src'));
 fs.writeFileSync(path.join(project, 'src', 'app.ts'), 'export const answer = 42;\n');
 const handlers = new Map(), appEvents = new Map(), sent = [];
 let readyResolve;
+let menuRemoved = false;
 const electronStub = {
   app: { whenReady: () => new Promise(r => { readyResolve = r; }), getPath: () => userData, on: (evt, fn) => appEvents.set(evt, fn), quit() {}, isPackaged: false },
   BrowserWindow: class {
     constructor() { this.webContents = { send: (ch, payload) => sent.push({ ch, payload }), setWindowOpenHandler() {}, on() {} }; }
+    removeMenu() { menuRemoved = true; }
     once() {} loadFile() {} loadURL() {} show() {} isDestroyed() { return false; } isFocused() { return true; } flashFrame() {}
     static getAllWindows() { return [{}]; }
   },
@@ -41,6 +44,16 @@ after(async () => {
 });
 
 async function boot() {
+  // Tránh để extension Chrome thật trên máy ghép nối nhầm với bridge của bộ test.
+  const port = await new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const port = probe.address().port;
+      probe.close(error => error ? reject(error) : resolve(port));
+    });
+  });
+  fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ bridgePort: port }));
   readyResolve();
   for (let i = 0; i < 100 && !handlers.has('studio:pair-info'); i++) await sleep(20);
   assert(handlers.has('studio:pair-info'), 'main.cjs did not finish booting');
@@ -54,6 +67,7 @@ const jobUpdates = id => sent.filter(s => s.ch === 'studio:job' && s.payload.id 
 
 test('boots, registers every IPC channel, persists token/port for stable pairing', async () => {
   await boot();
+  assert.equal(menuRemoved, process.platform !== 'darwin');
   for (const ch of ['studio:init', 'studio:choose-folder', 'studio:read-file', 'studio:write-file', 'studio:search', 'studio:prepare', 'studio:send', 'studio:import-reply', 'agent:state', 'agent:start', 'agent:reply', 'agent:retry', 'agent:rotate-next', 'agent:previous', 'agent:open-in-editor', 'agent:resume', 'agent:discard-previous', 'settings:get', 'settings:set', 'settings:reset', 'settings:pick-dir', 'app:check-update', 'app:open-release', 'preview:status', 'preview:open', 'preview:close', 'preview:capture-attach', 'term:list', 'term:start', 'term:read', 'term:send', 'term:stop', 'term:stop-all', 'git:status', 'git:diff', 'git:commit', 'rules:get', 'rules:save', 'rules:save-skill', 'rules:delete-skill', 'rules:trust', 'rules:revoke', 'agent:sessions', 'agent:new-session', 'agent:close-session', 'agent:attach', 'agent:detach', 'agent:cancel', 'agent:approve', 'agent:set-policy', 'agent:job-prompt', 'agent:checkpoints', 'agent:undo']) assert(handlers.has(ch), ch);
   assert.match(bridgeInfo.token, /^[0-9a-f]{64}$/);
   const saved = JSON.parse(fs.readFileSync(path.join(userData, 'bridge-state.json'), 'utf8'));
@@ -346,6 +360,59 @@ test('settings over IPC: validated, persisted outside the project, live limits a
   assert.deepEqual(global.__openedUrls, ['https://github.com/doubleD1302/Gemini-Amee/releases', 'https://github.com/doubleD1302/Gemini-Amee/releases/tag/v1.0.0']);
   await invoke('settings:reset');
   assert.equal((await invoke('agent:state')).maxTurns, 25);
+});
+
+test('reply language reaches Chat and Agent, including a changed setting on resume, while media stays a description', async () => {
+  const desired = await invoke('settings:set', { replyLanguage: 'ja' });
+  assert(desired.languages.some(({ id, label }) => id === 'ja' && label === '日本語'));
+  for (const followUp of [false, true]) {
+    const { prompt } = await invoke('studio:prepare', 'Explain the project', '', followUp);
+    assert.match(prompt, /REPLY LANGUAGE: [^\n]*Japanese/);
+  }
+  const opts = { tool: 'image' };
+  const description = 'A simple blue square';
+  assert.equal((await invoke('studio:prepare', description, '', false, opts)).prompt, description);
+  const media = await invoke('studio:send', description, '', false, opts);
+  assert.equal((await http('/v1/next')).job.prompt, description);
+  const failed = await http('/v1/result', 'POST', { id: media.id, status: 'error', code: 'conversation_mismatch', text: 'Moved' });
+  assert.equal(failed.ok, true);
+  const retried = (await http('/v1/next')).job;
+  assert.equal(retried.id, media.id);
+  assert.equal(retried.prompt, description);
+  await http('/v1/result', 'POST', { id: media.id, status: 'final', text: 'Done' });
+
+  const chat = await invoke('studio:send', 'Explain the project', '', false);
+  const first = (await http('/v1/next')).job;
+  assert.equal(first.id, chat.id);
+  assert.match(first.prompt, /REPLY LANGUAGE: [^\n]*Japanese/);
+  await http('/v1/result', 'POST', { id: chat.id, status: 'final', text: 'Done' });
+
+  await invoke('agent:start', 'Explain the project briefly');
+  const kickoff = (await http('/v1/next')).job;
+  assert.match(kickoff.prompt, /REPLY LANGUAGE: [^\n]*Japanese/);
+  const fence = '`'.repeat(3);
+  await http('/v1/result', 'POST', { id: kickoff.id, status: 'final', text: `${fence}gps-tool\ntool: finish\n---\nDone\n${fence}` });
+  for (let i = 0; i < 50 && (await invoke('agent:state')).status === 'running'; i++) await sleep(20);
+  assert.equal((await invoke('agent:state')).status, 'done');
+
+  await invoke('settings:set', { replyLanguage: 'auto' });
+  const followUp = await invoke('studio:send', 'Hãy giải thích thêm', '', true, {
+    priorMessages: [{ role: 'user', text: 'Explain the project' }, { role: 'assistant', text: 'Done' }],
+  });
+  const restartedChat = (await http('/v1/next')).job;
+  assert.equal(restartedChat.id, followUp.id);
+  assert.equal(restartedChat.newChat, true);
+  assert.match(restartedChat.prompt, /Explain the project/);
+  assert.doesNotMatch(restartedChat.prompt, /REPLY LANGUAGE:/);
+  await http('/v1/result', 'POST', { id: followUp.id, status: 'final', text: 'Đã giải thích.' });
+
+  await invoke('agent:reply', 'Hỏi tiếp bằng tiếng Việt');
+  const recap = (await http('/v1/next')).job;
+  assert.equal(recap.newChat, true);
+  assert.match(recap.prompt, /Hỏi tiếp bằng tiếng Việt/);
+  assert.doesNotMatch(recap.prompt, /REPLY LANGUAGE:/);
+  await invoke('agent:cancel');
+  await invoke('agent:reset');
 });
 
 test('v0.3.0 IPC upgrades: studio:cancel, cross-session chat isolation + priorMessages, agent:propose-write, agent:reset, and workspace switch scrub', async () => {

@@ -22,6 +22,7 @@ import { AgentPanel } from './components/AgentPanel';
 import './components/AgentPanel.css';
 import { ComposerModelPicker } from './components/ComposerModelPicker';
 import { AmeeLogo } from './components/AmeeLogo';
+import { ThinkingSteps, SuggestionChips } from './components/ResponseExtras';
 import { ContextIndicator } from './components/ContextUsage';
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
@@ -29,6 +30,9 @@ import { CliWorkspace } from './components/CliWorkspace';
 import { GeminiToolsMenu, GeminiToolChip, MEDIA_TOOLS, GEMINI_TOOLS } from './components/GeminiTools';
 import { ReceivedFiles } from './components/ReceivedFiles';
 import { SettingsPanel } from './components/SettingsPanel';
+import { ShortcutDialog } from './components/ShortcutSettings';
+import { getUiLanguage, setUiLanguage, t, type UiLanguage } from './i18n';
+import { comboFromEvent, combosFor, findShortcut, formatCombo, loadShortcuts, matchCombo, saveShortcuts, type ShortcutId, type ShortcutOverrides } from './utils/shortcuts';
 import { ModelSyncCard, friendlyModelLabel } from './components/ModelSwitcher';
 import {
   loadChatSessions,
@@ -72,14 +76,14 @@ function shortBytes(bytes: number) {
 
 function statusText(status?: Message['status']) {
   switch (status) {
-    case 'queued': return 'Đang xếp hàng gửi';
-    case 'dispatched': return 'Đang gửi sang Gemini Web';
-    case 'sent': return 'Gemini đang chuẩn bị trả lời…';
-    case 'streaming': return 'Gemini đang viết câu trả lời…';
-    case 'cancelled': return 'Đã huỷ yêu cầu';
-    case 'error': return 'Không gửi được';
-    case 'manual': return 'Chờ dán câu trả lời thủ công';
-    default: return 'Hoàn tất';
+    case 'queued': return t("Đang xếp hàng gửi");
+    case 'dispatched': return t("Đang gửi sang Gemini Web");
+    case 'sent': return t("Gemini đang chuẩn bị trả lời…");
+    case 'streaming': return t("Gemini đang viết câu trả lời…");
+    case 'cancelled': return t("Đã huỷ yêu cầu");
+    case 'error': return t("Không gửi được");
+    case 'manual': return t("Chờ dán câu trả lời thủ công");
+    default: return t("Hoàn tất");
   }
 }
 
@@ -162,9 +166,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
       return (
         <div className="crash">
           <BrainCircuit size={40} />
-          <h1>Không thể hiển thị ứng dụng</h1>
+          <h1>{t("Không thể hiển thị ứng dụng")}</h1>
           <p>{this.state.error}</p>
-          <button onClick={() => window.location.reload()}>Tải lại giao diện</button>
+          <button onClick={() => window.location.reload()}>{t("Tải lại giao diện")}</button>
         </div>
       );
     }
@@ -173,6 +177,12 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
 }
 
 function MainApp() {
+  const [, setLanguage] = useState(getUiLanguage);
+  const [shortcuts, setShortcuts] = useState(loadShortcuts);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const shortcutHint = (id: ShortcutId) => combosFor(id, shortcuts).map(formatCombo).join(' / ');
+  const changeLanguage = (value: UiLanguage) => { setUiLanguage(value); setLanguage(value); };
+  const changeShortcuts = (overrides: ShortcutOverrides) => { saveShortcuts(overrides); setShortcuts(overrides); };
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [connection, setConnection] = useState<BridgeConnection>({ url: 'http://127.0.0.1:47821', connected: false });
   const [modelState, setModelState] = useState<GeminiModelState>(INITIAL_MODEL_STATE);
@@ -582,6 +592,9 @@ function MainApp() {
                 // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): chỉ metadata, giữ lại cả khi job chưa chốt.
                 files: job.files && job.files.length ? job.files : m.files,
                 fileErrors: job.fileErrors || m.fileErrors,
+                thoughts: job.thoughts && job.thoughts.length ? job.thoughts : m.thoughts,
+                thinkingMs: job.thinkingMs || m.thinkingMs,
+                suggestions: job.suggestions || m.suggestions,
                 text: (job.status === 'final' || job.status === 'streaming' || job.status === 'error')
                   ? (job.answer || (job.files && job.files.length ? '' : statusText(job.status)))
                   : job.status === 'cancelled'
@@ -877,7 +890,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   }, [activeFile, editorContent, isSavingFile, inform]);
 
   const handleEditorKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    if (combosFor('save', shortcuts).some(combo => matchCombo(e.nativeEvent, combo))) {
       e.preventDefault();
       void handleSaveActiveFile();
     } else if (e.key === 'Tab') {
@@ -1308,52 +1321,39 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     setIsEditingHeaderTitle(false);
   }, [activeSession, headerTitleDraft, handleRenameSession, inform]);
 
-  // Global Keyboard shortcuts
+  // Phím lưu file chỉ có hiệu lực trong trình sửa mã. Các phím còn lại dùng toàn cửa sổ.
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
-      const key = e.key.toLowerCase();
-      if (key === 'h' && !e.shiftKey) {
-        e.preventDefault();
-        setHistoryDrawerOpen(prev => !prev);
-      } else if (key === 'n' && !e.shiftKey) {
-        e.preventDefault();
-        handleNewChat();
-      } else if ((key === 'k' || key === 'p') && !e.shiftKey) {
-        e.preventDefault();
-        if (!leftSidebarOpen) setLeftSidebarOpen(true);
-        setTimeout(() => {
-          searchInputRef.current?.focus();
-          searchInputRef.current?.select();
-        }, 30);
-      } else if (key === 'b' && !e.shiftKey) {
-        e.preventDefault();
-        toggleLeftSidebar();
-      } else if (key === 'j' && !e.shiftKey) {
-        e.preventDefault();
-        toggleRightInspector();
-      } else if (key === 'a' && e.shiftKey) {
-        e.preventDefault();
-        setAgentMode(!agentMode);
-        inform(!agentMode ? 'Đã chuyển sang chế độ Agent (ghi file có duyệt)' : 'Đã chuyển sang chế độ Chat (chỉ đọc)');
-      } else if (e.key === '1') {
-        e.preventDefault();
-        openInspectorTab('preview');
-      } else if (e.key === '2') {
-        e.preventDefault();
-        openInspectorTab('agent');
-      } else if (e.key === '3') {
-        e.preventDefault();
-        openInspectorTab('bridge');
-      } else if (e.key === '4') {
-        e.preventDefault();
-        openInspectorTab('settings');
+      if (e.defaultPrevented || onboardingOpen || manualOpen) return;
+      const combo = comboFromEvent(e);
+      const id = combo ? findShortcut(combo, shortcuts)?.id : undefined;
+      if (!id || id === 'save' || (shortcutsOpen && id !== 'shortcuts')) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      switch (id) {
+        case 'history': setHistoryDrawerOpen(prev => !prev); break;
+        case 'newChat': handleNewChat(); break;
+        case 'search':
+          if (!leftSidebarOpen) setLeftSidebarOpen(true);
+          setSidebarView('files');
+          setTimeout(() => {
+            searchInputRef.current?.focus();
+            searchInputRef.current?.select();
+          }, 30);
+          break;
+        case 'sidebar': toggleLeftSidebar(); break;
+        case 'inspector': toggleRightInspector(); break;
+        case 'agentMode':
+          setAgentMode(!agentMode);
+          inform(t(agentMode ? 'Đã chuyển sang chế độ Chat (chỉ đọc)' : 'Đã chuyển sang chế độ Agent'));
+          break;
+        case 'shortcuts': setShortcutsOpen(open => !open); break;
+        case 'preview': case 'agent': case 'bridge': case 'settings': openInspectorTab(id); break;
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNewChat, leftSidebarOpen, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, inform, openInspectorTab]);
+  }, [shortcuts, shortcutsOpen, onboardingOpen, manualOpen, handleNewChat, leftSidebarOpen, setSidebarView, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, inform, openInspectorTab]);
 
   const pasteFromClipboard = useCallback(async () => {
     try {
@@ -1429,8 +1429,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             type="button"
             className={`pane-toggle-btn ${leftSidebarOpen ? 'on' : ''}`}
             onClick={toggleLeftSidebar}
-            title={`${leftSidebarOpen ? 'Ẩn' : 'Hiện'} cây thư mục dự án (Ctrl+B)`}
-            aria-label="Ẩn/hiện cây thư mục"
+            title={`${t('Ẩn/hiện thanh bên trái')} (${shortcutHint('sidebar')})`}
+            aria-label={t("Ẩn/hiện cây thư mục")}
           >
             <PanelLeft size={16} />
           </button>
@@ -1446,16 +1446,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             type="button"
             className={`topbar-project-pill ${workspace ? 'has-ws' : 'empty'}`}
             onClick={chooseWorkspace}
-            title={workspace ? `${workspace.root} · Bấm để đổi dự án` : 'Chọn thư mục mã nguồn dự án'}
+            title={workspace ? t('{path} · Bấm để đổi dự án', { path: workspace.root }) : t('Chọn thư mục mã nguồn dự án')}
           >
             <FolderOpen size={14} />
-            <span className="topbar-project-name">{workspace ? workspace.name : 'Mở thư mục dự án…'}</span>
+            <span className="topbar-project-name">{workspace ? workspace.name : t("Mở thư mục dự án…")}</span>
             {workspace && <span className="topbar-project-count">{files.length}</span>}
           </button>
         </div>
 
         <div className="topbar-center">
-          <span className="topbar-context">{cliMode ? `CLI · ${(cliStates[activeCliId]?.items.find(it => it.role === 'user')?.text || 'phiên mới').slice(0, 60)}` : agentMode ? `Agent · ${activeAgent?.goal ? activeAgent.goal.slice(0, 60) : 'phiên mới'}` : (activeSession?.title || '')}</span>
+          <span className="topbar-context">{cliMode ? `CLI · ${(cliStates[activeCliId]?.items.find(it => it.role === 'user')?.text || t("phiên mới")).slice(0, 60)}` : agentMode ? `Agent · ${activeAgent?.goal ? activeAgent.goal.slice(0, 60) : t("phiên mới")}` : (activeSession?.title || '')}</span>
         </div>
 
         {/* Right: Connection, Gemini Web, Guide & Inspector Toggle */}
@@ -1464,17 +1464,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             type="button"
             className={`status-pill ${connected ? 'connected' : 'disconnected'}`}
             onClick={() => openInspectorTab('bridge')}
-            title={connected ? 'Bridge đã kết nối Extension (Ctrl+3)' : 'Đang ở chế độ thủ công · Bấm để kết nối Extension'}
+            title={`${t(connected ? t("Bridge đã kết nối Extension") : t("Đang ở chế độ thủ công · Bấm để kết nối Extension"))} (${shortcutHint('bridge')})`}
           >
             <span className="status-light" />
-            <span>{connected ? 'Đã kết nối Web' : 'Thủ công'}</span>
+            <span>{connected ? t("Đã kết nối Web") : t("Thủ công")}</span>
           </button>
 
           <button
             type="button"
             className="ghost-button compact"
             onClick={() => openGemini('default')}
-            title="Mở tab gemini.google.com trong trình duyệt"
+            title={t("Mở tab gemini.google.com trong trình duyệt")}
           >
             <Globe2 size={14} />
             <span>Gemini Web</span>
@@ -1488,18 +1488,18 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               setOnboardingTab('quickstart');
               setOnboardingOpen(true);
             }}
-            title="Hướng dẫn thiết lập và sử dụng"
+            title={t("Hướng dẫn thiết lập và sử dụng")}
           >
             <HelpCircle size={14} />
-            <span>Hướng dẫn</span>
+            <span>{t("Hướng dẫn")}</span>
           </button>
 
           <button
             type="button"
             className={`pane-toggle-btn ${rightInspectorOpen ? 'on' : ''}`}
             onClick={toggleRightInspector}
-            title={`${rightInspectorOpen ? 'Ẩn' : 'Hiện'} bảng Inspector bên phải (Ctrl+J)`}
-            aria-label="Ẩn/hiện Inspector"
+            title={`${t('Ẩn/hiện bảng bên phải')} (${shortcutHint('inspector')})`}
+            aria-label={t("Ẩn/hiện Inspector")}
           >
             <PanelRight size={16} />
             {!rightInspectorOpen && agentPendingCount > 0 && (
@@ -1513,15 +1513,15 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       <div className={gridClass}>
         {/* Left Sidebar: Project Explorer */}
         {leftSidebarOpen && (
-          <aside className="sidebar" aria-label="Cây thư mục dự án">
+          <aside className="sidebar" aria-label={t("Cây thư mục dự án")}>
             <div className="sidebar-project-head">
-              <button className="project-selector" onClick={chooseWorkspace} title={workspace?.root || 'Bấm để chọn thư mục dự án'}>
+              <button className="project-selector" onClick={chooseWorkspace} title={workspace?.root || t("Bấm để chọn thư mục dự án")}>
                 <div className="project-logo">
                   <Folder size={16} />
                 </div>
                 <div className="project-meta">
-                  <strong>{workspace?.name || 'Chưa mở dự án'}</strong>
-                  <span>{workspace ? `${projectStats} · chỉ mục BM25` : 'Nhấp để chọn thư mục code'}</span>
+                  <strong>{workspace?.name || t("Chưa mở dự án")}</strong>
+                  <span>{workspace ? t('{stats} · chỉ mục BM25', { stats: projectStats }) : t('Nhấp để chọn thư mục code')}</span>
                 </div>
                 <ChevronDown size={14} />
               </button>
@@ -1530,17 +1530,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   type="button"
                   className="icon-button"
                   onClick={refreshWorkspace}
-                  title="Làm mới danh sách file dự án"
-                  aria-label="Làm mới danh sách file"
+                  title={t("Làm mới danh sách file dự án")}
+                  aria-label={t("Làm mới danh sách file")}
                 >
                   <RefreshCw size={14} />
                 </button>
               )}
             </div>
 
-            <div className="sidebar-view-tabs" role="tablist" aria-label="Nội dung thanh bên">
+            <div className="sidebar-view-tabs" role="tablist" aria-label={t("Nội dung thanh bên")}>
               <button role="tab" aria-selected={sidebarView === 'sessions'} className={sidebarView === 'sessions' ? 'on' : ''} onClick={() => setSidebarView('sessions')}>
-                <MessageSquare size={13} /> Phiên
+                <MessageSquare size={13} /> {t("Phiên")}
                 {agentPendingCount > 0 && <span className="sv-badge">{agentPendingCount}</span>}
               </button>
               <button role="tab" aria-selected={sidebarView === 'files'} className={sidebarView === 'files' ? 'on' : ''} onClick={() => setSidebarView('files')}>
@@ -1550,26 +1550,26 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
             {sidebarView === 'sessions' ? (
               <div className="session-nav">
-                <button type="button" className="session-new" onClick={() => { setAgentMode(false); handleNewChat(); }} title="Cuộc trò chuyện mới (Ctrl+N)">
-                  <Plus size={15} /> <span>Cuộc trò chuyện mới</span>
+                <button type="button" className="session-new" onClick={() => { setAgentMode(false); handleNewChat(); }} title={`${t('Cuộc trò chuyện mới')} (${shortcutHint('newChat')})`}>
+                  <Plus size={15} /> <span>{t("Cuộc trò chuyện mới")}</span>
                 </button>
                 <button
                   type="button"
                   className="session-new agent"
                   disabled={!workspace}
                   onClick={() => { setAgentMode(true); textAreaRef.current?.focus(); }}
-                  title="Giao việc cho Agent: tự đọc code, tạo/sửa file, chạy kiểm tra"
+                  title={t("Giao việc cho Agent: tự đọc code, tạo/sửa file, chạy kiểm tra")}
                 >
-                  <Bot size={15} /> <span>Giao việc cho Agent</span>
+                  <Bot size={15} /> <span>{t("Giao việc cho Agent")}</span>
                 </button>
                 <button
                   type="button"
                   className="session-new"
                   disabled={!workspace}
                   onClick={() => setCliMode(true)}
-                  title="Vibe coding bằng Codex CLI / Antigravity CLI chạy thẳng trong thư mục dự án"
+                  title={t("Vibe coding bằng Codex CLI / Antigravity CLI chạy thẳng trong thư mục dự án")}
                 >
-                  <TerminalSquare size={15} /> <span>Vibe bằng CLI</span>
+                  <TerminalSquare size={15} /> <span>{t("Vibe bằng CLI")}</span>
                 </button>
 
                 <div className="session-group-label">
@@ -1578,7 +1578,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <button
                       type="button"
                       className="session-group-add"
-                      title="Mở thêm một phiên Agent song song (cuộc trò chuyện Gemini riêng)"
+                      title={t("Mở thêm một phiên Agent song song (cuộc trò chuyện Gemini riêng)")}
                       onClick={() => {
                         window.studio.sessions.create()
                           .then(id => { setActiveAgentId(id); setAgentMode(true); return window.studio.sessions.list(); })
@@ -1590,22 +1590,22 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     </button>
                   )}
                 </div>
-                {!workspace && <div className="session-empty">Mở một dự án để dùng Agent.</div>}
+                {!workspace && <div className="session-empty">{t("Mở một dự án để dùng Agent.")}</div>}
                 {workspace && agentSessions.map((a, i) => {
                   const on = !cliMode && agentMode && a.id === activeAgentId;
                   const busyA = a.status === 'running' || a.status === 'waiting_approval';
                   return (
                     <div key={a.id} className={`session-item agent ${on ? 'on' : ''} ${a.status}`}>
-                      <button type="button" className="session-item-main" onClick={() => { setActiveAgentId(a.id); setAgentMode(true); }} title={a.goal || 'Phiên Agent chưa có mục tiêu'}>
+                      <button type="button" className="session-item-main" onClick={() => { setActiveAgentId(a.id); setAgentMode(true); }} title={a.goal || t("Phiên Agent chưa có mục tiêu")}>
                         <span className={`session-dot ${a.status}`}>{busyA ? <LoaderCircle size={11} className="spin" /> : <Bot size={12} />}</span>
-                        <span className="session-item-title">{a.goal || `Phiên Agent ${i + 1}`}</span>
-                        {a.pending > 0 && <span className="session-item-badge" title={`${a.pending} thao tác chờ duyệt`}>{a.pending}</span>}
+                        <span className="session-item-title">{a.goal || t('Phiên Agent {number}', { number: i + 1 })}</span>
+                        {a.pending > 0 && <span className="session-item-badge" title={t('{count} thao tác chờ duyệt', { count: a.pending })}>{a.pending}</span>}
                       </button>
                       {a.id !== 'main' && (
                         <button
                           type="button"
                           className="session-item-close"
-                          aria-label={`Đóng phiên Agent ${i + 1}`}
+                          aria-label={t('Đóng phiên Agent {number}', { number: i + 1 })}
                           onClick={() => {
                             if (busyA && !window.confirm('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?')) return;
                             window.studio.sessions.close(a.id).then(setAgentSessions).catch(err => setError(normalizedError(err)));
@@ -1621,7 +1621,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 <div className="session-group-label">
                   <span>CLI</span>
                   {cliIds.length < 8 && (
-                    <button type="button" className="session-group-add" title="Mở thêm một phiên CLI song song" onClick={addCliSession}>
+                    <button type="button" className="session-group-add" title={t("Mở thêm một phiên CLI song song")} onClick={addCliSession}>
                       <Plus size={12} />
                     </button>
                   )}
@@ -1633,16 +1633,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   const busyC = st?.status === 'running';
                   return (
                     <div key={id} className={`session-item cli ${on ? 'on' : ''} ${st?.status || 'idle'}`}>
-                      <button type="button" className="session-item-main" onClick={() => { setActiveCliId(id); setCliMode(true); }} title={firstUser || 'Phiên CLI'}>
+                      <button type="button" className="session-item-main" onClick={() => { setActiveCliId(id); setCliMode(true); }} title={firstUser || t("Phiên CLI")}>
                         <span className={`session-dot ${st?.status || 'idle'}`}>{busyC ? <LoaderCircle size={11} className="spin" /> : <TerminalSquare size={12} />}</span>
-                        <span className="session-item-title">{firstUser ? firstUser.slice(0, 80) : `Phiên CLI ${i + 1}`}</span>
+                        <span className="session-item-title">{firstUser ? firstUser.slice(0, 80) : t('Phiên CLI {number}', { number: i + 1 })}</span>
                         {st?.kind && <span className="session-item-time">{st.kind === 'codex' ? 'codex' : 'agy'}</span>}
                       </button>
                       {cliIds.length > 1 && (
                         <button
                           type="button"
                           className="session-item-close"
-                          aria-label={`Đóng phiên CLI ${i + 1}`}
+                          aria-label={t('Đóng phiên CLI {number}', { number: i + 1 })}
                           onClick={() => {
                             if (busyC && !window.confirm('Phiên CLI này đang chạy. Đóng sẽ dừng tiến trình. Tiếp tục?')) return;
                             closeCliSession(id);
@@ -1655,9 +1655,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   );
                 })}
 
-                <div className="session-group-label"><span>Trò chuyện</span></div>
+                <div className="session-group-label"><span>{t("Trò chuyện")}</span></div>
                 {sessions.filter(se => se.messages.length > 0 || se.id === activeSession?.id).length === 0 && (
-                  <div className="session-empty">Chưa có cuộc trò chuyện nào.</div>
+                  <div className="session-empty">{t("Chưa có cuộc trò chuyện nào.")}</div>
                 )}
                 {sessions
                   .filter(se => se.messages.length > 0 || se.id === activeSession?.id)
@@ -1677,7 +1677,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   })}
                 {sessions.length > 0 && (
                   <button type="button" className="session-more" onClick={() => setHistoryDrawerOpen(true)}>
-                    <History size={12} /> Toàn bộ lịch sử…
+                    <History size={12} /> {t("Toàn bộ lịch sử…")}
                   </button>
                 )}
               </div>
@@ -1688,36 +1688,36 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 ref={searchInputRef}
                 value={search}
                 onChange={handleSearchChange}
-                placeholder="Tìm tên file hoặc mã (Ctrl+K)…"
-                aria-label="Tìm kiếm file"
+                placeholder={t('Tìm tên file hoặc mã ({keys})…', { keys: shortcutHint('search') })}
+                aria-label={t("Tìm kiếm file")}
                 disabled={!workspace}
               />
               {search && (
-                <button className="search-clear-btn" onClick={() => setSearch('')} aria-label="Xoá tìm kiếm">
+                <button className="search-clear-btn" onClick={() => setSearch('')} aria-label={t("Xoá tìm kiếm")}>
                   <X size={13} />
                 </button>
               )}
             </div>
 
             {workspace && !search.trim() && (
-              <div className="file-filter-tabs" role="tablist" aria-label="Lọc loại file">
-                <button className={fileFilter === 'all' ? 'active' : ''} onClick={() => setFileFilter('all')}>Tất cả</button>
+              <div className="file-filter-tabs" role="tablist" aria-label={t("Lọc loại file")}>
+                <button className={fileFilter === 'all' ? 'active' : ''} onClick={() => setFileFilter('all')}>{t("Tất cả")}</button>
                 <button className={fileFilter === 'code' ? 'active' : ''} onClick={() => setFileFilter('code')}>Code</button>
-                <button className={fileFilter === 'docs' ? 'active' : ''} onClick={() => setFileFilter('docs')}>Tài liệu</button>
+                <button className={fileFilter === 'docs' ? 'active' : ''} onClick={() => setFileFilter('docs')}>{t("Tài liệu")}</button>
                 <button className={fileFilter === 'config' ? 'active' : ''} onClick={() => setFileFilter('config')}>Config</button>
               </div>
             )}
 
             <div className="explorer-header">
-              <span>{search.trim() ? 'KẾT QUẢ TÌM KIẾM' : 'CÂY THƯ MỤC'}</span>
+              <span>{search.trim() ? t("KẾT QUẢ TÌM KIẾM") : t("CÂY THƯ MỤC")}</span>
               <span className="explorer-header-right">
-                {search.trim() ? `${displayFiles.length} khớp` : projectStats}
+                {search.trim() ? t('{count} khớp', { count: displayFiles.length }) : projectStats}
                 {workspace && !search.trim() && allDirs.length > 0 && (
                   <button
                     type="button"
                     className="explorer-collapse-btn"
                     onClick={toggleAllDirs}
-                    title={expandedDirs.size >= allDirs.length ? 'Thu gọn tất cả thư mục' : 'Mở rộng tất cả thư mục'}
+                    title={expandedDirs.size >= allDirs.length ? t("Thu gọn tất cả thư mục") : t("Mở rộng tất cả thư mục")}
                   >
                     {expandedDirs.size >= allDirs.length ? <ChevronsDownUp size={12} /> : <ChevronsUpDown size={12} />}
                   </button>
@@ -1725,18 +1725,18 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </span>
             </div>
 
-            <div className="file-list" aria-label="Danh sách file">
+            <div className="file-list" aria-label={t("Danh sách file")}>
               {!workspace && (
                 <div className="empty-files">
                   <FolderOpen size={28} />
-                  <span>Mở thư mục mã nguồn để tìm kiếm thông minh, hỏi đáp và chạy Agent.</span>
+                  <span>{t("Mở thư mục mã nguồn để tìm kiếm thông minh, hỏi đáp và chạy Agent.")}</span>
                   <button className="primary-button compact" onClick={chooseWorkspace}>
-                    <FolderOpen size={14} /> Chọn thư mục
+                    <FolderOpen size={14} /> {t("Chọn thư mục")}
                   </button>
                 </div>
               )}
               {workspace && listRows.length === 0 && (
-                <div className="empty-files">Không tìm thấy file phù hợp.</div>
+                <div className="empty-files">{t("Không tìm thấy file phù hợp.")}</div>
               )}
               {listRows.map(row => {
                 const depth = row.path.split('/').length - 1;
@@ -1771,7 +1771,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                         type="button"
                         className="search-snippet-row"
                         onClick={() => void openFileAtLine(row.path, match.line)}
-                        title={`Mở ${row.path} tại dòng ${match.line}`}
+                        title={t('Mở {path} tại dòng {line}', { path: row.path, line: match.line })}
                       >
                         <span className="search-snippet-ln">:{match.line}</span>
                         <span className="search-snippet-code">{match.snippet}</span>
@@ -1803,10 +1803,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               {agentMode ? (
                 <div className="active-session-chip agent">
                   <Bot size={14} className="session-chip-ico" />
-                  <span className="session-title-text">{activeAgent?.goal || 'Phiên Agent mới'}</span>
+                  <span className="session-title-text">{activeAgent?.goal || t("Phiên Agent mới")}</span>
                   {activeAgent && activeAgent.status !== 'idle' && (
                     <span className={`session-msg-count agent-st ${activeAgent.status}`}>
-                      {({ running: 'đang chạy', waiting_approval: 'chờ duyệt', waiting_user: 'chờ bạn', done: 'xong', error: 'lỗi', cancelled: 'đã dừng', idle: '' } as Record<string, string>)[activeAgent.status]}
+                      {({ running: t("đang chạy"), waiting_approval: t("chờ duyệt"), waiting_user: t("chờ bạn"), done: t("xong"), error: t("lỗi"), cancelled: t("đã dừng"), idle: '' } as Record<string, string>)[activeAgent.status]}
                     </span>
                   )}
                 </div>
@@ -1826,7 +1826,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                         }}
                         autoFocus
                       />
-                      <button type="submit" className="save-btn" title="Lưu tiêu đề">
+                      <button type="submit" className="save-btn" title={t("Lưu tiêu đề")}>
                         <Check size={12} />
                       </button>
                     </form>
@@ -1837,7 +1837,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                         setHeaderTitleDraft(activeSession.title);
                         setIsEditingHeaderTitle(true);
                       }}
-                      title="Bấm để đổi tên cuộc trò chuyện"
+                      title={t("Bấm để đổi tên cuộc trò chuyện")}
                     >
                       <span className="session-title-text">{activeSession.title}</span>
                       <Edit3 size={12} className="rename-ico" />
@@ -1855,20 +1855,20 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 type="button"
                 className="new-chat-btn"
                 onClick={handleNewChat}
-                title="Bắt đầu cuộc trò chuyện mới (Ctrl+N)"
+                title={`${t('Cuộc trò chuyện mới')} (${shortcutHint('newChat')})`}
               >
                 <Plus size={14} />
-                <span>Cuộc trò chuyện mới</span>
+                <span>{t("Cuộc trò chuyện mới")}</span>
               </button>
 
               <button
                 type="button"
                 className="history-toggle-btn"
                 onClick={() => setHistoryDrawerOpen(true)}
-                title="Mở lịch sử trò chuyện (Ctrl+H)"
+                title={`${t('Lịch sử trò chuyện')} (${shortcutHint('history')})`}
               >
                 <History size={14} />
-                <span>Lịch sử</span>
+                <span>{t("Lịch sử")}</span>
                 {sessions.length > 0 && <span className="history-badge">{sessions.length}</span>}
               </button>
             </div>
@@ -1892,35 +1892,35 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             ) : messages.length === 0 ? (
               <div className="welcome welcome-plain">
                 <div className="wp-hello"><AmeeLogo size={36} className="wp-logo" /><span>{greeting()}</span></div>
-                <h2 className="wp-title">{workspace ? workspace.name : 'Chưa mở dự án'}</h2>
+                <h2 className="wp-title">{workspace ? workspace.name : t("Chưa mở dự án")}</h2>
                 <dl className="wp-status">
                   <div>
-                    <dt>Dự án</dt>
+                    <dt>{t("Dự án")}</dt>
                     <dd>
-                      {workspace ? <>{files.length} file đã lập chỉ mục · <span className="wp-path">{workspace.root}</span></> : 'Chọn thư mục mã nguồn để bắt đầu.'}
-                      <button type="button" className="wp-link" onClick={chooseWorkspace}>{workspace ? 'Đổi' : 'Chọn thư mục'}</button>
+                      {workspace ? <>{t('{count} file đã lập chỉ mục', { count: files.length })} · <span className="wp-path">{workspace.root}</span></> : t('Chọn thư mục mã nguồn để bắt đầu.')}
+                      <button type="button" className="wp-link" onClick={chooseWorkspace}>{workspace ? t("Đổi") : t("Chọn thư mục")}</button>
                     </dd>
                   </div>
                   <div>
                     <dt>Gemini Web</dt>
                     <dd>
-                      {connected ? <>Đã kết nối · {effectiveModelDisplay}{modelState.thinkingCurrent ? ` · ${modelState.thinkingCurrent}` : ''}</> : 'Chưa kết nối extension · đang ở chế độ copy/paste'}
-                      <button type="button" className="wp-link" onClick={() => (connected ? handleScanModels() : openInspectorTab('bridge'))}>{connected ? 'Quét model' : 'Kết nối'}</button>
+                      {connected ? <>{t('Đã kết nối')} · {effectiveModelDisplay}{modelState.thinkingCurrent ? ` · ${modelState.thinkingCurrent}` : ''}</> : t('Chưa kết nối extension · đang ở chế độ copy/paste')}
+                      <button type="button" className="wp-link" onClick={() => (connected ? handleScanModels() : openInspectorTab('bridge'))}>{connected ? t("Quét model") : t("Kết nối")}</button>
                     </dd>
                   </div>
                   <div>
                     <dt>CLI</dt>
                     <dd>
-                      Codex / Antigravity chạy thẳng trong thư mục dự án
-                      <button type="button" className="wp-link" disabled={!workspace} onClick={() => setCliMode(true)}>Mở phiên CLI</button>
+                      {t("Codex / Antigravity chạy thẳng trong thư mục dự án")}
+                      <button type="button" className="wp-link" disabled={!workspace} onClick={() => setCliMode(true)}>{t("Mở phiên CLI")}</button>
                     </dd>
                   </div>
                 </dl>
                 <div className="wp-prompts">
-                  <div className="wp-label">Thử hỏi</div>
-                  <button type="button" data-prompt="Hãy giải thích tổng quan dự án này làm gì, kiến trúc chính gồm các thành phần nào và luồng hoạt động ra sao." onClick={handleSuggested}>Dự án này làm gì và được tổ chức ra sao?</button>
-                  <button type="button" data-prompt="Hãy hướng dẫn tôi cách cài đặt môi trường và các lệnh chạy thử, kiểm thử dự án này từng bước." onClick={handleSuggested}>Cài đặt, chạy và test dự án thế nào?</button>
-                  <button type="button" data-prompt="Phân tích các lỗi tiềm ẩn, rủi ro bảo mật và các điểm chưa tối ưu trong project này kèm giải pháp khắc phục cụ thể." onClick={handleSuggested}>Có lỗi tiềm ẩn hay chỗ nào cần sửa?</button>
+                  <div className="wp-label">{t("Thử hỏi")}</div>
+                  <button type="button" data-prompt={t("Hãy giải thích tổng quan dự án này làm gì, kiến trúc chính gồm các thành phần nào và luồng hoạt động ra sao.")} onClick={handleSuggested}>{t("Dự án này làm gì và được tổ chức ra sao?")}</button>
+                  <button type="button" data-prompt={t("Hãy hướng dẫn tôi cách cài đặt môi trường và các lệnh chạy thử, kiểm thử dự án này từng bước.")} onClick={handleSuggested}>{t("Cài đặt, chạy và test dự án thế nào?")}</button>
+                  <button type="button" data-prompt={t("Phân tích các lỗi tiềm ẩn, rủi ro bảo mật và các điểm chưa tối ưu trong project này kèm giải pháp khắc phục cụ thể.")} onClick={handleSuggested}>{t("Có lỗi tiềm ẩn hay chỗ nào cần sửa?")}</button>
                 </div>
 
                 {/* Recent Conversations */}
@@ -1929,10 +1929,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <div className="recent-sessions-header">
                       <div className="recent-sessions-title">
                         <History size={14} />
-                        <span>Tiếp tục trò chuyện gần đây</span>
+                        <span>{t("Tiếp tục trò chuyện gần đây")}</span>
                       </div>
                       <button className="view-all-history-btn" onClick={() => setHistoryDrawerOpen(true)}>
-                        Xem tất cả ({sessions.length}) →
+                        {t('Xem tất cả ({count}) →', { count: sessions.length })}
                       </button>
                     </div>
 
@@ -1940,13 +1940,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       {recentSessions.map(sess => {
                         const lastMsg = sess.messages[sess.messages.length - 1];
                         const firstUser = sess.messages.find(m => m.role === 'user');
-                        const snippet = lastMsg ? lastMsg.text : firstUser ? firstUser.text : 'Chưa có tin nhắn';
+                        const snippet = lastMsg ? lastMsg.text : firstUser ? firstUser.text : t("Chưa có tin nhắn");
                         return (
                           <div
                             key={sess.id}
                             className="recent-session-card"
                             onClick={() => handleSelectSession(sess.id)}
-                            title="Bấm để mở lại cuộc trò chuyện này"
+                            title={t("Bấm để mở lại cuộc trò chuyện này")}
                           >
                             <div className="recent-card-top">
                               <div className="recent-card-icon">
@@ -1981,11 +1981,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 {messages.map(msg => (
                   <article className={'message ' + msg.role} key={msg.id}>
                     <div className="message-avatar">
-                      {msg.role === 'user' ? <span>BẠN</span> : <Sparkles size={16} />}
+                      {msg.role === 'user' ? <span>{t("BẠN")}</span> : <Sparkles size={16} />}
                     </div>
                     <div className="message-body">
                       <div className="message-label">
-                        <span className="message-author">{msg.role === 'user' ? 'Bạn' : 'Gemini'}</span>
+                        <span className="message-author">{msg.role === 'user' ? t("Bạn") : 'Gemini'}</span>
                         {msg.timestamp && (
                           <span className="message-time">{formatRelativeTime(msg.timestamp)}</span>
                         )}
@@ -2011,9 +2011,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             className="msg-action-btn"
                             onClick={() => startEditMessage(msg)}
                             disabled={busy}
-                            title="Sửa câu hỏi này rồi gửi lại (các tin nhắn sau nó sẽ được thay thế)"
+                            title={t("Sửa câu hỏi này rồi gửi lại (các tin nhắn sau nó sẽ được thay thế)")}
                           >
-                            <Pencil size={11} /> Sửa
+                            <Pencil size={11} /> {t("Sửa")}
                           </button>
                         )}
                         {msg.role === 'assistant' && msg.jobId && !isInFlightStatus(msg.status) && msg.status !== 'manual' && !inFlightChatMsg && (
@@ -2022,9 +2022,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             className="msg-action-btn"
                             onClick={() => regenerateFrom(msg.id)}
                             disabled={busy || !connected}
-                            title={connected ? 'Hỏi lại Gemini câu này để có câu trả lời mới' : 'Cần kết nối extension để tạo lại'}
+                            title={connected ? t("Hỏi lại Gemini câu này để có câu trả lời mới") : t("Cần kết nối extension để tạo lại")}
                           >
-                            <RotateCcw size={11} /> Tạo lại
+                            <RotateCcw size={11} /> {t("Tạo lại")}
                           </button>
                         )}
                         {msg.jobId && isInFlightStatus(msg.status) && (
@@ -2032,9 +2032,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             type="button"
                             className="msg-cancel-btn"
                             onClick={() => void handleCancelChatJob(msg.jobId)}
-                            title="Huỷ yêu cầu đang gửi"
+                            title={t("Huỷ yêu cầu đang gửi")}
                           >
-                            <Square size={10} /> Dừng
+                            <Square size={10} /> {t("Dừng")}
                           </button>
                         )}
                       </div>
@@ -2043,13 +2043,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                         {msg.role === 'user' ? (
                           <>
                             {msg.tool && GEMINI_TOOLS[msg.tool] && (
-                              <span className="msg-tool" title="Công cụ Gemini đã bật khi gửi">{GEMINI_TOOLS[msg.tool].icon}<span>{GEMINI_TOOLS[msg.tool].chip}</span></span>
+                              <span className="msg-tool" title={t("Công cụ Gemini đã bật khi gửi")}>{GEMINI_TOOLS[msg.tool].icon}<span>{GEMINI_TOOLS[msg.tool].chip}</span></span>
                             )}
                             {msg.text}
                             {msg.attachments && msg.attachments.length > 0 && (
                               <span className="msg-atts">
                                 {msg.attachments.map((a, i) => (
-                                  <span key={i} className="msg-att" title={`${a.name} · ${a.kind === 'image' ? 'ảnh' : 'văn bản'}`}>
+                                  <span key={i} className="msg-att" title={`${a.name} · ${a.kind === 'image' ? t("ảnh") : t("văn bản")}`}>
                                     {a.kind === 'image' ? <ImageIcon size={11} /> : <FileText size={11} />}<span>{a.name}</span>
                                   </span>
                                 ))}
@@ -2058,7 +2058,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                           </>
                         ) : (
                           <>
-                            {msg.text && (
+                            {msg.thoughts && msg.thoughts.length > 0 && (
+                              <ThinkingSteps steps={msg.thoughts} thinkingMs={msg.thinkingMs} live={msg.status === 'sent' || msg.status === 'dispatched'} />
+                            )}
+                            {msg.text && !(msg.thoughts && msg.thoughts.length && (msg.status === 'sent' || msg.status === 'dispatched')) && (
                               <MarkdownRenderer
                                 content={msg.text}
                                 activeFile={activeFile}
@@ -2069,6 +2072,14 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                               />
                             )}
                             <ReceivedFiles files={msg.files} fileErrors={msg.fileErrors} onNotice={inform} />
+                            {msg.status === 'final' && msg.suggestions && msg.suggestions.items.length > 0 && msg.id === messages[messages.length - 1]?.id && (
+                              <SuggestionChips
+                                title={msg.suggestions.title}
+                                items={msg.suggestions.items}
+                                disabled={busy || !!inFlightChatMsg}
+                                onPick={text => { setAgentMode(false); void sendMessage(text); }}
+                              />
+                            )}
                           </>
                         )}
                       </div>
@@ -2077,17 +2088,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                         <div className="manual-action-card">
                           <div className="manual-card-header">
                             <Lightbulb size={15} />
-                            <strong>{msg.status === 'error' ? 'Không gửi tự động được? 3 bước dự phòng:' : '3 bước lấy kết quả thủ công:'}</strong>
+                            <strong>{msg.status === 'error' ? t("Không gửi tự động được? 3 bước dự phòng:") : t("3 bước lấy kết quả thủ công:")}</strong>
                           </div>
                           <div className="manual-card-actions">
                             <button className="primary-button compact" onClick={() => copyPrepared(msg.preparedPrompt)}>
-                              <Copy size={13} /> 1. Copy lại prompt
+                              <Copy size={13} /> {t("1. Copy lại prompt")}
                             </button>
                             <button className="ghost-button compact" onClick={() => openGemini('default')}>
-                              <ExternalLink size={13} /> 2. Mở Gemini Web ↗
+                              <ExternalLink size={13} /> {t("2. Mở Gemini Web ↗")}
                             </button>
                             <button className="primary-button compact highlight" onClick={openManual}>
-                              <ClipboardCopy size={13} /> 3. Dán câu trả lời vào đây
+                              <ClipboardCopy size={13} /> {t("3. Dán câu trả lời vào đây")}
                             </button>
                           </div>
                         </div>
@@ -2113,12 +2124,12 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 <div className="composer-context-strip editing">
                   <div className="composer-pin-chip editing-chip">
                     <Pencil size={12} />
-                    <span>Đang sửa câu hỏi · gửi sẽ thay các tin nhắn từ câu đó trở đi</span>
+                    <span>{t("Đang sửa câu hỏi · gửi sẽ thay các tin nhắn từ câu đó trở đi")}</span>
                     <button
                       type="button"
                       className="pin-remove-btn"
                       onClick={() => { setEditingFromId(null); setQuestion(''); }}
-                      title="Huỷ sửa (Esc)"
+                      title={t("Huỷ sửa (Esc)")}
                     >
                       <X size={12} />
                     </button>
@@ -2128,10 +2139,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               {pinnedMentions.length > 0 && (
                 <div className="composer-context-strip mentions">
                   {pinnedMentions.map(p => (
-                    <div className="composer-pin-chip mention-chip" key={p} title={`Luôn gửi kèm ${p} trong ngữ cảnh`}>
+                    <div className="composer-pin-chip mention-chip" key={p} title={t('Luôn gửi kèm {path} trong ngữ cảnh', { path: p })}>
                       <AtSign size={12} />
                       <button type="button" className="pin-file-link" onClick={() => void openFileAtLine(p)}>{p}</button>
-                      <button type="button" className="pin-remove-btn" onClick={() => unpinMention(p)} title="Bỏ ghim file này">
+                      <button type="button" className="pin-remove-btn" onClick={() => unpinMention(p)} title={t("Bỏ ghim file này")}>
                         <X size={12} />
                       </button>
                     </div>
@@ -2143,7 +2154,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   {activeFile && (
                     <div className="composer-pin-chip">
                       <Pin size={12} />
-                      <span>Ưu tiên file:</span>
+                      <span>{t("Ưu tiên file:")}</span>
                       <button type="button" className="pin-file-link" onClick={() => openInspectorTab('preview')}>
                         {activeFile}
                       </button>
@@ -2151,7 +2162,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                         type="button"
                         className="pin-remove-btn"
                         onClick={() => { if (confirmDiscardUnsaved()) { setActiveFile(''); setFileContent(''); setEditorContent(''); } }}
-                        title="Bỏ ghim ưu tiên file này"
+                        title={t("Bỏ ghim ưu tiên file này")}
                       >
                         <X size={12} />
                       </button>
@@ -2170,9 +2181,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               )}
 
               {mention && mentionResults.length > 0 && (
-                <div className="mention-popup" role="listbox" aria-label="Chọn file để ghim">
+                <div className="mention-popup" role="listbox" aria-label={t("Chọn file để ghim")}>
                   <div className="mention-popup-header">
-                    <AtSign size={12} /> Ghim file vào ngữ cảnh <small>↑↓ chọn · Enter/Tab ghim · Esc đóng</small>
+                    <AtSign size={12} /> {t("Ghim file vào ngữ cảnh")} <small>{t("↑↓ chọn · Enter/Tab ghim · Esc đóng")}</small>
                   </div>
                   {mentionResults.map((p, i) => {
                     const slash = p.lastIndexOf('/');
@@ -2197,25 +2208,25 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               {!agentMode && geminiTool && (
                 <div className="composer-tool-row">
                   <GeminiToolChip tool={geminiTool} onClear={() => setGeminiTool('')} />
-                  {!connection.connected && <span className="composer-note">Extension chưa kết nối: công cụ chỉ dùng được khi gửi qua Gemini Web.</span>}
+                  {!connection.connected && <span className="composer-note">{t("Extension chưa kết nối: công cụ chỉ dùng được khi gửi qua Gemini Web.")}</span>}
                 </div>
               )}
               <AttachmentStrip
                 files={composerFiles}
                 onRemove={removeComposerFile}
-                note={!agentMode && !connection.connected && composerFiles.some(f => f.kind === 'image') ? 'Extension chưa kết nối: ảnh chưa gửi được.' : undefined}
+                note={!agentMode && !connection.connected && composerFiles.some(f => f.kind === 'image') ? t("Extension chưa kết nối: ảnh chưa gửi được.") : undefined}
               />
               {mention && mentionResults.length === 0 && (
-                <div className="mention-popup empty">Không có file nào khớp “{mention.query}”</div>
+                <div className="mention-popup empty">{t('Không có file nào khớp “{query}”', { query: mention.query })}</div>
               )}
               <textarea
                 ref={textAreaRef}
                 placeholder={
                   !workspace
-                    ? 'Hãy mở một thư mục dự án ở góc trên bên trái để bắt đầu…'
+                    ? t("Hãy mở một thư mục dự án ở góc trên bên trái để bắt đầu…")
                     : agentMode
-                    ? `Giao mục tiêu cho Agent (${effectiveModelDisplay}) — tự đọc code, lập kế hoạch, đề xuất Diff & chạy kiểm tra…`
-                    : `Hỏi Gemini (${effectiveModelDisplay}) về kiến trúc, lỗi, hoặc yêu cầu viết code cho dự án…`
+                    ? t('Giao mục tiêu cho Agent ({model}) — tự đọc code, lập kế hoạch, đề xuất Diff & chạy kiểm tra…', { model: effectiveModelDisplay })
+                    : t('Hỏi Gemini ({model}) về kiến trúc, lỗi, hoặc yêu cầu viết code cho dự án…', { model: effectiveModelDisplay })
                 }
                 disabled={!workspace || busy}
                 value={question}
@@ -2225,18 +2236,18 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 onClick={e => refreshMention(e.currentTarget.value, e.currentTarget.selectionStart ?? 0)}
                 onBlur={() => setMention(null)}
                 rows={3}
-                aria-label="Câu hỏi cho Gemini"
+                aria-label={t("Câu hỏi cho Gemini")}
               />
 
               <div className="composer-actions">
                 <div className="composer-hints">
                   {/* Primary Mode Switch: Chat vs Agent */}
-                  <div className="mode-seg" role="group" aria-label="Chế độ làm việc">
+                  <div className="mode-seg" role="group" aria-label={t("Chế độ làm việc")}>
                     <button
                       type="button"
                       className={!agentMode ? 'on' : ''}
                       onClick={() => setAgentMode(false)}
-                      title="Chat: Hỏi đáp chỉ đọc với ngữ cảnh BM25 tự động (Ctrl+Shift+A)"
+                      title={`${t('Chat: Hỏi đáp chỉ đọc với ngữ cảnh BM25 tự động')} (${shortcutHint('agentMode')})`}
                     >
                       <LockKeyhole size={12} />
                       <span>Chat</span>
@@ -2245,7 +2256,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       type="button"
                       className={agentMode ? 'on agent' : ''}
                       onClick={() => setAgentMode(true)}
-                      title="Agent: Tự chủ đọc file, lập kế hoạch, sửa file kèm Diff & chạy lệnh có duyệt (Ctrl+Shift+A)"
+                      title={`${t('Agent: Đọc file, lập kế hoạch, sửa file và chạy lệnh')} (${shortcutHint('agentMode')})`}
                     >
                       <Bot size={13} />
                       <span>Agent</span>
@@ -2262,16 +2273,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                           e.stopPropagation();
                           setShowModeMenu(prev => !prev);
                         }}
-                        title="Chọn góc nhìn phân tích chuyên biệt cho chế độ Chat"
+                        title={t("Chọn góc nhìn phân tích chuyên biệt cho chế độ Chat")}
                       >
                         {modeIcon(analysisMode)}
-                        <span>{currentAnalysisDef.shortLabel}</span>
+                        <span>{t(currentAnalysisDef.shortLabel)}</span>
                         <ChevronDown size={11} />
                       </button>
 
                       {showModeMenu && (
                         <div className="chip-dropdown-menu composer-menu-up" onClick={e => e.stopPropagation()}>
-                          <div className="dropdown-menu-header">Góc nhìn phân tích (Chế độ Chat)</div>
+                          <div className="dropdown-menu-header">{t("Góc nhìn phân tích (Chế độ Chat)")}</div>
                           {ANALYSIS_MODES.map(m => (
                             <button
                               key={m.id}
@@ -2281,8 +2292,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             >
                               {modeIcon(m.id)}
                               <div className="item-text">
-                                <strong>{m.label}</strong>
-                                <small>{m.desc}</small>
+                                <strong>{t(m.label)}</strong>
+                                <small>{t(m.desc)}</small>
                               </div>
                               {analysisMode === m.id && <Check size={14} className="item-check" />}
                             </button>
@@ -2294,25 +2305,25 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <>
                       <label
                         className="auto-edit"
-                        title="Khi bật, các thao tác tạo/sửa/xoá file của Agent được tự áp dụng (có lưu checkpoint hoàn tác)."
+                        title={t("Khi bật, các thao tác tạo/sửa/xoá file của Agent được tự áp dụng (có lưu checkpoint hoàn tác).")}
                       >
                         <input
                           type="checkbox"
                           checked={agentAuto}
                           onChange={e => { setAgentAuto(e.target.checked); void window.studio.agentFor(activeAgentId).setPolicy({ autoEdits: e.target.checked }); }}
                         />
-                        <span>Tự ghi file</span>
+                        <span>{t("Tự ghi file")}</span>
                       </label>
                       <label
                         className={`auto-edit ${agentFullAuto ? 'is-danger' : ''}`}
-                        title="Toàn quyền: Agent tự chạy lệnh terminal (run_command, tiến trình nền) mà không hỏi. Lệnh phá huỷ (xoá ngoài dự án, format, ép push…) vẫn luôn hỏi. Commit git và xem trước web vẫn cần duyệt."
+                        title={t("Toàn quyền: Agent tự chạy lệnh terminal (run_command, tiến trình nền) mà không hỏi. Lệnh phá huỷ (xoá ngoài dự án, format, ép push…) vẫn luôn hỏi. Commit git và xem trước web vẫn cần duyệt.")}
                       >
                         <input
                           type="checkbox"
                           checked={agentFullAuto}
                           onChange={e => { setAgentFullAuto(e.target.checked); void window.studio.agentFor(activeAgentId).setPolicy({ autoExec: e.target.checked }); }}
                         />
-                        <span>Tự chạy lệnh</span>
+                        <span>{t("Tự chạy lệnh")}</span>
                       </label>
                     </>
                   )}
@@ -2324,7 +2335,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       disabled={!workspace || busy}
                       count={composerFiles.length}
                       onPick={list => void addComposerFiles(list)}
-                      title="Đính kèm ảnh chụp lỗi hoặc tệp văn bản cho Agent (dán Ctrl+V / kéo thả cũng được)"
+                      title={t("Đính kèm ảnh chụp lỗi hoặc tệp văn bản cho Agent (dán Ctrl+V / kéo thả cũng được)")}
                     />
                   ) : (
                     <GeminiToolsMenu
@@ -2361,8 +2372,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       type="button"
                       className="toolbar-action subtle icon-only"
                       onClick={openManual}
-                      title="Dán câu trả lời thủ công từ Gemini Web"
-                      aria-label="Dán câu trả lời thủ công"
+                      title={t("Dán câu trả lời thủ công từ Gemini Web")}
+                      aria-label={t("Dán câu trả lời thủ công")}
                     >
                       <ClipboardCopy size={14} />
                     </button>
@@ -2374,8 +2385,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       className="toolbar-action subtle icon-only"
                       onClick={prepareDraft}
                       disabled={!workspace || !question.trim() || busy}
-                      title="Soạn prompt kèm ngữ cảnh các file liên quan và copy vào clipboard"
-                      aria-label="Soạn context"
+                      title={t("Soạn prompt kèm ngữ cảnh các file liên quan và copy vào clipboard")}
+                      aria-label={t("Soạn context")}
                     >
                       <WandSparkles size={14} />
                     </button>
@@ -2386,10 +2397,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       type="button"
                       className="toolbar-action danger"
                       onClick={() => void handleCancelChatJob(inFlightChatMsg.jobId)}
-                      title="Huỷ câu hỏi đang chờ phản hồi"
+                      title={t("Huỷ câu hỏi đang chờ phản hồi")}
                     >
                       <Square size={12} />
-                      <span>Dừng</span>
+                      <span>{t("Dừng")}</span>
                     </button>
                   )}
 
@@ -2398,10 +2409,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       type="button"
                       className="toolbar-action danger"
                       onClick={() => { void window.studio.agentFor(activeAgentId).cancel().catch(err => setError(normalizedError(err))); }}
-                      title="Dừng Agent đang chạy"
+                      title={t("Dừng Agent đang chạy")}
                     >
                       <Square size={12} />
-                      <span>Dừng</span>
+                      <span>{t("Dừng")}</span>
                     </button>
                   )}
                   <button
@@ -2409,20 +2420,20 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     className={`send-button-pill ${agentMode ? 'agent' : ''}`}
                     onClick={() => void sendMessage()}
                     disabled={!workspace || !question.trim() || busy}
-                    aria-label={agentMode ? 'Giao việc cho Agent' : 'Gửi câu hỏi'}
-                    title={agentMode ? 'Giao việc cho Agent (Enter)' : 'Gửi câu hỏi (Enter)'}
+                    aria-label={agentMode ? t("Giao việc cho Agent") : t("Gửi câu hỏi")}
+                    title={agentMode ? t("Giao việc cho Agent (Enter)") : t("Gửi câu hỏi (Enter)")}
                   >
                     {busy ? <LoaderCircle size={15} className="spin" /> : <ArrowUp size={15} />}
-                    <span>{agentMode ? 'Giao Agent' : 'Gửi'}</span>
+                    <span>{agentMode ? t("Giao Agent") : t("Gửi")}</span>
                   </button>
                 </div>
               </div>
             </div>
 
             <div className="composer-note">
-              <span>Enter gửi · Shift+Enter xuống dòng · @ ghim file · Ctrl+K tìm mã · Ctrl+B cây thư mục · Ctrl+J Inspector</span>
+              <span>{t('Enter gửi · Shift+Enter xuống dòng · @ ghim file')} · <button type="button" className="agent-link" onClick={() => setShortcutsOpen(true)}>{t('Phím tắt ({keys})', { keys: shortcutHint('shortcuts') })}</button></span>
               <span className="composer-model-hint">
-                Model: <b>{effectiveModelDisplay}</b> {connected && modelState.current ? '(đồng bộ Web)' : ''}
+                Model: <b>{effectiveModelDisplay}</b> {connected && modelState.current ? t("(đồng bộ Web)") : ''}
               </span>
             </div>
           </div>
@@ -2431,7 +2442,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
         {/* Right Sidebar: 4-Tab Scientific Inspector */}
         {rightInspectorOpen && (
-          <aside className="inspector" aria-label="Bảng công cụ chi tiết">
+          <aside className="inspector" aria-label={t("Bảng công cụ chi tiết")}>
             <div className="inspector-top">
               <div className="inspector-tabs" role="tablist" aria-label="Tab Inspector">
                 <button
@@ -2439,10 +2450,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   aria-selected={inspectorTab === 'preview'}
                   className={inspectorTab === 'preview' ? 'selected' : ''}
                   onClick={() => setInspectorTab('preview')}
-                  title="Xem & chỉnh sửa file mã nguồn (Ctrl+1)"
+                  title={`${t('Mở bảng Xem trước')} (${shortcutHint('preview')})`}
                 >
                   <FileCode2 size={13} />
-                  <span>Mã nguồn</span>
+                  <span>{t("Mã nguồn")}</span>
                   {hasUnsavedChanges && <span className="tiny-dot-amber" />}
                 </button>
                 <button
@@ -2450,14 +2461,14 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   aria-selected={inspectorTab === 'agent'}
                   className={inspectorTab === 'agent' ? 'selected' : ''}
                   onClick={() => setInspectorTab('agent')}
-                  title="Agent tự chủ, duyệt Diff, Git, Terminal, Xem trước (Ctrl+2)"
+                  title={`${t('Mở bảng Agent')} (${shortcutHint('agent')})`}
                 >
                   <Bot size={13} />
                   <span>Agent</span>
                   {agentPendingCount > 0 ? (
                     <span className="tab-badge-amber" title={`${agentPendingCount} thao tác đang chờ bạn duyệt`}>{agentPendingCount}</span>
                   ) : agentRunning ? (
-                    <span className="tiny-dot-cyan" title="Agent đang làm việc" />
+                    <span className="tiny-dot-cyan" title={t("Agent đang làm việc")} />
                   ) : null}
                 </button>
                 <button
@@ -2465,10 +2476,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   aria-selected={inspectorTab === 'bridge'}
                   className={inspectorTab === 'bridge' ? 'selected' : ''}
                   onClick={() => setInspectorTab('bridge')}
-                  title="Kết nối Extension & Đồng bộ Model Gemini Web (Ctrl+3)"
+                  title={`${t('Mở bảng Kết nối')} (${shortcutHint('bridge')})`}
                 >
                   <PlugZap size={13} />
-                  <span>Kết nối</span>
+                  <span>{t("Kết nối")}</span>
                   {connected && <span className="tiny-dot-green" />}
                 </button>
                 <button
@@ -2476,10 +2487,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   aria-selected={inspectorTab === 'settings'}
                   className={inspectorTab === 'settings' ? 'selected' : ''}
                   onClick={() => setInspectorTab('settings')}
-                  title="Cài đặt giới hạn, cổng Bridge & cập nhật (Ctrl+4)"
+                  title={`${t('Mở Cài đặt')} (${shortcutHint('settings')})`}
                 >
                   <SlidersHorizontal size={13} />
-                  <span>Cài đặt</span>
+                  <span>{t("Cài đặt")}</span>
                 </button>
               </div>
             </div>
@@ -2492,32 +2503,32 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       <FileCode2 size={14} />
                       <span title={activeFile}>{activeFile}</span>
                       {hasUnsavedChanges && (
-                        <span className="unsaved-badge" title="Có thay đổi chưa lưu">● Chưa lưu</span>
+                        <span className="unsaved-badge" title={t("Có thay đổi chưa lưu")}>{t("● Chưa lưu")}</span>
                       )}
                       <div className="preview-toggle-group">
                         {/\.(md|markdown|txt)$/i.test(activeFile) && (
                           <button
                             className={previewMode === 'preview' ? 'active' : ''}
                             onClick={() => setPreviewMode('preview')}
-                            title="Xem định dạng văn bản"
+                            title={t("Xem định dạng văn bản")}
                           >
-                            Đọc
+                            {t("Đọc")}
                           </button>
                         )}
                         <button
                           className={previewMode === 'code' ? 'active' : ''}
                           onClick={() => setPreviewMode('code')}
-                          title="Xem mã nguồn có số dòng"
+                          title={t("Xem mã nguồn có số dòng")}
                         >
-                          Mã
+                          {t("Mã")}
                         </button>
                         <button
                           className={`edit-toggle-btn ${previewMode === 'edit' ? 'active' : ''}`}
                           onClick={() => setPreviewMode('edit')}
-                          title="Chỉnh sửa trực tiếp file này (có tạo checkpoint hoàn tác)"
+                          title={t("Chỉnh sửa trực tiếp file này (có tạo checkpoint hoàn tác)")}
                         >
                           <Edit3 size={11} />
-                          Sửa
+                          {t("Sửa")}
                         </button>
                       </div>
 
@@ -2527,23 +2538,23 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             className="save-file-btn"
                             disabled={!hasUnsavedChanges || isSavingFile}
                             onClick={() => void handleSaveActiveFile()}
-                            title="Lưu thay đổi vào file (Ctrl+S)"
+                            title={`${t('Lưu file đang sửa')} (${shortcutHint('save')})`}
                           >
                             {isSavingFile ? <LoaderCircle size={12} className="spin" /> : <Save size={12} />}
-                            <span>Lưu</span>
+                            <span>{t("Lưu")}</span>
                           </button>
                           {hasUnsavedChanges && (
                             <button
                               className="revert-file-btn"
                               onClick={() => setEditorContent(fileContent)}
-                              title="Khôi phục về nội dung đang lưu trên đĩa"
+                              title={t("Khôi phục về nội dung đang lưu trên đĩa")}
                             >
                               <Undo size={12} />
                             </button>
                           )}
                         </div>
                       ) : (
-                        <button className="icon-button" aria-label="Copy nội dung file" title="Sao chép toàn bộ file này" onClick={copyFile}>
+                        <button className="icon-button" aria-label={t("Copy nội dung file")} title={t("Sao chép toàn bộ file này")} onClick={copyFile}>
                           <Copy size={14} />
                         </button>
                       )}
@@ -2566,7 +2577,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                           autoCapitalize="off"
                           autoComplete="off"
                           autoCorrect="off"
-                          placeholder="Nhập hoặc chỉnh sửa mã nguồn trực tiếp tại đây..."
+                          placeholder={t("Nhập hoặc chỉnh sửa mã nguồn trực tiếp tại đây...")}
                         />
                       </div>
                     ) : previewMode === 'preview' && /\.(md|markdown|txt)$/i.test(activeFile) ? (
@@ -2604,17 +2615,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 ) : (
                   <div className="preview-empty">
                     <div className="preview-empty-graphic"><Code2 size={30} /></div>
-                    <strong>Chưa chọn file mã nguồn</strong>
-                    <span>Chọn bất kỳ file nào ở cây thư mục bên trái hoặc bấm vào tên file trong tin nhắn để xem và sửa trực tiếp.</span>
+                    <strong>{t("Chưa chọn file mã nguồn")}</strong>
+                    <span>{t("Chọn bất kỳ file nào ở cây thư mục bên trái hoặc bấm vào tên file trong tin nhắn để xem và sửa trực tiếp.")}</span>
                   </div>
                 )}
 
                 <div className="inspector-info">
-                  <div className="inspector-info-row"><span>Dự án</span><b>{workspace?.name || '—'}</b></div>
-                  <div className="inspector-info-row"><span>Đã lập chỉ mục</span><b>{files.length} files{workspace?.truncated ? ' (cắt)' : ''}</b></div>
+                  <div className="inspector-info-row"><span>{t("Dự án")}</span><b>{workspace?.name || '—'}</b></div>
+                  <div className="inspector-info-row"><span>{t("Đã lập chỉ mục")}</span><b>{files.length} files{workspace?.truncated ? ' (cắt)' : ''}</b></div>
                   {activeFile && (
                     <div className="inspector-info-row">
-                      <span>{previewMode === 'edit' ? 'Đang soạn' : 'Chi tiết file'}</span>
+                      <span>{previewMode === 'edit' ? t("Đang soạn") : t("Chi tiết file")}</span>
                       <b>
                         {previewMode === 'edit'
                           ? `${editorLines} dòng · ${editorContent.length.toLocaleString('vi-VN')} ký tự`
@@ -2695,7 +2706,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </div>
             ) : (
               <div className="settings-pane-wrap">
-                <SettingsPanel />
+                <SettingsPanel onUiLanguage={changeLanguage} shortcuts={shortcuts} onShortcutsChange={changeShortcuts} onOpenShortcuts={() => setShortcutsOpen(true)} />
               </div>
             )}
 
@@ -2715,7 +2726,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       {error && (
         <div className="toast error" role="alert">
           <span>{error}</span>
-          <button onClick={clearError} aria-label="Đóng lỗi"><X size={16} /></button>
+          <button onClick={clearError} aria-label={t("Đóng lỗi")}><X size={16} /></button>
         </div>
       )}
       {toast && (
@@ -2734,7 +2745,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 <h3>Nhập phản hồi từ Gemini Web</h3>
                 <p>Dùng khi gửi prompt thủ công và muốn lưu câu trả lời về Amee để xem định dạng Markdown hoặc áp dụng code vào file.</p>
               </div>
-              <button className="icon-button" onClick={closeManual} aria-label="Đóng"><X size={18} /></button>
+              <button className="icon-button" onClick={closeManual} aria-label={t("Đóng")}><X size={18} /></button>
             </div>
 
             <div className="modal-quick-actions">
@@ -2758,7 +2769,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             />
 
             <div className="modal-actions">
-              <button className="outline-button" onClick={closeManual}>Hủy</button>
+              <button className="outline-button" onClick={closeManual}>{t("Hủy")}</button>
               <button className="primary-button" disabled={!manualReply.trim()} onClick={importManual}>
                 <Send size={15} /> Lưu &amp; Hiển thị câu trả lời
               </button>
@@ -2786,6 +2797,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
       {/* Onboarding / Guided Walkthrough Modal */}
       <OnboardingModal
+        shortcuts={shortcuts}
         isOpen={onboardingOpen}
         onClose={() => setOnboardingOpen(false)}
         onOpenFolder={chooseWorkspace}
@@ -2803,6 +2815,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         selectedMode={analysisMode}
         onSelectMode={setAnalysisMode}
       />
+      <ShortcutDialog open={shortcutsOpen} shortcuts={shortcuts} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }
@@ -2810,11 +2823,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 /** Lời chào theo giờ trong ngày cho màn hình chào. */
 function greeting(now = new Date()): string {
   const h = now.getHours();
-  if (h < 5) return 'Khuya rồi, cùng làm nốt nhé';
-  if (h < 11) return 'Chào buổi sáng';
-  if (h < 14) return 'Chào buổi trưa';
-  if (h < 18) return 'Chào buổi chiều';
-  return 'Chào buổi tối';
+  if (h < 5) return t("Khuya rồi, cùng làm nốt nhé");
+  if (h < 11) return t("Chào buổi sáng");
+  if (h < 14) return t("Chào buổi trưa");
+  if (h < 18) return t("Chào buổi chiều");
+  return t("Chào buổi tối");
 }
 
 export default function App() {

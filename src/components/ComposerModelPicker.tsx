@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Brain, Check, ChevronDown, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { GeminiModelState } from '../types';
+import { t } from '../i18n';
 
 /**
  * Chọn model + cấp độ tư duy NGAY TRONG khung nhập (kiểu app Claude).
@@ -52,12 +53,12 @@ export function ComposerModelPicker({ connected, modelState, onSelectModel, onSe
         type="button"
         className={`cmp-btn ${open === 'model' ? 'on' : ''}`}
         onClick={() => setOpen(o => (o === 'model' ? null : 'model'))}
-        title={connected ? 'Chọn model trên Gemini Web' : 'Chưa kết nối Gemini Web — chọn trước, sẽ đồng bộ khi kết nối'}
+        title={connected ? t('Chọn model trên Gemini Web') : t('Chưa kết nối Gemini Web — chọn trước, sẽ đồng bộ khi kết nối')}
         aria-haspopup="menu"
         aria-expanded={open === 'model'}
       >
         {syncing && <LoaderCircle size={12} className="spin" />}
-        <span className="cmp-btn-label">{current || (connected ? 'Model' : 'Chưa kết nối')}</span>
+        <span className="cmp-btn-label">{current || (connected ? 'Model' : t('Chưa kết nối'))}</span>
         <ChevronDown size={12} />
       </button>
 
@@ -66,27 +67,27 @@ export function ComposerModelPicker({ connected, modelState, onSelectModel, onSe
           type="button"
           className={`cmp-btn thinking ${open === 'thinking' ? 'on' : ''}`}
           onClick={() => setOpen(o => (o === 'thinking' ? null : 'thinking'))}
-          title="Cấp độ tư duy trên Gemini Web"
+          title={t('Cấp độ tư duy trên Gemini Web')}
           aria-haspopup="menu"
           aria-expanded={open === 'thinking'}
         >
           <Brain size={12} />
-          <span className="cmp-btn-label">{thinking || 'Tư duy'}</span>
+          <span className="cmp-btn-label">{thinking || t('Tư duy')}</span>
           <ChevronDown size={12} />
         </button>
       )}
 
       {open === 'model' && (
-        <div className="cmp-menu" role="menu" aria-label="Model trên Gemini Web">
+        <div className="cmp-menu" role="menu" aria-label={t('Model trên Gemini Web')}>
           <div className="cmp-menu-head">
-            <span>Model trên Gemini Web</span>
-            <button type="button" className="cmp-icon-btn" onClick={onScan} disabled={!connected || syncing} title="Tải lại danh sách từ Gemini Web">
+            <span>{t('Model trên Gemini Web')}</span>
+            <button type="button" className="cmp-icon-btn" onClick={onScan} disabled={!connected || syncing} title={t('Tải lại danh sách từ Gemini Web')}>
               <RefreshCw size={12} className={syncing ? 'spin' : ''} />
             </button>
           </div>
           {models.length === 0 && (
             <div className="cmp-empty">
-              {connected ? (syncing ? 'Đang đọc menu chế độ trên Gemini Web…' : 'Chưa có danh sách. Bấm ↻ để tải từ Gemini Web.') : 'Kết nối extension để tải danh sách model thật từ Gemini Web.'}
+              {connected ? (syncing ? t('Đang đọc menu chế độ trên Gemini Web…') : t('Chưa có danh sách. Bấm ↻ để tải từ Gemini Web.')) : t('Kết nối extension để tải danh sách model thật từ Gemini Web.')}
             </div>
           )}
           {models.map(m => (
@@ -108,7 +109,7 @@ export function ComposerModelPicker({ connected, modelState, onSelectModel, onSe
           {levels.length > 0 && (
             <>
               <div className="cmp-sep" />
-              <div className="cmp-menu-head"><span>Cấp độ tư duy</span></div>
+              <div className="cmp-menu-head"><span>{t('Cấp độ tư duy')}</span></div>
               <div className="cmp-levels">
                 {levels.map(l => (
                   <button
@@ -131,9 +132,9 @@ export function ComposerModelPicker({ connected, modelState, onSelectModel, onSe
       )}
 
       {open === 'thinking' && (
-        <div className="cmp-menu narrow" role="menu" aria-label="Cấp độ tư duy">
-          <div className="cmp-menu-head"><span>Cấp độ tư duy</span></div>
-          {levels.length === 0 && <div className="cmp-empty">Bấm ↻ trong menu model để tải các cấp độ.</div>}
+        <div className="cmp-menu narrow" role="menu" aria-label={t('Cấp độ tư duy')}>
+          <div className="cmp-menu-head"><span>{t('Cấp độ tư duy')}</span></div>
+          {levels.length === 0 && <div className="cmp-empty">{t('Bấm ↻ trong menu model để tải các cấp độ.')}</div>}
           {levels.map(l => (
             <button
               key={l.label}

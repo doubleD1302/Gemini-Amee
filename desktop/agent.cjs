@@ -16,8 +16,10 @@ const { ContextMeter, Ledger } = require('./context.cjs');
 const { unifiedDiff, diffExtras } = require('./diff.cjs');
 const { countDone } = require('./plan.cjs');
 const attachmentsLib = require('./attachments.cjs');
+const { normalizeReplyLanguage } = require('./language.cjs');
 
 const MAX_STEPS_KEPT = 200;
+const LANGUAGE_CHANGED_REASON = 'đã đổi ngôn ngữ trả lời';
 const CONVERSATION_RE = /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[A-Za-z0-9_-]+/;
 
 function clip(s, n) { return protocol.clip(s, n); }
@@ -36,6 +38,7 @@ class AgentRunner extends EventEmitter {
     this.checkpoints = deps.checkpoints;
     this.getRoot = deps.getRoot;
     this.maxTurns = deps.maxTurns || 25;
+    this.setReplyLanguage(deps.replyLanguage);
     this.detectChecks = deps.detectChecks || null; // tuỳ chọn, để test ghi đè
     this.slot = deps.slot || '';                   // '' = phiên chính; 's2','s3'... = phiên song song (lưu bền riêng)
     this.isMulti = deps.isMulti || (() => false);  // true khi có >1 phiên: extension được phép tự chuyển sang đúng cuộc trò chuyện
@@ -192,8 +195,10 @@ class AgentRunner extends EventEmitter {
     const specs = this.tools.specs();
     const tree = this.ws.buildCondensedTree(index.files, 3500);
     const systemPrompt = protocol.buildSystemPrompt({
-      projectRules: rulesInfo.text, checks, specs, projectName: index.name, fileCount: index.files.length, truncated: index.truncated, tree
+      projectRules: rulesInfo.text, checks, specs, projectName: index.name, fileCount: index.files.length, truncated: index.truncated, tree,
+      replyLanguage: this.replyLanguage
     });
+    this._promptReplyLanguage = this.replyLanguage;
     // Phân bổ ký tự của system prompt cho bảng "Ngữ cảnh" (phần còn lại là chỉ dẫn chung).
     const toolDefs = protocol.describeTools(specs).length, rules = String(rulesInfo.text || '').length, treeLen = String(tree || '').length;
     this._sysParts = { toolDefs, rules, tree: treeLen, system: Math.max(0, systemPrompt.length - toolDefs - rules - treeLen) };
@@ -309,6 +314,10 @@ class AgentRunner extends EventEmitter {
     this.emitState();
   }
 
+  setReplyLanguage(language) {
+    this.replyLanguage = normalizeReplyLanguage(language);
+  }
+
   /* ---------- tệp đính kèm ---------- */
   /** Thêm tệp đính kèm cho tin nhắn kế tiếp. Ném lỗi (tiếng Việt) nếu không hợp lệ. */
   attach(name, base64) {
@@ -376,6 +385,11 @@ class AgentRunner extends EventEmitter {
     if (!t) throw new Error('Tin nhắn trống.');
     if (this._running) throw new Error('Agent đang xử lý, hãy chờ hoặc dừng trước.');
     if (!this.run.id) throw new Error('Chưa có phiên agent. Hãy bắt đầu bằng một mục tiêu.');
+    if (this._promptReplyLanguage !== this.replyLanguage) {
+      this._systemPrompt = this._makeSystemPrompt(this._runRoot).systemPrompt;
+      this._rotateReason = LANGUAGE_CHANGED_REASON;
+      this.meter.rotateRequested = true;
+    }
     this._running = true;
     this._cancelled = false;
     this.run.error = '';
@@ -473,15 +487,19 @@ class AgentRunner extends EventEmitter {
         if (!opts.newChat && this.meter.shouldRotate(prompt.length)) {
           const m = this.meter.snapshot();
           const manual = this.meter.rotateRequested;
-          const restored = this._rotateReason;
+          const reason = this._rotateReason;
           this._rotateReason = '';
-          this.pushStep({ type: 'info', text: restored
-            ? `Khôi phục phiên → mở chat Gemini mới kèm bản tóm tắt tiến độ (${restored}).`
+          this.pushStep({ type: 'info', text: reason === LANGUAGE_CHANGED_REASON
+            ? 'Đã đổi ngôn ngữ trả lời → mở chat Gemini mới kèm bản tóm tắt tiến độ.'
+            : reason
+            ? `Khôi phục phiên → mở chat Gemini mới kèm bản tóm tắt tiến độ (${reason}).`
             : manual
             ? 'Theo yêu cầu của bạn → chuyển sang chat Gemini mới kèm bản tóm tắt tiến độ.'
             : `Hội thoại Gemini đã dài (~${m.chars.toLocaleString('vi-VN')} ký tự ≈ ${m.tokens.toLocaleString('vi-VN')} token, ngân sách ${m.budgetChars.toLocaleString('vi-VN')}) → chuyển sang chat mới kèm bản tóm tắt tiến độ.` });
-          prompt = this._buildRecap(prompt, restored ? 'phiên được khôi phục sau khi mở lại ứng dụng; hội thoại Gemini cũ không còn' : 'cuộc trò chuyện trước đã quá dài nên được chuyển sang chat mới');
-          opts = { newChat: true, parts: this._withSystem(prompt, 'recap') };
+          prompt = this._buildRecap(prompt, reason === LANGUAGE_CHANGED_REASON ? reason : reason
+            ? 'phiên được khôi phục sau khi mở lại ứng dụng; hội thoại Gemini cũ không còn'
+            : manual ? 'người dùng yêu cầu mở chat mới' : 'cuộc trò chuyện trước đã quá dài nên được chuyển sang chat mới');
+          opts = { newChat: true, attachments: opts.attachments, parts: this._withSystem(prompt, 'recap', { attachments: opts.parts?.attachments || 0 }) };
           this.run.conversationUrl = null;
           this.meter.rotations++;
           this.meter.rotateRequested = false;

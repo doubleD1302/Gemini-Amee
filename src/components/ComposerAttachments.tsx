@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { FileText, Paperclip, X } from 'lucide-react';
 import { ATTACH_ACCEPT, ATTACH_MAX_FILES, formatSize, type ComposerFile } from '../utils/attachments';
 import './ComposerAttachments.css';
+import { t } from '../i18n';
 
 /** Nút kẹp giấy mở hộp chọn tệp. */
 export function AttachButton({ disabled, count, onPick, title }: { disabled?: boolean; count: number; onPick: (files: File[]) => void; title?: string }) {
@@ -14,8 +15,8 @@ export function AttachButton({ disabled, count, onPick, title }: { disabled?: bo
         className="att-btn"
         disabled={disabled || full}
         onClick={() => input.current?.click()}
-        title={full ? `Đã đủ ${ATTACH_MAX_FILES} tệp` : (title || 'Đính kèm ảnh hoặc tệp văn bản (hoặc dán Ctrl+V / kéo thả vào khung nhập)')}
-        aria-label="Đính kèm tệp"
+        title={full ? t('Đã đủ {count} tệp', { count: ATTACH_MAX_FILES }) : (title || t('Đính kèm ảnh hoặc tệp văn bản (hoặc dán Ctrl+V / kéo thả vào khung nhập)'))}
+        aria-label={t('Đính kèm tệp')}
       >
         <Paperclip size={15} />
       </button>
@@ -39,9 +40,9 @@ export function AttachmentStrip({ files, onRemove, note }: { files: ComposerFile
             : <span className="att-icon"><FileText size={16} /></span>}
           <span className="att-text">
             <span className="att-name">{f.name}</span>
-            <span className="att-meta">{f.kind === 'image' ? 'Ảnh' : 'Văn bản'} · {formatSize(f.size)}</span>
+            <span className="att-meta">{f.kind === 'image' ? t('Ảnh') : t('Văn bản')} · {formatSize(f.size)}</span>
           </span>
-          <button type="button" className="att-remove" onClick={() => onRemove(f.id)} aria-label={`Bỏ ${f.name}`}><X size={12} /></button>
+          <button type="button" className="att-remove" onClick={() => onRemove(f.id)} aria-label={t('Bỏ {name}', { name: f.name })}><X size={12} /></button>
         </div>
       ))}
       {note && <span className="att-note">{note}</span>}
@@ -52,5 +53,5 @@ export function AttachmentStrip({ files, onRemove, note }: { files: ComposerFile
 /** Lớp phủ khi kéo tệp vào khung nhập. */
 export function DropOverlay({ show }: { show: boolean }) {
   if (!show) return null;
-  return <div className="att-drop" aria-hidden="true"><Paperclip size={16} /> Thả để đính kèm (ảnh PNG/JPEG/GIF/WEBP hoặc tệp văn bản)</div>;
+  return <div className="att-drop" aria-hidden="true"><Paperclip size={16} /> {t('Thả để đính kèm (ảnh PNG/JPEG/GIF/WEBP hoặc tệp văn bản)')}</div>;
 }

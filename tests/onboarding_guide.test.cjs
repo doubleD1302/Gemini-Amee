@@ -26,11 +26,10 @@ test('guide: describes auto-pairing (Cho phép) rather than pasting a code, keep
   assert.match(src, /Với cổng khác, chép mã/);
 });
 
-test('guide: every listed shortcut exists in App.tsx', () => {
-  const keys = [...src.matchAll(/<KeyRow keys=\{\['Ctrl', '([A-Z])'\]\}/g)].map(m => m[1].toLowerCase());
-  assert.ok(keys.length >= 3);
-  for (const k of keys) {
-    if (k === 'v') continue; // dán: trình duyệt xử lý, khung nhập nhận ảnh/tệp
-    assert.match(app, new RegExp(`key === '${k}'`), 'Ctrl+' + k.toUpperCase() + ' is handled in App.tsx');
-  }
+test('guide and app use the same configured shortcut registry', () => {
+  assert.match(src, /SHORTCUTS\.map\(/);
+  assert.match(src, /combosFor\(id, props\.shortcuts\)/);
+  assert.match(app, /<OnboardingModal\s+shortcuts=\{shortcuts\}/);
+  assert.match(app, /findShortcut\(combo, shortcuts\)/);
+  assert.match(app, /combosFor\('save', shortcuts\)/);
 });

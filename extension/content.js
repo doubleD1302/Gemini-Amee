@@ -50,11 +50,15 @@
     const last = els[els.length - 1];
     const hit = S.findResponseContent(last);
     const content = hit ? hit.el : last;
-    // Giữ nguyên rào chắn ``` của khối code (cần cho khối gps-tool); rơi về innerText nếu bộ chuyển lỗi/rỗng.
-    let text = '';
-    try { text = typeof globalThis.__gpsHtmlToMarkdown === 'function' ? globalThis.__gpsHtmlToMarkdown(content) : ''; } catch (_) { text = ''; }
-    if (!text) text = (content.innerText || content.textContent || '').trim();
-    return text;
+    // Giữ nguyên rào chắn ``` của gps-tool. Markdown rỗng là hợp lệ khi Gemini mới chỉ hiện suy nghĩ.
+    if (typeof globalThis.__gpsHtmlToMarkdown === 'function') {
+      try { return globalThis.__gpsHtmlToMarkdown(content); } catch (_) { /* dùng chữ thuần nếu bộ chuyển Markdown lỗi */ }
+    }
+    const auxiliary = 'thinking-overlay, model-thoughts, .thoughts-container, elicitations, .model-response-label-announcer, .screen-reader-model-response-label';
+    if (!content.querySelector(auxiliary)) return (content.innerText || content.textContent || '').trim();
+    const answer = content.cloneNode(true);
+    answer.querySelectorAll(auxiliary).forEach(el => el.remove());
+    return (answer.textContent || '').trim();
   }
 
   function busyGenerating() {
@@ -736,17 +740,40 @@
     try { await captureOnce(force); } finally { capturing = false; }
   }
 
+  /** Ghi lại bước suy nghĩ Gemini đang hiện (mỗi bước một dòng, đổi theo thời gian). Trả true nếu có bước mới. */
+  function trackThinking() {
+    const step = S.readThinkingStep(lastResponseEl()).slice(0, 600);
+    if (!step) return false;
+    if (!active.thoughts) active.thoughts = [];
+    if (!active.thinkStart) active.thinkStart = Date.now();
+    if (active.thoughts[active.thoughts.length - 1] === step) return false;
+    active.thoughts.push(step);
+    if (active.thoughts.length > 40) active.thoughts.shift();
+    return true;
+  }
+
+  /** Phần đi kèm mọi báo cáo: các bước suy nghĩ + thời gian suy nghĩ (đến khi có chữ đầu tiên). */
+  function thinkingExtra() {
+    if (!active || !active.thoughts || !active.thoughts.length) return {};
+    const end = active.firstTextAt || Date.now();
+    return { thoughts: active.thoughts.slice(), thinkingMs: Math.max(0, end - active.thinkStart) };
+  }
+
   async function captureOnce(force) {
     if (!active || active.completed) return;
     const text = latestResponse();
     const isBusy = busyGenerating();
     if (isBusy) active.sawBusy = true;
+    const newStep = trackThinking();
+    if (text && !active.firstTextAt) active.firstTextAt = Date.now();
     const mediaTool = MEDIA_WAIT_MS[active.tool] ? active.tool : '';
     if (!text && (isBusy || !S.findResponseMedia(lastResponseEl()).length)) {
-      // Gemini đang "suy nghĩ"/đang tạo media chưa có chữ: báo tín hiệu sống để Amee không coi là treo.
-      if ((isBusy || mediaTool) && Date.now() - (active.lastKeepAlive || 0) > 20000) {
+      // Gemini đang "suy nghĩ"/đang tạo media chưa có chữ: gửi ngay bước suy nghĩ mới, hoặc tín hiệu sống để Amee không coi là treo.
+      if (newStep || ((isBusy || mediaTool) && Date.now() - (active.lastKeepAlive || 0) > 20000)) {
         active.lastKeepAlive = Date.now();
-        await report('sent', mediaTool ? 'Gemini đang tạo nội dung…' : 'Gemini đang suy nghĩ…').catch(() => {});
+        const rep = await report('sent', mediaTool ? 'Gemini đang tạo nội dung…' : 'Gemini đang suy nghĩ…', thinkingExtra()).catch(() => null);
+        if (rep === 'cancelled' || !active) return;
+        if (newStep) setBadge('Gemini đang suy nghĩ: ' + active.thoughts[active.thoughts.length - 1].slice(0, 60), 'working');
       }
       return;
     }
@@ -757,7 +784,7 @@
       // Gửi bản stream về Amee (tối đa mỗi T.streamEvery ms)
       if (Date.now() - (active.lastReportedStreaming || 0) > T.streamEvery) {
         active.lastReportedStreaming = Date.now();
-        const rep = await report('streaming', text).catch(() => null);
+        const rep = await report('streaming', text, thinkingExtra()).catch(() => null);
         if (rep === 'cancelled' || !active) return;
         setBadge(`Gemini đang viết… (${text.length} ký tự)`, 'working');
       }
@@ -797,7 +824,10 @@
         setBadge(`Đang chuyển ${media.length} tệp về Amee…`, 'working');
         up = await uploadMedia(active.id, media);
       }
-      await report('final', text, up.failed ? { fileErrors: up.failed } : {});
+      // Khối gợi ý có thể hiện chậm hơn chữ một chút.
+      let suggestions = S.findElicitations(lastResponseEl());
+      if (!suggestions) { await pause(800); suggestions = S.findElicitations(lastResponseEl()); }
+      await report('final', text, { ...thinkingExtra(), ...(up.failed ? { fileErrors: up.failed } : {}), ...(suggestions ? { suggestions } : {}) });
       setBadge(up.sent ? `Đã chuyển câu trả lời + ${up.sent} tệp về Amee ✓` : 'Đã chuyển câu trả lời về Amee ✓', 'done');
       active = null;
     } catch (err) {

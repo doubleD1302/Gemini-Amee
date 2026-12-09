@@ -7,7 +7,9 @@ export interface SearchMatch { path:string; line:number; snippet:string; }
 export type JobStatus = 'queued'|'dispatched'|'sent'|'streaming'|'final'|'error'|'cancelled';
 /** Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu) đã lưu trong Amee — chỉ metadata, byte đọc qua window.studio.received.read(id). */
 export interface ReceivedFile { id:string; name:string; mime:string; size:number; kind:'image'|'video'|'audio'|'file'; }
-export interface Job { id:string; question:string; included:string[]; status:JobStatus; answer?:string; characters?:number; files?:ReceivedFile[]; fileErrors?:number; }
+export interface Job { id:string; question:string; included:string[]; status:JobStatus; answer?:string; characters?:number; files?:ReceivedFile[]; fileErrors?:number; thoughts?:string[]; thinkingMs?:number; suggestions?:Suggestions; }
+/** Gợi ý bước tiếp theo Gemini đưa ra cuối câu trả lời. */
+export interface Suggestions { title:string; items:string[]; }
 /** Công cụ của menu "+" trên Gemini Web (khớp TOOL_IDS ở desktop/bridge.cjs). */
 export type GeminiTool = 'search'|'image'|'video'|'music'|'canvas'|'deep_research'|'guided';
 export type UploadSource = 'drive'|'photos'|'notebook'|'code';
@@ -37,6 +39,12 @@ export interface ChatMessage {
   files?: ReceivedFile[];
   /** Số tệp extension không chuyển về được. */
   fileErrors?: number;
+  /** Các bước suy nghĩ Gemini hiển thị khi trả lời (văn bản thuần). */
+  thoughts?: string[];
+  /** ms Gemini suy nghĩ trước khi viết chữ đầu tiên */
+  thinkingMs?: number;
+  /** Gợi ý bước tiếp theo (bấm để hỏi tiếp). */
+  suggestions?: Suggestions;
   /** ms từ lúc gửi tới chữ đầu tiên của Gemini */
   firstTokenMs?: number;
   /** ms từ lúc gửi tới khi câu trả lời hoàn tất */
@@ -124,9 +132,10 @@ export interface AgentApi {
   undo(id: string, force?: boolean): Promise<CheckpointInfo>;
   onState(fn: (state: AgentState) => void): () => void;
 }
-export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; }
+export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; }
 export interface SettingsPayload {
   settings: AppSettings; defaults: AppSettings; ranges: Record<string, [number, number]>; labels: Record<string, string>; restartKeys: string[];
+  languages?: { id: string; label: string }[];
   version: string; checkpointDirInUse: string; restartRequired?: string[];
 }
 export interface UpdateResult { status: 'latest'|'update'|'unknown'; current: string; latest: string; url: string; message: string; }

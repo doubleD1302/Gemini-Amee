@@ -207,7 +207,14 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         if (!['sent','streaming','final','error'].includes(message.status)) throw new Error('Invalid status');
         if (typeof message.id!=='string'||typeof message.text!=='string') throw new Error('Invalid job result');
         const fileErrors = Number.isInteger(message.fileErrors) && message.fileErrors > 0 ? Math.min(message.fileErrors, 8) : 0;
-        return {data:await request('/v1/result','POST',{id:message.id,status:message.status,text:message.text.slice(0,180000),conversationUrl:typeof message.conversationUrl==='string'?message.conversationUrl.slice(0,300):'',code:typeof message.code==='string'?message.code.slice(0,40):'',...(fileErrors?{fileErrors}:{})})};
+        // Tiến trình suy nghĩ + gợi ý bước tiếp theo: chỉ là chữ hiển thị; bridge làm sạch lại.
+        const thoughts = Array.isArray(message.thoughts) ? message.thoughts.filter(t => typeof t === 'string').slice(-40).map(t => t.slice(0, 600)) : undefined;
+        const thinkingMs = Number.isFinite(message.thinkingMs) && message.thinkingMs > 0 ? Math.round(message.thinkingMs) : undefined;
+        const sg = message.suggestions;
+        const suggestions = sg && typeof sg === 'object' && Array.isArray(sg.items)
+          ? { title: typeof sg.title === 'string' ? sg.title.slice(0, 300) : '', items: sg.items.filter(t => typeof t === 'string').slice(0, 6).map(t => t.slice(0, 200)) }
+          : undefined;
+        return {data:await request('/v1/result','POST',{id:message.id,status:message.status,text:message.text.slice(0,180000),conversationUrl:typeof message.conversationUrl==='string'?message.conversationUrl.slice(0,300):'',code:typeof message.code==='string'?message.code.slice(0,40):'',...(fileErrors?{fileErrors}:{}),...(thoughts&&thoughts.length?{thoughts}:{}),...(thinkingMs?{thinkingMs}:{}),...(suggestions&&suggestions.items.length?{suggestions}:{})})};
       }
       if (message.type==='GPS_FILE') {
         if (typeof message.id!=='string'||!message.id) throw new Error('Invalid file payload');
