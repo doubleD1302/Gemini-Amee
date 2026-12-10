@@ -15,6 +15,8 @@ import { GitPanel } from './GitPanel';
 import { TerminalPanel } from './TerminalPanel';
 import { PreviewPanel } from './PreviewPanel';
 import { ContextUsagePanel, contextRows } from './ContextUsage';
+import { AgentActivity } from './AgentActivity';
+import { describeActivity, summarizeLiveStream } from '../utils/agentActivity';
 import './AgentPanel.css';
 
 const EMPTY: AgentState = {
@@ -27,42 +29,6 @@ const EMPTY: AgentState = {
 const fmt = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
 /** Tách văn xuôi và danh sách tool đang được Gemini stream trực tiếp để hiển thị gọn gàng. */
-function summarizeLiveStream(raw: string): { prose: string; tools: string[] } {
-  const lines = raw.replace(/\r\n/g, '\n').split('\n');
-  const proseLines: string[] = [];
-  const tools: string[] = [];
-  let inTool = false;
-  let fenceLen = 0;
-  let fenceChar = '`';
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!inTool) {
-      const m = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\n`]*)$/.exec(line);
-      if (m) {
-        const info = m[2].trim();
-        const nextNonEmpty = (lines.slice(i + 1, i + 4).find(l => l.trim() !== '') || '').trim();
-        if (/^gps-tool\b/i.test(info) || /^tool:\s*[a-z][a-z0-9_]*\s*$/i.test(nextNonEmpty)) {
-          inTool = true;
-          fenceChar = m[1][0];
-          fenceLen = m[1].length;
-          const toolMatch = /^tool:\s*([a-z][a-z0-9_]*)/i.exec(nextNonEmpty);
-          const pathLine = lines.slice(i + 1, i + 6).find(l => /^(?:path|command|pattern|query):\s*/i.test(l.trim()));
-          const detail = pathLine ? pathLine.trim().replace(/^[a-z_]+:\s*/i, '').slice(0, 60) : '';
-          tools.push(`${toolMatch ? toolMatch[1] : 'gps-tool'}${detail ? ` (${detail})` : ''}`);
-          continue;
-        }
-      }
-      proseLines.push(line);
-    } else {
-      const closeRe = new RegExp(`^ {0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
-      if (closeRe.test(line)) {
-        inTool = false;
-      }
-    }
-  }
-  return { prose: proseLines.join('\n').trim(), tools };
-}
 
 /** Ước lượng ngữ cảnh đã dùng trong cuộc trò chuyện Gemini hiện tại (không phải số token thật). Bấm để xem phân bổ. */
 function ContextMeterBar({ context: c, canRotate, onRotate }: { context: AgentState['context']; canRotate: boolean; onRotate: () => void }) {
@@ -672,6 +638,9 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
   const stepList = useMemo(() => state.steps, [state.steps]);
   const waitingForGemini = status === 'running' && !!state.jobId;
   const liveSummary = useMemo(() => (state.liveText ? summarizeLiveStream(state.liveText) : null), [state.liveText]);
+  // Tool Amee đang thực thi (không có job Gemini): dùng cho thẻ "đang đọc / đang kiểm tra / đang chạy lệnh…".
+  const runningStep = useMemo(() => (status === 'running' && !state.jobId ? [...stepList].reverse().find(s => s.type === 'tool' && s.status === 'running') || null : null), [status, state.jobId, stepList]);
+  const activity = useMemo(() => describeActivity({ waitingForGemini, connected, live: liveSummary, runningStep }), [waitingForGemini, connected, liveSummary, runningStep]);
   const activeCheckpointCount = useMemo(() => checkpoints.filter(c => !c.undone).length, [checkpoints]);
 
   if (!workspaceOpen) {
@@ -839,43 +808,27 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
 
         {state.pending.map(item => <ApprovalCard key={item.id} item={item} busy={busy} onDecide={decide} />)}
 
-        {waitingForGemini && (
-          <div className="agent-live-box">
-            <div className="agent-live">
-              <LoaderCircle size={13} className="agent-spin" />
-              <span>
-                {state.liveText ? `Gemini đang viết… (${state.liveText.length.toLocaleString('vi-VN')} ký tự)` : connected ? 'Đang chờ Gemini suy luận & phản hồi…' : 'Đang chờ bạn đưa prompt sang Gemini'}
-              </span>
-              {state.liveText && (
-                <button type="button" className="agent-link" onClick={() => setShowLiveStream(v => !v)}>
-                  {showLiveStream ? 'Thu gọn' : 'Xem trực tiếp'}
-                </button>
-              )}
-              {connected && (
-                <button type="button" className="agent-link" onClick={() => setForceManual(v => !v)} title="Dùng khi tab Gemini bị kẹt không tự gửi/nhận được">
-                  {forceManual ? 'Ẩn thủ công' : 'Thủ công (copy/dán)'}
-                </button>
-              )}
-            </div>
-            {!connected && (
+        {status === 'running' && (
+          <AgentActivity
+            activity={activity}
+            startKey={state.jobId || runningStep?.id || 'agent'}
+            chars={waitingForGemini ? state.liveText.length : 0}
+            tools={waitingForGemini && liveSummary ? liveSummary.tools : []}
+            expanded={showLiveStream}
+            onToggleExpanded={waitingForGemini && liveSummary?.prose ? () => setShowLiveStream(v => !v) : undefined}
+            manual={forceManual}
+            onToggleManual={waitingForGemini && connected ? () => setForceManual(v => !v) : undefined}
+          >
+            {waitingForGemini && !connected && (
               <div className="agent-warn agent-offline">
                 <span>Extension không phản hồi: mở hoặc tải lại tab gemini.google.com/app. Amee tự gửi tiếp khi tab kết nối lại, hoặc chép/dán thủ công bên dưới.</span>
                 <button type="button" className="agent-link" onClick={() => { void window.studio.openGemini('default'); }}>Mở tab Gemini</button>
               </div>
             )}
-            {showLiveStream && liveSummary && (liveSummary.prose || liveSummary.tools.length > 0) && (
-              <div className="agent-live-preview">
-                {liveSummary.prose && <LiveAgentProse key={state.jobId} content={liveSummary.prose} revealFrom={previewPrefix} onVisible={rememberPreview} />}
-                {liveSummary.tools.length > 0 && (
-                  <div className="agent-live-tools">
-                    {liveSummary.tools.map((t, idx) => (
-                      <span key={idx} className="agent-live-tool-chip">⚡ {t}</span>
-                    ))}
-                  </div>
-                )}
-              </div>
+            {waitingForGemini && showLiveStream && liveSummary?.prose && (
+              <LiveAgentProse key={state.jobId} content={liveSummary.prose} revealFrom={previewPrefix} onVisible={rememberPreview} />
             )}
-          </div>
+          </AgentActivity>
         )}
 
         {waitingForGemini && (!connected || forceManual) && (

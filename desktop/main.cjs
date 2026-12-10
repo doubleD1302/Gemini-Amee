@@ -944,6 +944,7 @@ app.whenReady().then(async () => {
     await Promise.race([cli.refreshAuth(null, { force: refresh === true }).catch(() => {}), new Promise(r => setTimeout(r, 4000))]);
     return cliProfiles.list();
   });
+  ipcMain.handle('cli:installed', () => cli.installed());
   ipcMain.handle('cli:add-profile', (_event, kind, name) => cliProfiles.add(String(kind || ''), String(name || '')));
   ipcMain.handle('cli:remove-profile', (_event, id) => {
     for (const s of cli.sessions.values()) if (s.isRunning() && s.state.profileId === String(id)) throw new Error('Profile đang chạy trong một phiên CLI.');

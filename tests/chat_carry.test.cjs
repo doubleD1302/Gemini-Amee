@@ -194,10 +194,12 @@ test('Chạy Agent bằng: 4 lựa chọn; chọn CLI giữ profile đúng loạ
   assert.match(app, /<AgentBackendPicker value="gemini" onChange=\{chooseAgentBackend\}/, 'bộ chọn có trong khung nhập Agent');
   assert.match(app, /if \(!isCliBackend\(b\)\) \{ setAgentMode\(true\); return; \}/);
   assert.match(app, /chatHandoffText\(carrySession\)/, 'chọn CLI thì lịch sử Chat đang kèm đi theo sang khung CLI');
-  assert.match(app, /setCliKindRequest\(\{ id: `k_\$\{Date\.now\(\)\}`, kind: b \}\);\s*setCliMode\(true\);/);
+  // CLI được chọn đi qua openCliForTask (phiên trống hoặc phiên mới), xem tests/cli_parallel.test.cjs
+  assert.match(app, /setCliKindRequest\(\{ id: `k_\$\{Date\.now\(\)\}`, kind \}\);\s*setCliMode\(true\);/);
+  assert.match(app, /if \(!openCliForTask\(b, parts\.join/);
   assert.match(app, /preferKind=\{cliKindRequest\}[\s\S]*onUseGemini=\{\(\) => setAgentMode\(true\)\}/);
   const cli = fs.readFileSync(path.join(__dirname, '../src/components/CliWorkspace.tsx'), 'utf8');
-  assert.match(cli, /onChange=\{b => \{ if \(b === 'gemini'\) onUseGemini\(\); else chooseKind\(b\); \}\}/, 'khung CLI đổi được loại CLI hoặc quay về Gemini Web');
+  assert.match(cli, /if \(b === 'gemini'\) onUseGemini\(\);[\s\S]{0,400}else chooseKind\(b\);/, 'khung CLI đổi được loại CLI hoặc quay về Gemini Web');
   assert.match(cli, /pickProfileForKind\(profiles, kind, profileId\)/);
   const en = fs.readFileSync(path.join(__dirname, '../src/i18n.en.ts'), 'utf8');
   for (const b of B.AGENT_BACKENDS) assert.ok(en.includes(`"${b.hint}"`), b.hint);

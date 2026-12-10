@@ -1036,6 +1036,16 @@ class CliService {
    * Mở cửa sổ console riêng để người dùng tự đăng nhập profile (codex login / agy tương tác).
    * Ứng dụng không thấy và không lưu thông tin đăng nhập.
    */
+  /** CLI nào đã cài trên máy (chỉ true/false, không trả đường dẫn): dùng cho hướng dẫn cài đặt. */
+  installed() {
+    const out = {};
+    for (const k of ['codex', 'agy', 'opencode']) {
+      let found = false;
+      try { found = !!(k === 'codex' ? resolveCodex(this.env) : k === 'opencode' ? resolveOpencode(this.env) : resolveAgy(this.env)); } catch { found = false; }
+      out[k] = found;
+    }
+    return out;
+  }
   login(profileId) {
     const p = this.profiles.get(profileId);
     const system = isSystemOpencode(p);

@@ -215,6 +215,7 @@ const cliGet = (sid: string) => (cliState[sid] ||= { id: sid, status: 'idle', pr
 const cliEmit = (sid: string) => { const st = JSON.parse(JSON.stringify(cliGet(sid))); cliListeners.forEach(fn => fn(st)); };
 const cli = {
   profiles: async () => cliProfiles,
+  installed: async () => { try { return JSON.parse(localStorage.getItem('mockCliInstalled') || ''); } catch { return { codex: true, agy: true, opencode: false }; } },
   addProfile: async (kind: string, name: string) => { const p = { id: `${kind}:${name}`, kind, kindLabel: MOCK_KIND_LABEL[kind] || kind, name, home: `C:/Users/demo/.${kind}-${name}`, exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }; cliProfiles.push(p); return p; },
   removeProfile: async (id: string) => { const i = cliProfiles.findIndex(p => p.id === id); if (i >= 0) cliProfiles.splice(i, 1); return { ok: true }; },
   login: async () => ({ ok: true, hint: 'Đã mở cửa sổ đăng nhập (giả lập).' }),

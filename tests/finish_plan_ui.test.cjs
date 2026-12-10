@@ -37,8 +37,9 @@ test('agent intro matches the "run commands" switch, and an unresponsive extensi
   const panel = read('src/components/AgentPanel.tsx');
   assert.doesNotMatch(panel, /hoàn tác được<\/b>; lệnh terminal luôn hỏi bạn trước\.<\/p>/, 'the intro must not claim commands always ask while full-auto is on');
   assert.match(panel, /state\.policy\.autoExec \? 'lệnh terminal tự chạy, lệnh nguy hiểm vẫn hỏi bạn trước\.' : 'lệnh terminal luôn hỏi bạn trước\.'/);
-  const live = panel.slice(panel.indexOf('{waitingForGemini && ('), panel.indexOf('{waitingForGemini && (!connected || forceManual)'));
-  assert.match(live, /\{!connected && \(/);
+  // Thông báo nằm trong thẻ hoạt động của Agent (AgentActivity) khi đang chờ Gemini.
+  const live = panel.slice(panel.indexOf('<AgentActivity'), panel.indexOf('</AgentActivity>'));
+  assert.match(live, /\{waitingForGemini && !connected && \(/);
   assert.match(live, /Extension không phản hồi/);
   assert.match(live, /window\.studio\.openGemini\('default'\)/);
 });

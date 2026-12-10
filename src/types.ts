@@ -360,6 +360,8 @@ export interface CliSessionState { id: string; historyId?: string; status: 'idle
 export interface CliSendOptions { profileId: string; model?: string; effort?: string; speed?: boolean; newThread?: boolean; queueOnly?: boolean; attachments?: { name: string; base64: string }[]; }
 export interface CliApi {
   profiles(refresh?: boolean): Promise<CliProfile[]>;
+  /** CLI nào đã cài trên máy. */
+  installed(): Promise<Record<CliKind, boolean>>;
   addProfile(kind: CliKind, name: string): Promise<CliProfile>;
   removeProfile(id: string): Promise<{ ok: boolean }>;
   login(id: string): Promise<{ ok: boolean; hint: string }>;

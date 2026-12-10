@@ -33,6 +33,7 @@ import { ContextIndicator } from './components/ContextUsage';
 import { carryOnSwitch, chatHistoryForAgent } from './utils/chatCarry';
 import { AgentBackendPicker } from './components/AgentBackendPicker';
 import { isCliBackend, type AgentBackend, type CliKindId } from './utils/agentBackend';
+import { forgetSession, nextCliId, targetSessionForNewTask } from './utils/cliSessions';
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { CliWorkspace } from './components/CliWorkspace';
@@ -386,9 +387,8 @@ function MainApp() {
   }, [cliIds, workspace?.root]);
   const addCliSession = useCallback(() => {
     setCliIds(prev => {
-      if (prev.length >= 8) return prev;
-      let n = 1; while (prev.includes(`cli${n}`)) n++;
-      const id = `cli${n}`;
+      const id = nextCliId(prev);
+      if (!id) return prev;
       setActiveCliId(id);
       return [...prev, id];
     });
@@ -396,6 +396,8 @@ function MainApp() {
   }, [setCliMode]);
   const closeCliSession = useCallback((id: string) => {
     void window.studio.cli.close(id).catch(() => undefined);
+    // Bỏ lựa chọn profile riêng của phiên đã đóng (id có thể được dùng lại cho phiên mới).
+    try { const raw = JSON.parse(window.localStorage.getItem('gps.cliPrefs') || '{}'); window.localStorage.setItem('gps.cliPrefs', JSON.stringify(forgetSession(raw, id))); } catch { /* bỏ qua */ }
     setCliStates(prev => { const next = { ...prev }; delete next[id]; return next; });
     setCliIds(prev => { const next = prev.filter(x => x !== id); return next.length ? next : ['cli1']; });
   }, []);
@@ -554,15 +556,25 @@ function MainApp() {
   // "Chạy Agent bằng": Gemini Web (Agent của Amee) hoặc một CLI chạy trong thư mục dự án.
   // Chọn CLI ⇒ mở khung CLI với loại đó; lịch sử Chat đang kèm + chữ đang gõ được điền sẵn vào khung CLI (không tự gửi).
   const [cliKindRequest, setCliKindRequest] = useState<{ id: string; kind: CliKindId } | null>(null);
+  // Việc mới bằng một CLI: dùng phiên CLI còn trống hoặc mở phiên mới — không bao giờ chen vào phiên đang chạy/đã có hội thoại.
+  const openCliForTask = useCallback((kind: CliKindId, handoff?: string): boolean => {
+    const target = targetSessionForNewTask(activeCliId, cliIds, cliStates);
+    if (!target) { inform(t('Đã mở đủ 8 phiên CLI và phiên nào cũng đang có việc. Đóng bớt một phiên rồi thử lại.')); return false; }
+    if (target.create) setCliIds(prev => (prev.includes(target.id) ? prev : [...prev, target.id]));
+    setActiveCliId(target.id);
+    if (handoff) setCliHandoff({ id: `ho_${Date.now()}`, text: handoff });
+    setCliKindRequest({ id: `k_${Date.now()}`, kind });
+    setCliMode(true);
+    return true;
+  }, [activeCliId, cliIds, cliStates, inform, setCliMode]);
   const chooseAgentBackend = useCallback((b: AgentBackend) => {
     if (!isCliBackend(b)) { setAgentMode(true); return; }
     const typed = question.trim();
     const parts = [carrySession && carryHistory ? chatHandoffText(carrySession) : '', typed ? (carryHistory ? `Yêu cầu của tôi:\n${typed}` : typed) : ''].filter(Boolean);
-    if (parts.length) { setCliHandoff({ id: `ho_${Date.now()}`, text: parts.join('\n\n') }); setQuestion(''); }
+    if (!openCliForTask(b, parts.join('\n\n'))) return;
+    if (parts.length) setQuestion('');
     setChatCarryId(null);
-    setCliKindRequest({ id: `k_${Date.now()}`, kind: b });
-    setCliMode(true);
-  }, [question, carrySession, carryHistory, setAgentMode, setCliMode]);
+  }, [question, carrySession, carryHistory, setAgentMode, openCliForTask]);
   const transcriptKey = agentMode
     ? `agent-${workspace?.root}-${activeAgentId}`
     : `${activeSession?.id}/${messages.at(-1)?.id || ''}`;
@@ -2352,6 +2364,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               preferKind={cliKindRequest}
               onConsumePreferKind={() => setCliKindRequest(null)}
               onUseGemini={() => setAgentMode(true)}
+              onNewSession={kind => { openCliForTask(kind); }}
             />
           ) : (<>
           <div className="chat-header">

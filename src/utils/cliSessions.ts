@@ -1,0 +1,68 @@
+// Nhiều phiên CLI song song: mỗi phiên giữ profile (loại CLI) riêng; chọn CLI khác không đụng phiên đang chạy/đang có hội thoại.
+// Hàm thuần để test được bằng node.
+
+export const MAX_CLI_SESSIONS = 8;
+const MAX_REMEMBERED = 16;
+
+interface ProfileLike { id: string; kind: string; loggedIn: boolean }
+interface SessionLike { status?: string; profileId?: string; items?: unknown[]; queue?: unknown[] }
+
+/** Id phiên kế tiếp dạng cliN chưa dùng; '' khi đã đủ MAX_CLI_SESSIONS. */
+export function nextCliId(ids: string[]): string {
+  if (ids.length >= MAX_CLI_SESSIONS) return '';
+  let n = 1;
+  while (ids.includes(`cli${n}`)) n++;
+  return `cli${n}`;
+}
+
+/** Phiên trống: chưa chạy, chưa có transcript, không có hàng đợi ⇒ dùng lại được cho việc mới. */
+export function isBlankSession(st: SessionLike | undefined): boolean {
+  if (!st) return true;
+  return st.status !== 'running' && !(st.items && st.items.length) && !(st.queue && st.queue.length);
+}
+
+/**
+ * Phiên dùng cho một việc mới bằng CLI `kind`: phiên đang chọn nếu còn trống, không thì một phiên trống khác,
+ * không có thì tạo phiên mới. Không bao giờ chọn phiên đang chạy hoặc đã có hội thoại.
+ * Trả { id, create } hoặc null khi đã đủ số phiên và không còn phiên trống.
+ */
+export function targetSessionForNewTask(activeId: string, ids: string[], states: Record<string, SessionLike | undefined>): { id: string; create: boolean } | null {
+  if (ids.includes(activeId) && isBlankSession(states[activeId])) return { id: activeId, create: false };
+  const blank = ids.find(id => isBlankSession(states[id]));
+  if (blank) return { id: blank, create: false };
+  const id = nextCliId(ids);
+  return id ? { id, create: true } : null;
+}
+
+/**
+ * Profile của một phiên: lựa chọn riêng của phiên → profile phiên đã chạy lần cuối → lựa chọn mặc định chung
+ * → profile đã đăng nhập đầu tiên → profile đầu tiên. Chỉ trả id còn tồn tại.
+ */
+export function sessionProfileId(
+  prefs: { profileId: string; bySession?: Record<string, string> },
+  sessionId: string,
+  stateProfileId: string | undefined,
+  profiles: ProfileLike[]
+): string {
+  const ok = (id: string | undefined) => !!id && profiles.some(p => p.id === id);
+  const own = prefs.bySession ? prefs.bySession[sessionId] : '';
+  if (ok(own)) return own as string;
+  if (ok(stateProfileId)) return stateProfileId as string;
+  if (ok(prefs.profileId)) return prefs.profileId;
+  return (profiles.find(p => p.loggedIn) || profiles[0])?.id || '';
+}
+
+/** Ghi lựa chọn profile cho một phiên (và làm mặc định cho phiên mới); giữ tối đa 16 phiên gần nhất. */
+export function rememberSessionProfile<T extends { profileId: string; bySession?: Record<string, string> }>(prefs: T, sessionId: string, profileId: string): T {
+  const rest = Object.entries(prefs.bySession || {}).filter(([k]) => k !== sessionId);
+  const bySession = Object.fromEntries([...rest, [sessionId, profileId]].slice(-MAX_REMEMBERED));
+  return { ...prefs, profileId, bySession };
+}
+
+/** Bỏ lựa chọn của phiên đã đóng. */
+export function forgetSession<T extends { bySession?: Record<string, string> }>(prefs: T, sessionId: string): T {
+  if (!prefs.bySession || !(sessionId in prefs.bySession)) return prefs;
+  const bySession = { ...prefs.bySession };
+  delete bySession[sessionId];
+  return { ...prefs, bySession };
+}

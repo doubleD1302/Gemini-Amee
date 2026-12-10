@@ -4,11 +4,13 @@ import {
   ClipboardPaste, ShieldCheck, ArrowRight, Bot, MessageCircle, TerminalSquare
 } from 'lucide-react';
 import { AmeeLogo } from './AmeeLogo';
+import { CliSetupGuide } from './CliSetupGuide';
+import type { GuideKind } from '../utils/cliGuide';
 import { t } from '../i18n';
 import { SHORTCUTS, combosFor, formatCombo, type ShortcutOverrides } from '../utils/shortcuts';
 import './OnboardingModal.css';
 
-export type TabType = 'quickstart' | 'extension' | 'modes-models' | 'manual' | 'prompts' | 'safety';
+export type TabType = 'quickstart' | 'extension' | 'modes-models' | 'cli' | 'manual' | 'prompts' | 'safety';
 export type ModelOption = 'gemini-pro' | 'gemini-flash' | 'gemini-thinking' | 'auto' | (string & {});
 export type ModeOption = 'general' | 'bug-audit' | 'refactor' | 'docs' | 'vibe-code';
 type Browser = 'chrome' | 'edge';
@@ -34,12 +36,13 @@ interface OnboardingModalProps {
   onSelectMode?: (mode: ModeOption) => void;
 }
 
-type Section = 'quickstart' | 'extension' | 'modes' | 'keys' | 'manual' | 'safety';
+type Section = 'quickstart' | 'extension' | 'modes' | 'cli' | 'keys' | 'manual' | 'safety';
 
 const NAV: { id: Section; label: string; icon: typeof Rocket }[] = [
   { id: 'quickstart', label: 'Bắt đầu', icon: Rocket },
   { id: 'extension', label: 'Cài extension', icon: PlugZap },
   { id: 'modes', label: 'Chat, Agent & CLI', icon: MessagesSquare },
+  { id: 'cli', label: 'Cài & kết nối CLI', icon: TerminalSquare },
   { id: 'keys', label: 'Phím tắt & mẹo', icon: Keyboard },
   { id: 'manual', label: 'Không dùng extension', icon: ClipboardPaste },
   { id: 'safety', label: 'An toàn & dữ liệu', icon: ShieldCheck },
@@ -49,6 +52,7 @@ const NAV: { id: Section; label: string; icon: typeof Rocket }[] = [
 export function sectionFromTab(tab: TabType | undefined): Section {
   if (tab === 'extension') return 'extension';
   if (tab === 'modes-models' || tab === 'prompts') return 'modes';
+  if (tab === 'cli') return 'cli';
   if (tab === 'manual') return 'manual';
   if (tab === 'safety') return 'safety';
   return 'quickstart';
@@ -67,6 +71,7 @@ export function OnboardingModal(props: OnboardingModalProps) {
   } = props;
   const [section, setSection] = useState<Section>(sectionFromTab(initialTab));
   const [browser, setBrowser] = useState<Browser>('chrome');
+  const [cliKind, setCliKind] = useState<GuideKind>('codex');
   const [copied, setCopied] = useState('');
   const mainRef = useRef<HTMLElement>(null);
 
@@ -199,6 +204,7 @@ export function OnboardingModal(props: OnboardingModalProps) {
                 </Card>
                 <Card icon={<TerminalSquare size={16} />} title="CLI" tag="Codex · Antigravity · OpenCode">
                   Chạy Codex CLI, Antigravity CLI hoặc OpenCode CLI ngay trong thư mục dự án, mỗi profile một tài khoản. Mở từ thanh trái, mục <b>{t("Vibe bằng CLI")}</b>.
+                  <button type="button" className="g-link" onClick={() => setSection('cli')}>{t('Xem cách cài & kết nối CLI')}</button>
                 </Card>
               </div>
 
@@ -210,6 +216,12 @@ export function OnboardingModal(props: OnboardingModalProps) {
 
               <h3 className="guide-h3">Ngữ cảnh</h3>
               <p className="guide-p">Vòng % trong khung nhập cho biết cuộc trò chuyện Gemini đã dùng bao nhiêu ngân sách ngữ cảnh. Gần ngưỡng, Agent tự mở chat mới kèm bản tóm tắt tiến độ. Ngân sách chỉnh ở <b>{t("Cài đặt")}</b> (tính bằng token, là ước lượng).</p>
+            </Page>
+          )}
+
+          {section === 'cli' && (
+            <Page title="Cài & kết nối CLI" lead="Từng bước cài Codex CLI, Antigravity CLI hoặc OpenCode CLI, đăng nhập tài khoản rồi giao việc. Trạng thái bên dưới là trạng thái thật trên máy bạn.">
+              <CliSetupGuide kind={cliKind} onKindChange={setCliKind} />
             </Page>
           )}
 

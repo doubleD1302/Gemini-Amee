@@ -38,6 +38,9 @@
 
 /* ---- Nội dung ---- */
 .guide-main { position: relative; overflow-y: auto; min-height: 0; }
+/* Ẩn thanh cuộn (vẫn cuộn bằng chuột, bàn di, phím). */
+.guide-main, .guide-nav { scrollbar-width: none; -ms-overflow-style: none; }
+.guide-main::-webkit-scrollbar, .guide-nav::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .guide-close {
   position: absolute; top: 14px; right: 14px; z-index: 1; width: 30px; height: 30px; display: grid; place-items: center;
   border: 0; border-radius: var(--radius-s, 8px); background: transparent; color: var(--text-dim); cursor: pointer;

@@ -215,6 +215,7 @@ contextBridge.exposeInMainWorld('studio', {
   // Codex CLI / Antigravity CLI / OpenCode CLI: profile, model, hạn mức, phiên chạy trực tiếp trong thư mục project.
   cli: {
     profiles: refresh => invoke('cli:profiles', refresh === true),
+    installed: () => invoke('cli:installed'),
     addProfile: (kind, name) => invoke('cli:add-profile', kind, name),
     removeProfile: id => invoke('cli:remove-profile', id),
     login: id => invoke('cli:login', id),
