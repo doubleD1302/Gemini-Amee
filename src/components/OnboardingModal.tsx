@@ -197,8 +197,8 @@ export function OnboardingModal(props: OnboardingModalProps) {
                 <Card icon={<Bot size={16} />} title="Agent" tag="tự làm việc">
                   Giao một mục tiêu: Gemini tự đọc code, lập kế hoạch, sửa file và chạy lệnh qua nhiều lượt. Kế hoạch và các thay đổi hiện ở tab <b>Agent</b> bên phải; xong việc sẽ có tin nhắn <b>Đã hoàn thành</b>.
                 </Card>
-                <Card icon={<TerminalSquare size={16} />} title="CLI" tag="Codex · Antigravity">
-                  Chạy Codex CLI hoặc Antigravity CLI ngay trong thư mục dự án, mỗi profile một tài khoản. Mở từ thanh trái, mục <b>{t("Vibe bằng CLI")}</b>.
+                <Card icon={<TerminalSquare size={16} />} title="CLI" tag="Codex · Antigravity · OpenCode">
+                  Chạy Codex CLI, Antigravity CLI hoặc OpenCode CLI ngay trong thư mục dự án, mỗi profile một tài khoản. Mở từ thanh trái, mục <b>{t("Vibe bằng CLI")}</b>.
                 </Card>
               </div>
 

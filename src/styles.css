@@ -5330,3 +5330,8 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+.selector-repair label { display: grid; gap: 4px; }
+.selector-repair textarea, .selector-repair input { box-sizing: border-box; width: 100%; min-width: 0; }
+.selector-repair textarea { resize: vertical; font-family: monospace; }
+.selector-repair ul { margin: 0; padding-inline-start: 20px; }

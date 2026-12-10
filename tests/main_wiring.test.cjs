@@ -155,6 +155,30 @@ test('chat mode: new session opens a new Gemini chat; follow-up must stay in the
   assert.equal(next.job.attachments[0].mime, 'image/png');
   assert.equal(jobUpdates(ja.id).some(u => JSON.stringify(u).includes(png)), false, 'image bytes never go to UI job events');
   await http('/v1/result', 'POST', { id: ja.id, status: 'final', text: 'ok', conversationUrl: 'https://gemini.google.com/app/chat444' });
+  assert.equal(next.job.fileDelivery, undefined, 'short prompt goes inline');
+
+  // Prompt > 48k (log đính kèm 60KB): phần dữ liệu thành tệp .txt, câu hỏi ở lại ô chat; bản đầy đủ vẫn trong job.prompt.
+  const bigLog = Buffer.from('LOG-LINE '.repeat(7000)).toString('base64');
+  const jb = await invoke('studio:send', 'Phân tích log dài', '', true, { attachments: [{ name: 'run.log', base64: bigLog }] });
+  next = await http('/v1/next');
+  assert.equal(next.job.id, jb.id);
+  assert.match(next.job.prompt, /LOG-LINE LOG-LINE/);
+  assert.ok(next.job.fileDelivery, 'long prompt → .txt delivery');
+  assert.match(next.job.fileDelivery.file.text, /LOG-LINE LOG-LINE/);
+  assert.doesNotMatch(next.job.fileDelivery.prompt, /LOG-LINE LOG-LINE/);
+  assert.match(next.job.fileDelivery.prompt, /Phân tích log dài/);
+  assert.equal(jobUpdates(jb.id).some(u => JSON.stringify(u).includes('LOG-LINE LOG-LINE')), false, 'file text never goes to UI job events');
+  assert.equal(jobUpdates(jb.id).at(-1).deliveryPlanned, 'file');
+  // Lượt bị treo → gửi lại toàn bộ ngữ cảnh trong chat mới, vẫn bằng tệp; giao diện không thấy lỗi tạm thời.
+  await http('/v1/result', 'POST', { id: jb.id, status: 'error', text: 'treo', code: 'stalled' });
+  next = await http('/v1/next');
+  assert.equal(next.job.id, jb.id);
+  assert.equal(next.job.newChat, true);
+  assert.match(next.job.fileDelivery.prompt, /FILE TREE/);
+  assert.match(next.job.fileDelivery.file.text, /LOG-LINE LOG-LINE/);
+  assert.equal(jobUpdates(jb.id).some(u => u.status === 'error'), false);
+  await http('/v1/result', 'POST', { id: jb.id, status: 'final', text: 'ok', delivery: 'file', conversationUrl: 'https://gemini.google.com/app/chat555' });
+  assert.equal(jobUpdates(jb.id).at(-1).delivery, 'file');
   await assert.rejects(async () => invoke('studio:send', 'x', '', false, { attachments: [{ name: '.env', base64: log }] }), /nhạy cảm/);
   await assert.rejects(async () => invoke('studio:send', 'x', '', false, { attachments: [1, 2, 3, 4] }), /Tối đa 3/);
 });

@@ -83,7 +83,7 @@ async function getPairing() {
   return await savedPairing() || autoPair();
 }
 // Số giao thức khớp bridge.cjs (PROTOCOL). Amee dùng để cảnh báo extension cũ ở tab Bridge.
-const GPS_PROTOCOL = 5;
+const GPS_PROTOCOL = 6;
 // Thời gian giữ long-poll tối đa (khớp maxLongPollMs mặc định của bridge).
 const LONG_POLL_MS = 20000;
 async function authenticated(sendRequest) {
@@ -332,6 +332,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         const suggestions = sg && typeof sg === 'object' && Array.isArray(sg.items)
           ? { title: typeof sg.title === 'string' ? sg.title.slice(0, 300) : '', items: sg.items.filter(t => typeof t === 'string').slice(0, 6).map(t => t.slice(0, 200)) }
           : undefined;
+        const delivery = ['inline', 'file', 'inline_fallback'].includes(message.delivery) ? message.delivery : '';
         const limit = 180_000;
         const oversized = message.status === 'final' && message.text.length > limit;
         const data = await request('/v1/result', 'POST', {
@@ -342,7 +343,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
           conversationUrl: typeof message.conversationUrl === 'string' ? message.conversationUrl.slice(0, 300) : '',
           ...(lease ? {lease} : {}), ...(clientId ? {clientId} : {}), ...(fileErrors ? {fileErrors} : {}),
           ...(thoughts?.length ? {thoughts} : {}), ...(thinkingMs ? {thinkingMs} : {}),
-          ...(suggestions?.items.length ? {suggestions} : {})
+          ...(suggestions?.items.length ? {suggestions} : {}), ...(delivery ? {delivery} : {})
         });
         return { data: oversized ? { ...data, oversized: true } : data };
       }
@@ -359,7 +360,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         return {data: await uploadFile(message.id, typeof message.name === 'string' ? message.name : '', kind, bytes, cleanLease(message.lease))};
       }
       if (message.type==='GPS_UI_REPORT') {
-        return {data: await request('/v1/ui','POST',{actionId:typeof message.actionId==='string'?message.actionId.slice(0,40):'',ok:message.ok===true,error:typeof message.error==='string'?message.error.slice(0,200):''})};
+        return {data: await request('/v1/ui','POST',{details:message.details,actionId:typeof message.actionId==='string'?message.actionId.slice(0,40):'',ok:message.ok===true,error:typeof message.error==='string'?message.error.slice(0,200):''})};
       }
       if (message.type==='GPS_FOCUS_TAB') {
         // Đưa tab Gemini lên trước để người dùng chọn tệp trong bộ chọn Drive/Photos (không cần quyền "tabs").

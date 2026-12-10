@@ -307,3 +307,15 @@
 .agent-finish-file:hover { color: var(--text, #e6e6e6); border-color: var(--accent, #b8925a); }
 .agent-requirements { flex: 0 0 auto; }
 .agent-requirements summary { padding: 6px 12px; font-size: 12px; cursor: pointer; }
+
+.agent-build-history { padding: 8px 12px; overflow-wrap: anywhere; }
+.agent-build-history summary { cursor: pointer; font-weight: 600; }
+.agent-build-history ol { padding-inline-start: 20px; }
+.agent-build-history li + li { margin-top: 8px; }
+.image-comparison { display: grid; gap: 8px; margin: 12px 0; }
+.image-comparison label { display: grid; gap: 4px; }
+.image-comparison input { max-width: 100%; }
+.comparison-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.image-comparison figure { margin: 0; min-width: 0; }
+.image-comparison figcaption { font-size: 12px; }
+.image-comparison img { display: block; width: 100%; height: auto; }

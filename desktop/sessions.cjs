@@ -14,6 +14,8 @@ const { diffExtras } = require('./diff.cjs');
 const { sanitizePlan } = require('./plan.cjs');
 const { normalizeParts } = require('./context.cjs');
 
+const { restoreCheck } = require('./build-history.cjs');
+
 const VERSION = 1;
 const MAX_STEPS = 400;
 const MAX_FILE_BYTES = 6 * 1024 * 1024;
@@ -36,6 +38,7 @@ function sanitizeStep(s) {
   }
   if (s.output !== undefined) out.output = str(s.output, 3000);
   if (typeof s.status === 'string' && STEP_STATUS.has(s.status)) out.status = s.status;
+  if (s.tool === 'run_command' && s.buildCheck) out.buildCheck = restoreCheck(s.buildCheck);
   if (typeof s.checkpoint === 'string') out.checkpoint = str(s.checkpoint, 80);
   return out;
 }

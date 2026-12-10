@@ -86,6 +86,7 @@ test('remote: route gọi controller với tham số đã kiểm tra', async () 
     assert.equal((await post('/api/cli/cli1/reset', {})).status, 200);
     assert.equal((await req(base, '/api/cli-profile/codex%3Adev/models', { token })).status, 200);
     assert.equal((await req(base, '/api/cli-profile/agy%3Aaccount1/quota?refresh=1', { token })).status, 200);
+    assert.equal((await req(base, '/api/cli-profile/opencode%3Adefault/quota', { token })).status, 200, 'profile OpenCode');
     assert.equal((await req(base, '/api/cli-profile/evil%3A..%2F/quota', { token })).status, 404);
     assert.equal((await post('/api/settings', { remoteEnabled: false })).status, 404, 'không đổi cài đặt từ xa');
     const bad = await req(base, '/api/agent/main/start', { method: 'POST', token, body: undefined, headers: { 'Content-Type': 'application/json' } });
@@ -100,6 +101,7 @@ test('remote: route gọi controller với tham số đã kiểm tra', async () 
     assert.deepEqual(byName('cliSend')[0], ['cliSend', 'cli1', 'sửa lỗi', { profileId: 'codex:dev', model: '', effort: '', speed: false, newThread: true }]);
     assert.deepEqual(byName('cliModels')[0], ['cliModels', 'codex:dev']);
     assert.deepEqual(byName('cliQuota')[0], ['cliQuota', 'agy:account1', true]);
+    assert.deepEqual(byName('cliQuota')[1], ['cliQuota', 'opencode:default', false]);
   });
 });
 

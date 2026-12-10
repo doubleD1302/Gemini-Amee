@@ -34,12 +34,15 @@ export interface ProjectsApi {
 }
 export interface ExtensionCompat { status:'unknown'|'ok'|'outdated'|'newer'; version:string; protocol:number; }
 export interface BridgeConnection { url:string; connected:boolean; appVersion?:string; protocol?:number; extension?:ExtensionCompat; browser?:'chrome'|'edge'|''; competingClients?:number; }
+export interface FolderStats { included: number; omitted: number; characters: number }
 export interface Prepared { prompt:string; included:string[]; pinned?:string[]; totalFiles:number; truncated:boolean; characters:number; }
 export interface SearchMatch { path:string; line:number; snippet:string; }
 export type JobStatus = 'queued'|'dispatched'|'sent'|'streaming'|'final'|'error'|'cancelled';
 /** Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu) đã lưu trong Amee — chỉ metadata, byte đọc qua window.studio.received.read(id). */
 export interface ReceivedFile { id:string; name:string; mime:string; size:number; kind:'image'|'video'|'audio'|'file'; }
-export interface Job { id:string; question:string; included:string[]; status:JobStatus; answer?:string; characters?:number; files?:ReceivedFile[]; fileErrors?:number; thoughts?:string[]; thinkingMs?:number; suggestions?:Suggestions; }
+/** Cách prompt đã vào Gemini Web: gửi thẳng, kèm tệp .txt, hoặc định kèm tệp nhưng phải quay về gửi thẳng. */
+export type PromptDelivery = 'inline' | 'file' | 'inline_fallback';
+export interface Job { id:string; question:string; included:string[]; status:JobStatus; answer?:string; characters?:number; files?:ReceivedFile[]; fileErrors?:number; thoughts?:string[]; thinkingMs?:number; suggestions?:Suggestions; delivery?:PromptDelivery | ''; deliveryPlanned?:'inline' | 'file'; fileChars?:number; }
 /** Gợi ý bước tiếp theo Gemini đưa ra cuối câu trả lời. */
 export interface Suggestions { title:string; items:string[]; }
 /** Công cụ của menu "+" trên Gemini Web (khớp TOOL_IDS ở desktop/bridge.cjs). */
@@ -81,6 +84,10 @@ export interface ChatMessage {
   firstTokenMs?: number;
   /** ms từ lúc gửi tới khi câu trả lời hoàn tất */
   durationMs?: number;
+  /** Cách prompt đã vào Gemini Web (desktop/delivery.cjs). */
+  delivery?: PromptDelivery;
+  /** Số ký tự đã chuyển vào tệp .txt. */
+  fileChars?: number;
 }
 
 export interface ChatSession {
@@ -100,7 +107,12 @@ export type AgentStatus = 'idle'|'running'|'waiting_approval'|'waiting_user'|'do
 export interface DiffRow { k: 'ctx'|'chg'|'del'|'add'; l: { n: number; s: string }|null; r: { n: number; s: string }|null; }
 export interface DiffHunkView { header: string; rows: DiffRow[]; }
 export interface EditGroup { path: string; count: number; diff: string; view: DiffHunkView[]; line: number; summary: string; }
+export interface BuildCheck {
+  command: string; attempt: number; edits: string[];
+  errors: Array<{ file: string; line: number; code: string; message: string; streak: number }>;
+}
 export interface AgentStep {
+  buildCheck?: BuildCheck;
   id: string; at: number;
   type: 'info'|'user'|'assistant'|'tool'|'error';
   text?: string; tool?: string; label?: string; summary?: string; diff?: string; view?: DiffHunkView[]; line?: number; output?: string;
@@ -188,7 +200,7 @@ export interface AgentApi {
   worktreeApply?(): Promise<{ applied: number; paths: string[]; milestoneId: string }>;
   onState(fn: (state: AgentState) => void): () => void;
 }
-export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; autoUpdate?: boolean; }
+export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; autoUpdate?: boolean; promptDelivery?: 'auto' | 'inline' | 'file'; fileDeliveryThreshold: number; }
 export interface SettingsPayload {
   settings: AppSettings; defaults: AppSettings; ranges: Record<string, [number, number]>; labels: Record<string, string>; restartKeys: string[];
   languages?: { id: string; label: string }[];
@@ -248,6 +260,8 @@ export interface PreviewApi {
   clearLogs?(): Promise<PreviewLogsInfo>;
   open(url: string): Promise<PreviewStatus>;
   close(): Promise<PreviewStatus>;
+  comparisonShot?(): Promise<{ data: string; url: string }>;
+  attachPair?(sessionId: string, reference: string, actual: string): Promise<void>;
   captureAttach(sessionId?: string): Promise<AgentAttachment & { width: number; height: number; url: string }>;
   onChange(fn: (st: PreviewStatus) => void): () => void;
 }
@@ -320,22 +334,24 @@ export interface ModelApi {
   thinking(level: string): Promise<GeminiModelState>;
   onChange(fn: (state: GeminiModelState) => void): () => void;
 }
-/* ---------- CLI (Codex / Antigravity) ---------- */
-export type CliKind = 'codex' | 'agy';
-export interface CliProfile { id: string; kind: CliKind; kindLabel: string; name: string; home: string; exists: boolean; loggedIn: boolean; defaults: { model: string; effort: string; speed: boolean }; }
-export interface CliModel { id: string; label: string; efforts: string[]; defaultEffort: string; speed: string; }
-export interface CliModels { models: CliModel[]; efforts: string[]; note?: string; }
+/* ---------- CLI (Codex / Antigravity / OpenCode) ---------- */
+export type CliKind = 'codex' | 'agy' | 'opencode';
+export interface CliProfile { id: string; kind: CliKind; kindLabel: string; name: string; home: string; exists: boolean; loggedIn: boolean; system?: boolean; accounts?: string[]; defaults: { model: string; effort: string; speed: boolean }; }
+export interface CliModel { id: string; label: string; efforts: string[]; defaultEffort: string; speed: string; group?: string; }
+export interface CliModels { models: CliModel[]; efforts: string[]; note?: string; defaultModel?: string; }
 export interface CliQuotaWindow { label: string; usedPercent: number; resetsAt: number | null; group?: string; }
+export type SelectorMode = 'inspect' | 'test' | 'apply' | 'undo';
+export interface SelectorReport { current: Record<string,string>; matched: Record<string,boolean>; valid?: boolean; canUndo: boolean }
 export interface GeminiUsageWindow { used: number | null; reset: string }
 export type GeminiUsage = { session: GeminiUsageWindow; week: GeminiUsageWindow; checkedAt: number; zone: string }
   | { error: 'offline' | 'timeout' | 'unavailable' };
-export interface CliQuota { windows: CliQuotaWindow[]; at: number | null; note?: string; source?: string; }
+export interface CliQuota { windows: CliQuotaWindow[]; at: number | null; note?: string; source?: string; today?: string; }
 export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: { path: string; kind: string }[]; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean }[]; }
 export interface CliQueuedPrompt { id: string; text: string; createdAt: number; }
 export interface CliSessionState { id: string; historyId?: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; queue?: CliQueuedPrompt[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string; }
 export interface CliSendOptions { profileId: string; model?: string; effort?: string; speed?: boolean; newThread?: boolean; queueOnly?: boolean; attachments?: { name: string; base64: string }[]; }
 export interface CliApi {
-  profiles(): Promise<CliProfile[]>;
+  profiles(refresh?: boolean): Promise<CliProfile[]>;
   addProfile(kind: CliKind, name: string): Promise<CliProfile>;
   removeProfile(id: string): Promise<{ ok: boolean }>;
   login(id: string): Promise<{ ok: boolean; hint: string }>;
@@ -371,6 +387,7 @@ export interface StudioApi {
   readFile(path:string):Promise<{path:string;content:string;size:number}>;
   writeFile(path:string,content:string):Promise<{path:string;size:number;backup?:string|null;checkpoint?:string}>;
   search(query:string):Promise<SearchMatch[]>;
+  folderPreview?(question:string, activePath:string, isFollowUp:boolean, sessionId:string | undefined, agentId?:string): Promise<FolderStats>;
   prepare(question:string,activePath:string,isFollowUp?:boolean,opts?:ChatSendOptions):Promise<Prepared>;
   send(question:string,activePath:string,isFollowUp?:boolean,opts?:ChatSendOptions):Promise<Job>;
   cancelJob(id:string):Promise<boolean>;
@@ -393,6 +410,7 @@ export interface StudioApi {
   settings: SettingsApi;
   model: ModelApi;
   received?: ReceivedApi;
+  selectorRepair?(mode: SelectorMode, rules?: Record<string,string>): Promise<SelectorReport>;
   geminiUsage?(language: 'vi' | 'en'): Promise<GeminiUsage>;
   uploadSource?(target:UploadSource):Promise<{ok:boolean;id?:string;error?:string}>;
   onUi?(fn:(ev:{id:string;ok:boolean;error:string})=>void):()=>void;

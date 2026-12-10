@@ -1,4 +1,4 @@
-/* Phiên CLI (Codex / Antigravity): bố cục transcript + khung nhập, bảng profile bên phải. */
+/* Phiên CLI (Codex / Antigravity / OpenCode): bố cục transcript + khung nhập, bảng profile bên phải. */
 .cli-ws { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .cli-head {
   display: flex; align-items: center; gap: 12px; justify-content: space-between;

@@ -155,7 +155,7 @@ test('extension reads answers only after its own prompt is sent and waits for a 
   const proc = content.slice(content.indexOf('async function processJob('), content.indexOf('async function capture('));
   // mốc "khối trả lời đã có" đặt lại ngay khi nhận job (không dùng mốc của job trước)
   assert.match(proc.slice(0, 600), /ready: false[\s\S]*seenCount = now\.length; preSendEls = new WeakSet\(now\)/);
-  const readyAt = proc.indexOf('active.ready = true'), baseAt = proc.indexOf('preSendEls = new WeakSet(before)'), typeAt = proc.indexOf('insertPrompt(job.prompt)');
+  const readyAt = proc.indexOf('active.ready = true'), baseAt = proc.indexOf('preSendEls = new WeakSet(before)'), typeAt = proc.indexOf('insertPrompt(promptText)');
   assert(baseAt > 0 && typeAt > baseAt && readyAt > proc.indexOf('await checkGenerationStarted(seenCount'), 'capture starts after the single submission attempt');
   assert.match(content, /async function capture\(force = false\) \{[\s\S]{0,400}if \(!active \|\| active\.cancelled \|\| !active\.ready \|\| active\.completed \|\| capturing\) return;/);
   assert.match(content, /async function captureOnce\(force\) \{\s*if \(!active \|\| !active\.ready \|\| active\.completed\) return;/);
@@ -168,7 +168,7 @@ test('extension sends the lease with every report and file, claims before typing
   assert.match(content, /type: 'GPS_REPORT', id: active\.id, \.\.\.\(active\.lease \? \{ lease: active\.lease \} : \{\}\)/);
   assert.match(content, /type: 'GPS_FILE', id: jobId, lease: active\?\.lease/);
   const proc = content.slice(content.indexOf('async function processJob('), content.indexOf('async function capture('));
-  const claimAt = proc.indexOf("await report('claim', '')"), typeAt = proc.indexOf('insertPrompt(job.prompt)');
+  const claimAt = proc.indexOf("await report('claim', '')"), typeAt = proc.indexOf('insertPrompt(promptText)');
   assert(claimAt > 0 && typeAt > claimAt, 'claim happens before the prompt is typed');
   assert.match(proc.slice(claimAt, typeAt), /if \(!active\) return;/);
   assert.match(content, /if \(result\?\.data\?\.stale\) \{\s*active = null;/);

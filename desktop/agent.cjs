@@ -13,6 +13,8 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const protocol = require('./agent-protocol.cjs');
+const { planDelivery, DEFAULT_THRESHOLD: DEFAULT_DELIVERY_THRESHOLD } = require('./delivery.cjs');
+const { checkAttempt, repeatNote } = require('./build-history.cjs');
 const projectHints = require('./project-hints.cjs');
 const { ContextMeter, Ledger } = require('./context.cjs');
 const { unifiedDiff, diffExtras } = require('./diff.cjs');
@@ -29,6 +31,11 @@ function clip(s, n) { return protocol.clip(s, n); }
 let seq = 0;
 const uid = p => `${p}_${Date.now().toString(36)}_${(++seq).toString(36)}`;
 
+/** Đoạn dữ liệu được phép chuyển sang tệp .txt (file ghim, tệp người dùng đính kèm). */
+function dataSections(pins, attText) {
+  return [pins && { label: 'File đã ghim', text: pins }, attText && { label: 'Tệp người dùng đính kèm', text: attText }].filter(Boolean);
+}
+
 class AgentRunner extends EventEmitter {
   /**
    * @param deps { bridge, workspace, tools, checkpoints, getRoot, maxTurns }
@@ -44,7 +51,9 @@ class AgentRunner extends EventEmitter {
     this.setReplyLanguage(deps.replyLanguage);
     this.detectChecks = deps.detectChecks || null; // tuỳ chọn, để test ghi đè
     this.slot = deps.slot || '';                   // '' = phiên chính; 's2','s3'... = phiên song song (lưu bền riêng)
-    this.isMulti = deps.isMulti || (() => false);  // true khi có >1 phiên: extension được phép tự chuyển sang đúng cuộc trò chuyện
+    this.isMulti = deps.isMulti || (() => false);
+    // Cách gửi prompt dài (Cài đặt): { mode: 'auto'|'inline'|'file', threshold }. Xem desktop/delivery.cjs.
+    this.deliveryPolicy = typeof deps.deliveryPolicy === 'function' ? deps.deliveryPolicy : () => ({ mode: 'auto', threshold: DEFAULT_DELIVERY_THRESHOLD });  // true khi có >1 phiên: extension được phép tự chuyển sang đúng cuộc trò chuyện
     this.preview = deps.preview || null;           // WebPreview (tuỳ chọn): xem trước localhost + chụp màn hình; luôn cần duyệt
     this.terminal = deps.terminal || null;         // TerminalManager (tuỳ chọn): tiến trình nền; start/send luôn cần duyệt
     this.rules = deps.rules || null;               // RulesStore (tuỳ chọn): quy tắc/kỹ năng .gps đã được người dùng duyệt
@@ -178,10 +187,10 @@ class AgentRunner extends EventEmitter {
     if (existing && ['final', 'error', 'cancelled'].includes(existing.status)) return Promise.resolve(this.bridge.publicJob(existing));
     return new Promise(resolve => { this._waiter = { id: jobId, resolve }; });
   }
-  async _sendAndWait(prompt, { newChat, attachments, parts }, signal) {
+  async _sendAndWait(prompt, { newChat, attachments, parts, data, forceFile }, signal) {
     const requirements = this.run.requirements;
     const includeRequirements = newChat ? Boolean(requirements) : requirements !== this._sentRequirements;
-    this._lastPrompt = { prompt, newChat, attachments, parts };
+    this._lastPrompt = { prompt, newChat, attachments, parts, data };
     if (includeRequirements) {
       const section = requirements
         ? '\n\n## Yêu cầu xuyên suốt do người dùng ghim (danh sách hiện hành)\n' + requirements
@@ -190,8 +199,12 @@ class AgentRunner extends EventEmitter {
       parts = { ...parts, user: (parts?.user || 0) + section.length };
     }
     this.run.liveText = '';
+    // Prompt dài (hoặc gửi lại sau khi treo): chuyển file ghim / tệp đính kèm văn bản sang tệp .txt; system prompt + yêu cầu ở lại ô chat.
+    const plan = planDelivery(prompt, { ...this.deliveryPolicy(), data, force: !!forceFile });
+    const fileDelivery = plan.mode === 'file' ? { prompt: plan.prompt, file: plan.file } : null;
+    if (fileDelivery) this.pushStep({ type: 'info', text: `Prompt dài → gửi phần dữ liệu thành tệp đính kèm ${plan.file.name} (${plan.movedChars.toLocaleString('vi-VN')} ký tự).` });
     const job = this.bridge.enqueue(this.run.goal.slice(0, 120), prompt, [], {
-      kind: 'agent', newChat, expectConversation: newChat ? null : this.run.conversationUrl, attachments,
+      kind: 'agent', newChat, expectConversation: newChat ? null : this.run.conversationUrl, attachments, fileDelivery,
       session: this.slot || 'main', navigate: !!this.isMulti()
     });
     this._sentRequirements = requirements;
@@ -216,10 +229,17 @@ class AgentRunner extends EventEmitter {
   }
   /** Bản tóm tắt để mở chat Gemini mới: mục tiêu + sổ tiến độ (kèm bản đồ mã) do ứng dụng ghi + việc cần xử lý ngay. */
   _buildRecap(followUp, reason) {
+    const ledgerText = this.ledger.render(this.run.plan, { root: this._runRoot || this.getRoot() });
+    const follow = String(followUp || '');
+    // Phần dữ liệu của bản tóm tắt (sổ tiến độ + bản đồ mã, việc cần xử lý ngay) — dùng khi phải gửi bản tóm tắt bằng tệp .txt.
+    this._recapData = [
+      ledgerText && { label: 'Sổ tiến độ và bản đồ mã', text: ledgerText },
+      follow && { label: 'Việc cần xử lý ngay', text: follow.length <= 24000 ? follow : protocol.clip(follow, 24000) }
+    ].filter(Boolean);
     return protocol.buildRecap({
       systemPrompt: this._systemPrompt, goal: this._stageGoal && this._stageGoal !== this.run.goal
         ? `${this.run.goal}\n\nChặng hiện tại: ${this._stageGoal}` : this.run.goal, steps: this._digest,
-      ledgerText: this.ledger.render(this.run.plan, { root: this._runRoot || this.getRoot() }), followUp, maxFollowUp: 24000, reason
+      ledgerText, followUp, maxFollowUp: 24000, reason
     });
   }
   _makeSystemPrompt(root) {
@@ -440,6 +460,10 @@ class AgentRunner extends EventEmitter {
     return this.snapshot();
   }
 
+  _pinnedContext(text, root) {
+    if (!text.includes('@')) return '';
+    return this.ws.buildContext(root, text, { pinsOnly: true }).prompt;
+  }
   start(goal) {
     if (this._running) throw new Error('Agent đang chạy. Hãy dừng phiên hiện tại trước.');
     const text = String(goal || '').trim();
@@ -453,6 +477,7 @@ class AgentRunner extends EventEmitter {
         this.queue = draft.queue.slice();
       }
     }
+    const pins = this._pinnedContext(text, root);
     const built = this._makeSystemPrompt(root);
     const checks = built.checks;
     this._systemPrompt = built.systemPrompt;
@@ -477,8 +502,8 @@ class AgentRunner extends EventEmitter {
     this._noteRules(built.rulesInfo);
     if (checks.length) this.pushStep({ type: 'info', text: `Lệnh kiểm tra gợi ý cho agent: ${checks.map(c => c.command).join(' · ')}` });
     const att = this._takeAttachments();
-    const kickoff = protocol.buildKickoff({ systemPrompt, goal: text }) + att.text;
-    this._loop(kickoff, { newChat: true, attachments: att.images, parts: this._withSystem(kickoff, 'user', { attachments: att.text.length }) });
+    const kickoff = protocol.buildKickoff({ systemPrompt, goal: text }) + pins + att.text;
+    this._loop(kickoff, { newChat: true, attachments: att.images, parts: this._withSystem(kickoff, 'user', { attachments: att.text.length }), data: dataSections(pins, att.text) });
     return this.snapshot();
   }
   /** Gửi tin nhắn tiếp theo (trả lời câu hỏi của agent hoặc giao thêm việc). */
@@ -487,6 +512,7 @@ class AgentRunner extends EventEmitter {
     if (!t) throw new Error('Tin nhắn trống.');
     if (this._running) throw new Error('Agent đang xử lý, hãy chờ hoặc dừng trước.');
     if (!this.run.id) throw new Error('Chưa có phiên agent. Hãy bắt đầu bằng một mục tiêu.');
+    const pins = this._pinnedContext(t, this._runRoot);
     if (this._promptReplyLanguage !== this.replyLanguage) {
       this._systemPrompt = this._makeSystemPrompt(this._runRoot).systemPrompt;
       this._rotateReason = LANGUAGE_CHANGED_REASON;
@@ -502,7 +528,7 @@ class AgentRunner extends EventEmitter {
     this.ledger.recordUser(t);
     const att = this._takeAttachments();
     const msg = question ? `Câu hỏi đang chờ của Agent:\n${question}\n\nTrả lời của người dùng:\n${t}` : `Tin nhắn mới từ người dùng:\n${t}`;
-    this._loop(msg + att.text, { newChat: false, attachments: att.images, parts: { user: msg.length, attachments: att.text.length } });
+    this._loop(msg + pins + att.text, { newChat: false, attachments: att.images, parts: { user: msg.length, attachments: att.text.length + pins.length }, data: dataSections(pins, att.text) });
     return this.snapshot();
   }
   /**
@@ -567,8 +593,8 @@ class AgentRunner extends EventEmitter {
     this._running = true;
     this.run.error = '';
     this.pushStep({ type: 'info', text: 'Thử lại lượt vừa rồi…' });
-    const { prompt, newChat, attachments, parts } = this._lastPrompt;
-    this._loop(prompt, { newChat, attachments, parts });
+    const { prompt, newChat, attachments, parts, data } = this._lastPrompt;
+    this._loop(prompt, { newChat, attachments, parts, data });
     return this.snapshot();
   }
   cancel() {
@@ -638,7 +664,7 @@ class AgentRunner extends EventEmitter {
     const { signal } = controller;
     let prompt = firstPrompt, opts = firstOpts;
     let turnPayload = firstPrompt;
-    let formatRetries = 0, brokenRetries = 0, mismatchRetries = 0, duplicateRetries = 0, emptyRetries = 0;
+    let formatRetries = 0, brokenRetries = 0, mismatchRetries = 0, duplicateRetries = 0, emptyRetries = 0, stallRetries = 0;
     let prevAnswer = '';
     try {
       while (!signal.aborted) {
@@ -664,7 +690,7 @@ class AgentRunner extends EventEmitter {
             ? 'phiên được khôi phục sau khi mở lại ứng dụng; hội thoại Gemini cũ không còn'
             : manual ? 'người dùng yêu cầu mở chat mới' : 'cuộc trò chuyện trước đã quá dài nên được chuyển sang chat mới');
           turnPayload = prompt;
-          opts = { newChat: true, attachments: opts.attachments, parts: this._withSystem(prompt, 'recap', { attachments: opts.parts?.attachments || 0 }) };
+          opts = { newChat: true, attachments: opts.attachments, parts: this._withSystem(prompt, 'recap', { attachments: opts.parts?.attachments || 0 }), data: this._recapData };
           this.run.conversationUrl = null;
           this.meter.rotations++;
           this.meter.rotateRequested = false;
@@ -687,7 +713,7 @@ class AgentRunner extends EventEmitter {
             if (!opts.newChat && this.meter.turns >= 2 && nearBudget) {
               this.pushStep({ type: 'info', text: 'Gemini trả về câu trả lời trống khi hội thoại đã sát ngưỡng ngân sách → mở chat mới kèm bản tóm tắt tiến độ.' });
               prompt = this._buildRecap(turnPayload, 'câu trả lời trước bị trống khi hội thoại đã dài');
-              opts = { newChat: true, parts: this._withSystem(prompt, 'recap') };
+              opts = { newChat: true, parts: this._withSystem(prompt, 'recap'), data: this._recapData };
               this.run.conversationUrl = null;
               this.meter.rotations++;
             } else {
@@ -695,11 +721,27 @@ class AgentRunner extends EventEmitter {
             }
             continue;
           }
+          // Lượt bị treo (extension đã bấm Dừng): chat cũ còn câu hỏi chưa trả lời ⇒ luôn sang chat mới và gửi phần dữ liệu bằng tệp .txt
+          // (phép đo 10/12/2026: lượt gửi thẳng treo rồi gửi lại trong chat mới thì xong; tệp đúng 10/10). Một lần mỗi lượt.
+          if (job.code === 'stalled' && stallRetries < 1) {
+            stallRetries++;
+            if (opts.newChat) {
+              this.pushStep({ type: 'info', text: 'Gemini bị treo (không có chữ hay bước suy nghĩ mới) → mở chat mới, gửi lại lượt này bằng tệp đính kèm.' });
+              opts = { ...opts, forceFile: true };
+            } else {
+              this.pushStep({ type: 'info', text: 'Gemini bị treo (không có chữ hay bước suy nghĩ mới) → mở chat mới kèm bản tóm tắt tiến độ, gửi bằng tệp đính kèm.' });
+              prompt = this._buildRecap(turnPayload, 'lượt trước bị treo trên Gemini Web');
+              opts = { newChat: true, parts: this._withSystem(prompt, 'recap'), forceFile: true, data: this._recapData };
+              this.meter.rotations++;
+            }
+            this.run.conversationUrl = null;
+            continue;
+          }
           if (job.code === 'conversation_mismatch' && mismatchRetries < 1) {
             mismatchRetries++;
             this.pushStep({ type: 'info', text: 'Tab Gemini đang ở cuộc trò chuyện khác → mở chat mới và gửi lại bản tóm tắt tiến độ.' });
             prompt = this._buildRecap(turnPayload, 'cuộc trò chuyện trước bị mất');
-            opts = { newChat: true, parts: this._withSystem(prompt, 'recap') };
+            opts = { newChat: true, parts: this._withSystem(prompt, 'recap'), data: this._recapData };
             this.run.conversationUrl = null;
             continue;
           }
@@ -731,6 +773,7 @@ class AgentRunner extends EventEmitter {
         duplicateRetries = 0;
         emptyRetries = 0;
         mismatchRetries = 0;
+        stallRetries = 0;
         const { calls, text } = protocol.parseToolCalls(job.answer || '');
         this.run.liveText = '';
         const invalid = calls.find(call => !call.valid);
@@ -768,7 +811,8 @@ class AgentRunner extends EventEmitter {
             if ((brokenRetries >= 2 || nearBudget) && this.meter.turns >= 2) {
               this.pushStep({ type: 'info', text: `${label} → mở chat mới kèm bản tóm tắt tiến độ để tiếp tục.` });
               prompt = this._buildRecap(turnPayload, broken === 'echoed_prompt' ? 'cuộc trò chuyện trước bị lỗi lặp lại dữ liệu tool' : 'cuộc trò chuyện trước bị kẹt bộ lọc câu trả lời mẫu');
-              opts = { newChat: true, parts: this._withSystem(prompt, 'recap') };
+              // Câu từ chối mặc định: phép đo 10/12/2026 thấy cùng dữ liệu gửi bằng tệp thì Gemini trả lời đúng.
+              opts = { newChat: true, parts: this._withSystem(prompt, 'recap'), forceFile: broken === 'canned_refusal', data: this._recapData };
               this.run.conversationUrl = null;
               this.meter.rotations++;
             } else {
@@ -802,9 +846,10 @@ class AgentRunner extends EventEmitter {
             this.pushStep({ type: 'user', text: nextTask.text });
             this.ledger.recordUser(nextTask.text);
             this.flushSession(true);
-            prompt = `Tin nhắn mới từ người dùng:\n${nextTask.text}`;
+            const nextPins = this._pinnedContext(nextTask.text, this._runRoot);
+            prompt = `Tin nhắn mới từ người dùng:\n${nextTask.text}` + nextPins;
             turnPayload = prompt;
-            opts = { newChat: false, parts: { user: prompt.length } };
+            opts = { newChat: false, parts: { user: prompt.length }, data: dataSections(nextPins, '') };
             continue;
           }
           this.setStatus('done', { question: '' });
@@ -944,7 +989,10 @@ class AgentRunner extends EventEmitter {
         updateStep({ status: 'running' });
         const mutating = tool.kind === 'edit' || ['run_command', 'process_start', 'process_send'].includes(call.tool);
         const command = String(call.args.command || call.args.body || '').trim();
-        const knownCheck = call.tool === 'run_command' && this._requiredChecks(root).some(c => c.command === command);
+        const checks = call.tool === 'run_command' ? (this.detectChecks || projectHints.detectCheckCommands)(root) || [] : [];
+        const knownCheck = this._requiredChecks(root, checks).some(c => c.command === command);
+        const trackCheck = call.tool === 'run_command' && (checks.some(c => c.command === command) ||
+          /^(?:(?:npm|pnpm|yarn|bun) (?:run )?(?:build|test|lint|typecheck|check)|(?:npx )?tsc|cargo (?:check|build|test)|go (?:build|test)|dotnet (?:build|test)|pytest)(?:\s|$)/i.test(command));
         const beforeCheck = knownCheck ? await this._projectRevision(root) : null;
         if (signal.aborted) break;
         if (mutating && !knownCheck) {
@@ -960,6 +1008,10 @@ class AgentRunner extends EventEmitter {
           catch (err) { item.output += `\n(Không đính kèm được ảnh: ${err.message})`; }
         }
         const ok = res.ok !== false;
+        if (trackCheck) {
+          step.buildCheck = checkAttempt(this.steps, step, command, res, root);
+          item.output += repeatNote(step.buildCheck);
+        }
         if (knownCheck) {
           this._needsChecks = true;
           this._checked.set(command, ok && beforeCheck.complete ? beforeCheck.digest : null);
@@ -998,7 +1050,7 @@ class AgentRunner extends EventEmitter {
       let checks = [];
       try { checks = (this.detectChecks || projectHints.detectCheckCommands)(root) || []; } catch { checks = []; }
       const order = ['typecheck', 'check', 'lint', 'test'];
-      const chosen = order.map(k => checks.find(c => c && c.kind === k && c.command)).find(Boolean) || checks[0];
+      const chosen = this._failedProjectChecks(checks)[0] || order.map(k => checks.find(c => c && c.kind === k && c.command)).find(Boolean) || checks[0];
       const unsafe = chosen && this.tools.dangerousCommand ? this.tools.dangerousCommand(chosen.command) : '';
       if (chosen && chosen.command && !unsafe) {
         const autoLabel = `${chosen.command} [tự kiểm tra]`;
@@ -1010,11 +1062,12 @@ class AgentRunner extends EventEmitter {
           signal.throwIfAborted();
           const ok = res.ok !== false;
           this._checked.set(chosen.command, ok && revision.complete ? revision.digest : null);
+          autoStep.buildCheck = checkAttempt(this.steps, autoStep, chosen.command, res, root);
           Object.assign(autoStep, { status: ok ? 'done' : 'failed', output: clip(res.output, 3000) });
           this.emitState();
           this.ledger.recordCommand(chosen.command, ok, res.exitCode, res.output);
           this._digest.push(`auto_check ${chosen.command} → ${ok ? 'ok' : 'thất bại'}`);
-          items.push({ tool: 'run_command', status: ok ? 'ok' : 'failed', label: autoLabel, output: `[TỰ ĐỘNG KIỂM TRA SAU KHI SỬA FILE: ${chosen.command}]\n${res.output}` });
+          items.push({ tool: 'run_command', status: ok ? 'ok' : 'failed', label: autoLabel, output: `[TỰ ĐỘNG KIỂM TRA SAU KHI SỬA FILE: ${chosen.command}]\n${res.output}${repeatNote(autoStep.buildCheck)}` });
         } catch (err) {
           signal.throwIfAborted();
           Object.assign(autoStep, { status: 'failed', output: err.message || String(err) });
@@ -1025,10 +1078,14 @@ class AgentRunner extends EventEmitter {
     return { items, finished, question, images };
   }
 
-  _requiredChecks(root) {
-    const checks = (this.detectChecks || projectHints.detectCheckCommands)(root) || [];
+  _failedProjectChecks(checks) {
+    return checks.filter(c => this.steps.findLast(s => s.buildCheck?.command === c.command)?.status === 'failed');
+  }
+
+  _requiredChecks(root, checks = (this.detectChecks || projectHints.detectCheckCommands)(root) || []) {
     const required = checks.filter(c => ['test', 'typecheck', 'check'].includes(c.kind));
-    return required.length ? required : checks.filter(c => c.kind === 'lint');
+    const standard = required.length ? required : checks.filter(c => c.kind === 'lint');
+    return [...new Set([...this._failedProjectChecks(checks), ...standard])];
   }
 
   // Local metadata only. The Gemini index filters by extension, size, depth and count.
@@ -1096,6 +1153,7 @@ class AgentRunner extends EventEmitter {
       catch (error) { result = { ok: false, output: error.message }; }
       ctx.signal?.throwIfAborted();
       const ok = result.ok !== false;
+      step.buildCheck = checkAttempt(this.steps, step, command, result, ctx.root);
       Object.assign(step, { status: ok ? 'done' : 'failed', output: clip(result.output || '', 3000) });
       const before = revision;
       revision = await this._projectRevision(ctx.root);
@@ -1104,7 +1162,7 @@ class AgentRunner extends EventEmitter {
       this._checked.set(command, ok && before.complete && revision.complete ? before.digest : null);
       this.ledger.recordCommand(command, ok, result.exitCode, result.output);
       this.flushSession();
-      if (!ok || ctx.signal?.aborted) return { ok: false, text: `Kiểm tra chưa đạt: ${command}\n${step.output}` };
+      if (!ok || ctx.signal?.aborted) return { ok: false, text: `Kiểm tra chưa đạt: ${command}\n${step.output}${repeatNote(step.buildCheck)}` };
     }
     if (checks.some(c => verified.get(c.command) !== revision.digest)) return { ok: false, text: 'File trong dự án đã thay đổi khi đang kiểm tra. Xem lại thay đổi rồi yêu cầu hoàn thành chặng.' };
     return { ok: true, text: 'Đã kiểm tra sau lần sửa cuối:\n' + checks.map(c => `- ${c.command} ✓`).join('\n') };

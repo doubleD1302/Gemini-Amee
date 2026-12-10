@@ -141,6 +141,7 @@
   }
 
   /* ---------- CLI ---------- */
+  const KIND_NAME = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
   function profile() { return S.overview ? S.overview.cli.profiles.find(p => p.id === S.prefs.profileId) || null : null; }
   function renderCliSessions() {
     const sel = $('cli-session'); sel.textContent = '';
@@ -151,8 +152,8 @@
     if (!S.overview) return;
     const p = profile();
     const ps = $('cli-profile'); ps.textContent = '';
-    for (const kind of ['codex', 'agy']) {
-      const g = el('optgroup'); g.label = kind === 'codex' ? 'Codex CLI' : 'Antigravity CLI';
+    for (const kind of ['codex', 'agy', 'opencode']) {
+      const g = el('optgroup'); g.label = `${KIND_NAME[kind]} CLI`;
       S.overview.cli.profiles.filter(x => x.kind === kind).forEach(x => g.appendChild(option(x.id, x.name + (x.loggedIn ? '' : ' (chưa đăng nhập)'), x.id === S.prefs.profileId)));
       ps.appendChild(g);
     }
@@ -164,7 +165,8 @@
     models.forEach(x => ms.appendChild(option(x.id, x.label, x.id === modelId)));
     if (modelId && !models.some(x => x.id === modelId)) ms.appendChild(option(modelId, modelId, true));
     const cur = models.find(x => x.id === modelId);
-    const efforts = p && p.kind === 'codex' ? ((cur && cur.efforts) || []) : ((m && m.efforts) || []);
+    // Codex/OpenCode: mức suy nghĩ theo từng model; agy: một danh sách chung.
+    const efforts = p && p.kind !== 'agy' ? ((cur && cur.efforts) || []) : ((m && m.efforts) || []);
     const effortRaw = p ? (S.prefs.effort[p.id] ?? (p.kind === 'codex' ? p.defaults.effort : '')) : '';
     const es = $('cli-effort'); es.textContent = '';
     es.appendChild(option('', 'Suy nghĩ: mặc định', !efforts.includes(effortRaw)));
@@ -196,7 +198,7 @@
     const box = $('cli-log');
     stick(box, () => {
       box.textContent = '';
-      if (!st || !st.items.length) { box.appendChild(el('div', 'empty', 'Giao việc cho Codex/Antigravity: CLI làm việc thẳng trong thư mục dự án trên máy tính.')); }
+      if (!st || !st.items.length) { box.appendChild(el('div', 'empty', 'Giao việc cho Codex/Antigravity/OpenCode: CLI làm việc thẳng trong thư mục dự án trên máy tính.')); }
       else for (const it of st.items) { const n = cliItem(it); if (n) box.appendChild(n); }
       if (st && st.status === 'running') box.appendChild(el('div', 'working', 'CLI đang làm việc…'));
     });
@@ -298,7 +300,7 @@
     const a = S.agent;
     $('new-goal-wrap').hidden = !(S.tab === 'agent' && a && a.id);
     const p = profile();
-    $('input').placeholder = S.tab === 'cli' ? (p ? `Giao việc cho ${p.kind === 'codex' ? 'Codex' : 'Antigravity'} (${p.name})…` : 'Chọn profile CLI…')
+    $('input').placeholder = S.tab === 'cli' ? (p ? `Giao việc cho ${KIND_NAME[p.kind] || 'CLI'} (${p.name})…` : 'Chọn profile CLI…')
       : (a && a.id && !$('new-goal').checked ? (a.status === 'waiting_user' ? 'Trả lời Agent…' : 'Giao thêm việc cho Agent…') : 'Mục tiêu cho Agent…');
   }
   async function send() {

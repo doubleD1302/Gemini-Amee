@@ -156,6 +156,25 @@ test('watchdog re-queues a dispatched job once, then errors; stuck waits time ou
   bridge.sweep();assert.equal(f.status,'final');
 });
 
+test('by default waiting for an answer has no time limit (user decision 2026-12-10); dispatch hand-off still recovers',()=>{
+  const bridge=new Bridge();
+  const day=24*3600e3;
+  const k=bridge.getJob(bridge.enqueue('q','p',[]).id);bridge.setJob(k,{status:'sent'});k.updatedAt=Date.now()-day;
+  const s=bridge.getJob(bridge.enqueue('q','p',[]).id);bridge.setJob(s,{status:'streaming',answer:'đang viết'});s.updatedAt=Date.now()-day;
+  bridge.sweep();
+  assert.equal(k.status,'sent','Gemini thinking for a day is still waited for');
+  assert.equal(s.status,'streaming');
+  const d=bridge.getJob(bridge.enqueue('q','p',[]).id);d.attempts++;d.dispatchedAt=Date.now()-day;bridge.setJob(d,{status:'dispatched'});
+  bridge.sweep();
+  assert.equal(d.status,'queued','a tab that took the job but never answered is still re-queued');
+});
+
+test('extension waits without a time limit: no silent give-up, no automatic stall stop',()=>{
+  const src=fs.readFileSync(path.join(__dirname,'..','extension','content.js'),'utf8');
+  assert.match(src,/giveUpNoText: Infinity/);
+  assert.match(src,/stallNoProgress: Infinity/);
+});
+
 test('requeue and manual completion go through the same job events',()=>{
   const bridge=new Bridge();const seen=[];bridge.on('job',j=>seen.push(j.status));
   const j=bridge.enqueue('q','old',[]);
@@ -166,6 +185,40 @@ test('requeue and manual completion go through the same job events',()=>{
   assert.equal(bridge.completeManually(j.id,'again'),false);
   assert.deepEqual(seen.slice(-1),['final']);
   assert.throws(()=>bridge.completeManually('nope','x'),/not found/);
+});
+
+test('a .txt delivery plan reaches the extension, never the job events, and the reported delivery is cleaned',async()=>{
+  const {bridge,call}=await harness();
+  const events=[];bridge.on('job',j=>events.push(j));
+  try{
+    const fileText='SECRET-PROJECT-DATA '.repeat(500);
+    const job=bridge.enqueue('q','FULL PROMPT',[],{fileDelivery:{prompt:'short prompt',file:{name:'../evil.exe',text:fileText}}});
+    assert.ok(events.every(e=>e.fileDelivery===undefined&&!JSON.stringify(e).includes('SECRET-PROJECT-DATA')));
+    assert.equal(events.at(-1).deliveryPlanned,'file');assert.equal(events.at(-1).fileChars,fileText.length);
+    const next=await call('/v1/next');
+    assert.equal(next.data.job.prompt,'FULL PROMPT');   // extension cũ vẫn gửi đủ
+    assert.deepEqual(next.data.job.fileDelivery,{prompt:'short prompt',file:{name:'amee-context.txt',text:fileText}});
+    const lease=next.data.job.lease;
+    await call('/v1/result','POST',{id:job.id,lease,status:'claim',text:''});
+    await call('/v1/result','POST',{id:job.id,lease,status:'sent',text:'',delivery:'<b>'});
+    assert.equal(bridge.getJob(job.id).delivery,'');
+    await call('/v1/result','POST',{id:job.id,lease,status:'final',text:'ok',delivery:'inline_fallback'});
+    assert.equal(bridge.getJob(job.id).delivery,'inline_fallback');
+    // Không có kế hoạch hợp lệ ⇒ không có trường fileDelivery; requeue thay kế hoạch và xoá cách gửi cũ.
+    const plain=bridge.enqueue('q','p',[],{fileDelivery:{prompt:'',file:{text:'x'}}});
+    assert.equal(bridge.getJob(plain.id).fileDelivery,null);
+    assert.equal('fileDelivery' in (await call('/v1/next')).data.job,false);
+    bridge.requeue(plain.id,{prompt:'p2',newChat:true,fileDelivery:{prompt:'s',file:{text:'data'}}});
+    assert.equal(bridge.getJob(plain.id).fileDelivery.file.text,'data');
+    bridge.requeue(plain.id,{prompt:'p3',newChat:true});
+    assert.equal(bridge.getJob(plain.id).fileDelivery,null);
+    bridge.cancel(plain.id);
+    // Lượt treo: extension báo lỗi 'stalled' qua luồng error sẵn có.
+    const s=bridge.enqueue('q','p',[]);const n=await call('/v1/next');
+    await call('/v1/result','POST',{id:s.id,lease:n.data.job.lease,status:'claim',text:''});
+    await call('/v1/result','POST',{id:s.id,lease:n.data.job.lease,status:'error',text:'treo',code:'stalled'});
+    assert.equal(bridge.getJob(s.id).status,'error');assert.equal(bridge.getJob(s.id).code,'stalled');
+  }finally{await bridge.stop();}
 });
 
 test('browser file writes are only PROPOSALS delegated to Studio, never written directly',async()=>{

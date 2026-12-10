@@ -13,7 +13,7 @@ import {
 import type {
   AgentState,
   CliSessionState,
-  BridgeConnection, ChatMessage, ChatSession, GeminiModelState,
+  BridgeConnection, FolderStats, ChatMessage, ChatSession, GeminiModelState,
   GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
 import type { AssistantSuggestion, AssistantWelcome, LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
@@ -25,6 +25,7 @@ import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
 import { AgentPanel } from './components/AgentPanel';
 import './components/AgentPanel.css';
 import { ComposerModelPicker } from './components/ComposerModelPicker';
+import { SelectorRepair } from './components/SelectorRepair';
 import { GeminiUsageCard } from './components/GeminiUsageCard';
 import { AmeeLogo } from './components/AmeeLogo';
 import { ThinkingSteps, SuggestionChips } from './components/ResponseExtras';
@@ -54,7 +55,7 @@ import {
   formatRelativeTime,
   formatDuration
 } from './utils/historyStorage';
-import { applyMention, extractMentions, findMentionAt, rankMentionFiles, removeMention, type MentionQuery } from './utils/mentions';
+import { applyMention, mentionChoices, extractMentions, findMentionAt, rankMentionFiles, removeMention, type MentionQuery } from './utils/mentions';
 
 type Message = ChatMessage;
 type InspectorTab = 'preview' | 'agent' | 'bridge' | 'settings';
@@ -226,7 +227,7 @@ function MainApp() {
     return () => { alive = false; off?.(); };
   }, [projectLibrary.projects]);
   const [projectManager, setProjectManager] = useState<{ id?: string } | null>(null);
-  const [projectDock, setProjectDock] = useState<{ tab: 'rules' | 'terminal'; revision: number } | null>(null);
+  const [projectDock, setProjectDock] = useState<{ tab: 'rules' | 'terminal' | 'changes'; revision: number } | null>(null);
   const projectTransition = useRef(false);
   const workspaceRootRef = useRef<string | undefined>(undefined);
   const [connection, setConnection] = useState<BridgeConnection>({ url: 'http://127.0.0.1:47821', connected: false });
@@ -282,7 +283,7 @@ function MainApp() {
   composerFilesRef.current = composerFiles;
   const planAutoOpenedRef = useRef('');
   const [agentCtx, setAgentCtx] = useState<{ context: AgentState['context']; status: AgentState['status'] } | null>(null);
-  // Phiên CLI (Codex / Antigravity) chạy thẳng trong thư mục project; danh sách id phiên nhớ trong localStorage.
+  // Phiên CLI (Codex / Antigravity / OpenCode) chạy thẳng trong thư mục project; danh sách id phiên nhớ trong localStorage.
   const [cliMode, setCliModeState] = useState<boolean>(() => readBoolPref('gps.cliMode', false));
   const [cliIds, setCliIds] = useState<string[]>(() => {
     try { const v = JSON.parse(window.localStorage.getItem('gps.cliSessions') || '[]'); return Array.isArray(v) && v.length ? v.filter((x: unknown) => typeof x === 'string' && /^cli\d{1,3}$/.test(x)).slice(0, 8) : ['cli1']; } catch { return ['cli1']; }
@@ -728,6 +729,8 @@ function MainApp() {
                 thoughts: job.thoughts && job.thoughts.length ? job.thoughts : m.thoughts,
                 thinkingMs: job.thinkingMs || m.thinkingMs,
                 suggestions: job.suggestions || m.suggestions,
+                delivery: job.delivery || m.delivery,
+                fileChars: job.fileChars || m.fileChars,
                 text: (job.status === 'final' || job.status === 'streaming' || job.status === 'error')
                   ? (job.answer || (job.files && job.files.length ? '' : statusText(job.status)))
                   : job.status === 'cancelled'
@@ -996,7 +999,7 @@ function MainApp() {
     }, active);
   }, [confirm, projectLibrary, adoptWorkspace, runProjectTransition]);
 
-  const openProjectDock = useCallback((tab: 'rules' | 'terminal') => {
+  const openProjectDock = useCallback((tab: 'rules' | 'terminal' | 'changes') => {
     setProjectManager(null);
     setProjectDock(current => ({ tab, revision: (current?.revision ?? 0) + 1 }));
     openInspectorTab('agent');
@@ -1275,7 +1278,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     } finally {
       setBusy(false);
     }
-  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles]);
+  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, geminiTool, personalIntel, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles]);
 
   const handleCancelChatJob = useCallback(async (jobId?: string) => {
     const id = jobId || inFlightChatMsg?.jobId;
@@ -1290,12 +1293,30 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   }, [inFlightChatMsg?.jobId, updateActiveSessionMessages, inform]);
 
   // ---- @file: gợi ý file khi gõ '@' trong khung nhập ----
-  const filePaths = useMemo(() => files.map(f => f.path), [files]);
+  const filePaths = useMemo(() => mentionChoices(files.map(f => f.path)), [files]);
   const mentionResults = useMemo(
     () => (mention ? rankMentionFiles(filePaths, mention.query, 8) : []),
     [mention, filePaths]
   );
   const pinnedMentions = useMemo(() => extractMentions(question, filePaths), [question, filePaths]);
+
+  const [folderPreview, setFolderPreview] = useState<FolderStats | null>(null);
+  const hasFolderPin = pinnedMentions.some(p => p.endsWith('/'));
+  const sendsSource = agentMode || !geminiTool || !MEDIA_TOOLS.has(geminiTool) || !connection.connected;
+  useEffect(() => {
+    setFolderPreview(null);
+    if (!hasFolderPin || !sendsSource || !workspace || !window.studio.folderPreview) return;
+    let current = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const base = editingFromId ? messages.slice(0, messages.findIndex(m => m.id === editingFromId)) : messages;
+        const text = agentMode ? question : getPromptWithMode(question, analysisMode, selectedModel, connection.connected);
+        const stats = await window.studio.folderPreview!(text, activeFile, buildPriorChatContext(base).length > 0, activeSession?.id, agentMode ? activeAgentId : undefined);
+        if (current) setFolderPreview(stats);
+      } catch { /* A project or Agent slot may have just closed. */ }
+    }, 350);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [question, hasFolderPin, sendsSource, workspace, agentMode, activeAgentId, activeSession?.id, activeFile, messages, editingFromId, analysisMode, selectedModel, connection.connected, buildPriorChatContext, getPromptWithMode]);
 
   const refreshMention = useCallback((text: string, caret: number) => {
     const m = findMentionAt(text, caret);
@@ -2041,7 +2062,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   className="session-new"
                   disabled={!workspace}
                   onClick={() => setCliMode(true)}
-                  title={t("Vibe coding bằng Codex CLI / Antigravity CLI chạy thẳng trong thư mục dự án")}
+                  title={t("Vibe coding bằng Codex CLI / Antigravity CLI / OpenCode CLI chạy thẳng trong thư mục dự án")}
                 >
                   <TerminalSquare size={15} /> <span>{t("Vibe bằng CLI")}</span>
                 </button>
@@ -2124,7 +2145,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       <button type="button" className="session-item-main" onClick={() => { setActiveCliId(id); setCliMode(true); }} title={firstUser || t("Phiên CLI")}>
                         <span className={`session-dot ${st?.status || 'idle'}`}>{busyC ? <LoaderCircle size={11} className="spin" /> : <TerminalSquare size={12} />}</span>
                         <span className="session-item-title">{firstUser ? firstUser.slice(0, 80) : t('Phiên CLI {number}', { number: i + 1 })}</span>
-                        {st?.kind && <span className="session-item-time">{st.kind === 'codex' ? 'codex' : 'agy'}</span>}
+                        {st?.kind && <span className="session-item-time">{st.kind}</span>}
                       </button>
                       {cliIds.length > 1 && (
                         <button
@@ -2390,6 +2411,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   workspaceOpen={!!workspace}
                   onToast={inform}
                   onFilesChanged={refreshWorkspace}
+                  onReviewCheckpoints={() => openProjectDock('changes')}
                   onOpenFileInStudio={(rel: string, line?: number) => void openFileAtLine(rel, line)}
                   onDelegateToCli={p => { delegateToCli(p); inform(t("Đã chuyển kế hoạch sang khung CLI — bấm Gửi để thực thi.")); }}
                 />
@@ -2421,7 +2443,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <span className="wp-dot" />
                     <span>{connected ? `${effectiveModelDisplay}${modelState.thinkingCurrent ? ` · ${modelState.thinkingCurrent}` : ''}` : t('Gemini chưa kết nối')}</span>
                   </button>
-                  <button type="button" className="wp-chip" disabled={!workspace} onClick={() => setCliMode(true)} title={t("Codex / Antigravity chạy thẳng trong thư mục dự án")}>
+                  <button type="button" className="wp-chip" disabled={!workspace} onClick={() => setCliMode(true)} title={t("Codex / Antigravity / OpenCode chạy thẳng trong thư mục dự án")}>
                     <TerminalSquare size={13} />
                     <span>{t("Mở phiên CLI")}</span>
                   </button>
@@ -2488,6 +2510,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             <Timer size={11} /> {formatDuration(msg.durationMs)}
                           </span>
                         )}
+                        {msg.role === 'assistant' && (msg.delivery === 'file' || msg.delivery === 'inline_fallback') && (
+                          <span
+                            className="message-timing"
+                            title={msg.delivery === 'file'
+                              ? t('Prompt dài: phần dữ liệu ({count} ký tự) được gửi thành tệp đính kèm amee-context.txt, câu hỏi nằm trong ô chat.', { count: (msg.fileChars || 0).toLocaleString(getUiLanguage()) })
+                              : t('Không đính kèm được tệp ngữ cảnh vào Gemini nên Amee đã gửi thẳng toàn bộ prompt.')}
+                          >
+                            <FileText size={11} /> {msg.delivery === 'file' ? '.txt' : t('gửi thẳng')}
+                          </span>
+                        )}
                         {!isInFlightStatus(msg.status) && msg.role === 'user' && !inFlightChatMsg && (
                           <button
                             type="button"
@@ -2513,7 +2545,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                               delegateToCli(spec);
                               inform(t("Đã chuyển bản thiết kế sang khung CLI — bấm Gửi để thực thi."));
                             }}
-                            title={t("Đẩy thiết kế/kế hoạch này sang Codex hoặc Antigravity CLI để code tự động")}
+                            title={t("Đẩy thiết kế/kế hoạch này sang Codex, Antigravity hoặc OpenCode CLI để code tự động")}
                           >
                             <TerminalSquare size={11} /> {t("Thực thi bằng CLI")}
                           </button>
@@ -2651,14 +2683,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   {pinnedMentions.map(p => (
                     <div className="composer-pin-chip mention-chip" key={p} title={t('Luôn gửi kèm {path} trong ngữ cảnh', { path: p })}>
                       <AtSign size={12} />
-                      <button type="button" className="pin-file-link" onClick={() => void openFileAtLine(p)}>{p}</button>
-                      <button type="button" className="pin-remove-btn" onClick={() => unpinMention(p)} title={t("Bỏ ghim file này")}>
+                      {p.endsWith('/') ? <span><Folder size={12} /> {p}</span> :
+                        <button type="button" className="pin-file-link" onClick={() => void openFileAtLine(p)}>{p}</button>}
+                      <button type="button" className="pin-remove-btn" onClick={() => unpinMention(p)} title={t("Bỏ ghim")}>
                         <X size={12} />
                       </button>
                     </div>
                   ))}
                 </div>
               )}
+              {hasFolderPin && folderPreview && sendsSource && <small role="status">{t('Thư mục ghim · {included} file chọn · {omitted} file lược · {characters} ký tự', { ...folderPreview })}</small>}
               {(!agentMode && (activeFile || prepared)) && (
                 <div className="composer-context-strip">
                   {activeFile && (
@@ -2691,12 +2725,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               )}
 
               {mention && mentionResults.length > 0 && (
-                <div className="mention-popup" role="listbox" aria-label={t("Chọn file để ghim")}>
+                <div className="mention-popup" role="listbox" aria-label={t("Chọn file hoặc thư mục để ghim")}>
                   <div className="mention-popup-header">
-                    <AtSign size={12} /> {t("Ghim file vào ngữ cảnh")} <small>{t("↑↓ chọn · Enter/Tab ghim · Esc đóng")}</small>
+                    <AtSign size={12} /> {t("Ghim file hoặc thư mục")} <small>{t("↑↓ chọn · Enter/Tab ghim · Esc đóng")}</small>
                   </div>
                   {mentionResults.map((p, i) => {
-                    const slash = p.lastIndexOf('/');
+                    const displayPath = p.replace(/\/$/, '');
+                    const slash = displayPath.lastIndexOf('/');
                     return (
                       <button
                         type="button"
@@ -2707,7 +2742,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                         onMouseDown={e => { e.preventDefault(); pickMention(p); }}
                         onMouseEnter={() => setMentionIndex(i)}
                       >
-                        <FileCode2 size={13} />
+                        {p.endsWith('/') ? <Folder size={13} /> : <FileCode2 size={13} />}
                         <span className="mention-name">{p.slice(slash + 1)}</span>
                         {slash > 0 && <span className="mention-dir">{p.slice(0, slash)}</span>}
                       </button>
@@ -2727,7 +2762,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 note={!agentMode && !connection.connected && composerFiles.some(f => f.kind === 'image') ? t("Extension chưa kết nối: ảnh chưa gửi được.") : undefined}
               />
               {mention && mentionResults.length === 0 && (
-                <div className="mention-popup empty">{t('Không có file nào khớp “{query}”', { query: mention.query })}</div>
+                <div className="mention-popup empty">{t('Không có đường dẫn khớp “{query}”', { query: mention.query })}</div>
               )}
               <textarea
                 ref={textAreaRef}
@@ -2735,8 +2770,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   !workspace
                     ? t("Hãy mở một thư mục dự án ở góc trên bên trái để bắt đầu…")
                     : agentMode
-                    ? t('Giao việc cho Agent… (@ để ghim file)')
-                    : t('Hỏi bất cứ điều gì về dự án… (@ để ghim file)')
+                    ? t('Giao việc cho Agent… (@ để ghim file hoặc thư mục)')
+                    : t('Hỏi bất cứ điều gì về dự án… (@ để ghim file hoặc thư mục)')
                 }
                 disabled={!workspace || busy}
                 value={question}
@@ -3211,6 +3246,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 </div>
 
                 {/* Live Model Sync Control Card */}
+                <SelectorRepair connected={connected && connection.extension?.status === 'ok'} />
                 <GeminiUsageCard connected={connected} />
                 <ModelSyncCard
                   connected={connected}

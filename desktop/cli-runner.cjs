@@ -1,28 +1,35 @@
 'use strict';
 /**
- * Chạy Codex CLI / Antigravity CLI (agy) như một "backend" vibe coding thay cho Gemini Web.
+ * Chạy Codex CLI / Antigravity CLI (agy) / OpenCode CLI như một "backend" vibe coding thay cho Gemini Web.
  * CLI làm việc TRỰC TIẾP trong thư mục project với toàn quyền (thêm/sửa/xoá file, chạy lệnh) theo yêu cầu của người dùng:
  *   codex exec --json --dangerously-bypass-approvals-and-sandbox -C <root> …   (prompt qua stdin)
  *   agy -p <prompt> --output-format stream-json --dangerously-skip-permissions …  (cwd = root)
+ *   opencode run --standalone --format json --auto [-m provider/model#variant] [-s ses_…] …  (prompt qua stdin, cwd = root)
  * Không spawn qua shell: tìm file thực thi rồi spawn trực tiếp với mảng tham số.
  * Model/cấp độ suy nghĩ/tốc độ (Codex "Fast" = service_tier) và hạn mức đọc từ chính CLI / dữ liệu của profile.
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { EventEmitter } = require('node:events');
-const { envFor } = require('./cli-profiles.cjs');
+const { envFor, isSystemOpencode } = require('./cli-profiles.cjs');
 const attachmentsLib = require('./attachments.cjs');
 
 const EFFORT_RE = /^[a-z]{2,10}$/;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
-const THREAD_RE = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
+/** OpenCode: "provider/model" (model có thể chứa thêm "/", ví dụ openrouter/anthropic/claude-x). */
+const OC_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:\/-]{0,119}$/;
+const THREAD_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/;
+const KIND_NAME = Object.freeze({ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' });
+const CLI_KINDS = Object.freeze(Object.keys(KIND_NAME));
 const MAX_ITEMS = 400;
 const MAX_TEXT = 60_000;
 const MAX_TOOL_OUT = 4000;
 const MAX_PROMPT = 100_000;
 const MAX_QUEUE = 20;
-const QUOTA_ERR_RE = /\b(usage[_ ]limit|rate[_ ]limit|quota[_ ]exceeded|exceeded your current quota|insufficient_quota|too many requests|http 429|\b429\b|limit reached|out of credits|try again in \d+|exhausted.*quota|quota.*exhausted|hết hạn mức)\b/i;
+const QUOTA_ERR_RE = /\b(usage[_ -]limit|rate[_ -]limit(ed)?|quota[_ -]exceeded|exceeded your current quota|insufficient_quota|too many requests|http 429|\b429\b|limit reached|out of credits|try again in \d+|exhausted.*quota|quota.*exhausted|hết hạn mức)\b/i;
 
 function isQuotaError(text) {
   return QUOTA_ERR_RE.test(String(text || ''));
@@ -76,9 +83,42 @@ function resolveAgy(env = process.env) {
   const p = findOnPath(process.platform === 'win32' ? ['agy.exe'] : ['agy'], env);
   return p ? { exe: p, extraEnv: {} } : null;
 }
+/**
+ * OpenCode: gói npm `@opencode/cli` (v2) để sẵn opencode.exe thật trong bin/; gói cũ `opencode-ai` để exe trong gói
+ * nền tảng; script cài đặt chính thức dùng ~/.opencode/bin; scoop có shim. Shim .cmd không spawn trực tiếp được.
+ */
+function resolveOpencode(env = process.env) {
+  if (env.GPS_OPENCODE_EXE && isFile(env.GPS_OPENCODE_EXE)) return { exe: env.GPS_OPENCODE_EXE, extraEnv: {} };
+  const win = process.platform === 'win32';
+  const exeName = win ? 'opencode.exe' : 'opencode';
+  const npmRoots = [];
+  if (win && env.APPDATA) npmRoots.push(path.join(env.APPDATA, 'npm', 'node_modules'));
+  const shim = findOnPath(win ? ['opencode.cmd'] : [], env);
+  if (shim) npmRoots.push(path.join(path.dirname(shim), 'node_modules'));
+  const plat = win ? 'windows' : process.platform;
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  for (const nm of npmRoots) {
+    const cands = [path.join(nm, '@opencode', 'cli', 'bin', exeName)];
+    for (const v of ['', '-baseline']) {
+      cands.push(path.join(nm, '@opencode', 'cli', 'node_modules', '@opencode', `cli-${plat}-${arch}${v}`, 'bin', exeName));
+      cands.push(path.join(nm, 'opencode-ai', 'node_modules', `opencode-${plat}-${arch}${v}`, 'bin', exeName));
+    }
+    for (const c of cands) if (isFile(c)) return { exe: c, extraEnv: {} };
+  }
+  const home = env.USERPROFILE || env.HOME || '';
+  if (home) {
+    for (const c of [path.join(home, '.opencode', 'bin', exeName), path.join(home, 'scoop', 'apps', 'opencode', 'current', exeName)]) if (isFile(c)) return { exe: c, extraEnv: {} };
+  }
+  const p = findOnPath([exeName], env);
+  return p ? { exe: p, extraEnv: {} } : null;
+}
 function resolveExe(kind, env = process.env) {
-  const r = kind === 'codex' ? resolveCodex(env) : resolveAgy(env);
-  if (!r) throw new Error(kind === 'codex' ? 'Không tìm thấy Codex CLI (cài bằng: npm i -g @openai/codex).' : 'Không tìm thấy Antigravity CLI (agy).');
+  const r = kind === 'codex' ? resolveCodex(env) : kind === 'opencode' ? resolveOpencode(env) : resolveAgy(env);
+  if (!r) {
+    throw new Error(kind === 'codex' ? 'Không tìm thấy Codex CLI (cài bằng: npm i -g @openai/codex).'
+      : kind === 'opencode' ? 'Không tìm thấy OpenCode CLI (cài bằng: npm i -g @opencode/cli, xem opencode.ai/docs).'
+      : 'Không tìm thấy Antigravity CLI (agy).');
+  }
   return r;
 }
 
@@ -91,9 +131,9 @@ function killTree(child) {
 }
 
 /** Chạy lệnh ngắn (models/usage), trả stdout. */
-function runCapture(exe, args, env, timeoutMs = 45_000) {
+function runCapture(exe, args, env, timeoutMs = 45_000, opts = {}) {
   return new Promise((resolve, reject) => {
-    execFile(exe, args, { env, windowsHide: true, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(exe, args, { env, windowsHide: true, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, ...(opts.cwd ? { cwd: opts.cwd } : {}) }, (err, stdout, stderr) => {
       if (err && !stdout) return reject(new Error(clip(String(stderr || err.message).trim(), 300) || 'Lệnh lỗi.'));
       resolve(String(stdout || ''));
     });
@@ -275,6 +315,224 @@ function agyEventOps(ev) {
   return [];
 }
 
+/* ---------- OpenCode: model, hạn mức, sự kiện ---------- */
+/** GET /api/model của server OpenCode → danh sách model kèm variant (mức suy nghĩ). Bỏ settings (có thể chứa apiKey). */
+function parseOpencodeModels(data) {
+  const list = Array.isArray(data) ? data : (data && Array.isArray(data.data) ? data.data : []);
+  const out = [];
+  for (const m of list) {
+    if (!m || typeof m !== 'object' || m.enabled === false || m.status === 'deprecated' || m.status === 'disabled') continue;
+    if (m.type && m.type !== 'chat') continue;
+    const id = `${m.providerID || ''}/${m.id || m.modelID || ''}`;
+    if (!OC_MODEL_RE.test(id)) continue;
+    const efforts = (Array.isArray(m.variants) ? m.variants : []).map(v => (v && typeof v.id === 'string' ? v.id : '')).filter(e => EFFORT_RE.test(e));
+    const name = typeof m.name === 'string' && m.name.trim() ? m.name.trim().replace(/[\u0000-\u001f\u007f]/g, '') : '';
+    out.push(ocModelEntry(id, name, [...new Set(efforts)].slice(0, 10)));
+  }
+  out.sort((a, b) => a.id.localeCompare(b.id, 'en'));
+  return out.slice(0, MAX_OC_MODELS);
+}
+const MAX_OC_MODELS = 400;
+/** Nhãn hiển thị = đúng id "provider/model" (để chọn chính xác) + tên đẹp nếu có; group = nhà cung cấp. */
+function ocModelEntry(id, name, efforts) {
+  const slash = id.indexOf('/');
+  return { id, label: clip(name && name !== id.slice(slash + 1) ? `${id} · ${name}` : id, 120), group: id.slice(0, slash), efforts, defaultEffort: '', speed: '' };
+}
+/** Đầu ra `opencode models`: mỗi dòng "provider/model" (không có variant). */
+function parseOpencodeModelLines(text) {
+  const out = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const id = line.trim();
+    if (OC_MODEL_RE.test(id)) out.push(ocModelEntry(id, '', []));
+  }
+  return out.slice(0, MAX_OC_MODELS);
+}
+/** Gộp danh sách của server (có variant) với `opencode models` (đầy đủ id): không bỏ sót model nào. */
+function mergeOpencodeModels(fromApi, fromCli) {
+  const map = new Map();
+  for (const m of fromCli || []) map.set(m.id, m);
+  for (const m of fromApi || []) map.set(m.id, m);
+  return [...map.values()].sort((a, b) => a.id.localeCompare(b.id, 'en')).slice(0, MAX_OC_MODELS);
+}
+/** GET /api/experimental/usage/limits (chỉ gói OpenCode Go/Zen có) → cửa sổ hạn mức. */
+function parseOpencodeLimits(data) {
+  const info = data && typeof data === 'object' && 'data' in data ? data.data : data;
+  if (!info || typeof info !== 'object') return [];
+  const windows = [];
+  const ms = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? (n < 1e12 ? n * 1000 : n) : null; };
+  const go = info.go && typeof info.go === 'object' ? info.go : null;
+  if (go) {
+    for (const [key, label] of [['rolling', 'Ngắn hạn'], ['weekly', 'Tuần'], ['monthly', 'Tháng']]) {
+      const w = go[key];
+      const used = w ? pct(w.percent) : null;
+      if (used === null) continue;
+      windows.push({ group: 'OpenCode Go', label, usedPercent: w.limited ? 100 : used, resetsAt: ms(w.resetsAt) });
+    }
+  }
+  for (const b of (Array.isArray(info.budgets) ? info.budgets : []).slice(0, 6)) {
+    const limit = Number(b && b.limit), spent = Number(b && b.spent);
+    if (!(limit > 0) || !Number.isFinite(spent)) continue;
+    windows.push({ group: clip((info.workspace && info.workspace.name) || 'OpenCode Zen', 40), label: `$${spent.toFixed(2)} / $${limit.toFixed(2)}`, usedPercent: pct((spent / limit) * 100), resetsAt: ms(b.resetsAt) });
+  }
+  return windows;
+}
+/** `opencode stats --json` → tóm tắt một dòng (token + chi phí). */
+function summarizeOpencodeStats(text) {
+  let obj;
+  try { obj = JSON.parse(String(text || '').trim()); } catch { return ''; }
+  const t = obj && obj.tokens && typeof obj.tokens === 'object' ? obj.tokens : null;
+  if (!t) return '';
+  const fmt = n => (Number(n) || 0).toLocaleString('vi-VN');
+  const cost = Number(obj.cost) || 0;
+  return `${fmt(t.input)} token vào · ${fmt(t.output)} ra${Number(t.reasoning) ? ` · ${fmt(t.reasoning)} suy nghĩ` : ''}${cost ? ` · $${cost.toFixed(2)}` : ''} (${fmt(obj.prompts)} yêu cầu)`;
+}
+/** Kết quả `opencode auth list --format json` → {loggedIn, accounts:[tên integration]} (KHÔNG giữ nhãn/email). */
+function parseOpencodeAuth(text) {
+  let arr;
+  try { arr = JSON.parse(String(text || '').trim()); } catch { throw new Error('Không đọc được danh sách đăng nhập OpenCode.'); }
+  if (!Array.isArray(arr)) throw new Error('Không đọc được danh sách đăng nhập OpenCode.');
+  const accounts = [];
+  for (const x of arr) {
+    const n = x && Array.isArray(x.connections) ? x.connections.length : 0;
+    if (n > 0) accounts.push(clip(String(x.name || x.id || 'integration'), 50) + (n > 1 ? ` ×${n}` : ''));
+  }
+  return { loggedIn: accounts.length > 0, accounts };
+}
+
+/**
+ * Bật tạm một server OpenCode riêng (127.0.0.1, cổng ngẫu nhiên, mật khẩu ngẫu nhiên qua OPENCODE_SERVER_PASSWORD)
+ * với env của profile, chờ danh sách model nạp xong (ổn định), đọc thêm các đường dẫn API cần rồi tắt server.
+ * Cần vì `opencode api … --standalone` hỏi ngay khi server chưa nạp model (trả rỗng).
+ * @returns {Promise<{models: any[], extra: Record<string, any>}>}
+ */
+function opencodeServerQuery(exe, env, cwd, paths = [], { spawnImpl = spawn, timeoutMs = 30_000, pollMs = 500, minCount = () => 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    const password = crypto.randomBytes(24).toString('hex');
+    let child;
+    try {
+      child = spawnImpl(exe, ['serve', '--hostname', '127.0.0.1', '--port', '0'], { cwd, env: { ...env, OPENCODE_SERVER_PASSWORD: password }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) { reject(new Error(`Không chạy được OpenCode: ${err.message}`)); return; }
+    let settled = false, out = '', errOut = '', base = '';
+    const auth = 'Basic ' + Buffer.from(`opencode:${password}`).toString('base64');
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killTree(child);
+      if (err) reject(err); else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new Error('OpenCode không trả lời kịp (quá thời gian chờ).')), timeoutMs);
+    const get = p => new Promise((res, rej) => {
+      const req = http.get(base + p, { headers: { Authorization: auth, Accept: 'application/json' }, timeout: 8000 }, r => {
+        let body = '';
+        r.setEncoding('utf8');
+        r.on('data', d => { body += d; if (body.length > 8 * 1024 * 1024) req.destroy(new Error('Phản hồi quá lớn.')); });
+        r.on('end', () => {
+          if (r.statusCode !== 200) return rej(new Error(`OpenCode trả HTTP ${r.statusCode}.`));
+          try { res(JSON.parse(body)); } catch { rej(new Error('OpenCode trả dữ liệu không đọc được.')); }
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('Hết thời gian chờ OpenCode.')));
+      req.on('error', rej);
+    });
+    const run = async () => {
+      let prev = -1, same = 0, models = [];
+      const started = Date.now();
+      // Danh sách model nạp dần (nhà cung cấp/plugin nạp sau): chờ đến khi có model, ba lần hỏi liền nhau bằng nhau
+      // và (nếu đã biết) không ít hơn số model `opencode models` báo; quá lâu thì dùng danh sách hiện có.
+      for (;;) {
+        if (settled) return;
+        const r = await get('/api/model');
+        models = Array.isArray(r && r.data) ? r.data : [];
+        same = models.length && models.length === prev ? same + 1 : 0;
+        prev = models.length;
+        const enough = models.length >= (Number(minCount()) || 0);
+        if (same >= 2 && (enough || Date.now() - started > timeoutMs / 2)) break;
+        await new Promise(x => setTimeout(x, pollMs));
+      }
+      const extra = {};
+      for (const p of paths) { try { extra[p] = await get(p); } catch (err) { extra[p] = { error: err.message }; } }
+      finish(null, { models, extra });
+    };
+    child.stdout.on('data', d => {
+      if (base) return;
+      out = tail(out + d.toString('utf8'), 4000);
+      const m = out.match(/listening on (http:\/\/127\.0\.0\.1:\d{2,5})/);
+      if (m) { base = m[1]; run().catch(err => finish(err)); }
+    });
+    child.stderr.on('data', d => { errOut = tail(errOut + d.toString('utf8'), 2000); });
+    child.on('error', err => finish(new Error(`Không chạy được OpenCode: ${err.message}`)));
+    child.on('close', code => finish(new Error(clip(errOut.trim(), 300) || `OpenCode thoát với mã ${code}.`)));
+  });
+}
+
+const OC_FILE_TOOLS = /^(write|edit|multiedit|patch|apply_patch|delete|remove|move|rename)$/i;
+/**
+ * Bộ chuyển sự kiện `opencode run --format json` → thao tác transcript (giống codexEventOps).
+ * Có trạng thái theo lượt: cộng dồn token qua các step_finish.
+ */
+function opencodeParser() {
+  const usage = { input_tokens: 0, output_tokens: 0, reasoning_tokens: 0, cached_input_tokens: 0, cost: 0 };
+  let sawUsage = false;
+  return function opencodeEventOps(ev) {
+    if (!ev || typeof ev !== 'object') return [];
+    const ops = [];
+    if (typeof ev.sessionID === 'string') ops.push({ op: 'thread', id: ev.sessionID });
+    const part = ev.part && typeof ev.part === 'object' ? ev.part : {};
+    const key = `o:${part.id || part.partID || ''}`;
+    switch (ev.type) {
+      case 'text':
+        if (typeof part.text === 'string') ops.push({ op: 'item', key, item: { role: 'assistant', text: clip(part.text, MAX_TEXT), status: part.time && part.time.end ? 'done' : 'running' } });
+        break;
+      case 'reasoning':
+        if (typeof part.text === 'string' && part.text.trim()) ops.push({ op: 'item', key, item: { role: 'thinking', text: clip(part.text, 8000), status: part.time && part.time.end ? 'done' : 'running' } });
+        break;
+      case 'tool_use': {
+        const st = part.state && typeof part.state === 'object' ? part.state : {};
+        const input = st.input && typeof st.input === 'object' ? st.input : {};
+        const tool = String(part.tool || 'tool');
+        const status = st.status === 'completed' ? 'done' : st.status === 'error' ? 'failed' : 'running';
+        const target = input.path || input.filePath || input.file_path || input.command || input.pattern || input.url || input.query || input.description || '';
+        const output = typeof st.output === 'string' ? st.output : typeof st.error === 'string' ? st.error : '';
+        const tkey = `o:${part.id || part.partID || ''}`;
+        if (/^todo(write)?$/i.test(tool) && Array.isArray(input.todos)) {
+          const items = input.todos.slice(0, 30).map(x => ({ text: clip(x && (x.content || x.text), 200), done: !!x && (x.status === 'completed' || x.completed === true) }));
+          ops.push({ op: 'item', key: 'o:todo', item: { role: 'plan', items, status: 'done' } });
+        } else if (OC_FILE_TOOLS.test(tool) && (input.path || input.filePath || input.file_path)) {
+          const p = String(input.path || input.filePath || input.file_path);
+          const kind = /delete|remove/i.test(tool) ? 'delete' : /^write$/i.test(tool) && /created/i.test(output) ? 'add' : 'update';
+          ops.push({ op: 'item', key: tkey, item: { role: 'file', title: clip(p, 300), changes: [{ path: clip(p, 300), kind }], status } });
+        } else {
+          const title = /^(bash|shell)$/i.test(tool) ? String(input.command || tool) : `${tool}${target ? ' · ' + target : ''}`;
+          ops.push({ op: 'item', key: tkey, item: { role: 'tool', title: clip(title, 400), detail: tail(output, MAX_TOOL_OUT), status } });
+        }
+        break;
+      }
+      case 'step_finish': {
+        const t = part.tokens && typeof part.tokens === 'object' ? part.tokens : null;
+        if (t) {
+          sawUsage = true;
+          usage.input_tokens += Number(t.input) || 0;
+          usage.output_tokens += Number(t.output) || 0;
+          usage.reasoning_tokens += Number(t.reasoning) || 0;
+          usage.cached_input_tokens += Number(t.cache && t.cache.read) || 0;
+        }
+        usage.cost += Number(part.cost) || 0;
+        if (sawUsage) ops.push({ op: 'usage', usage: { ...usage } });
+        break;
+      }
+      case 'error': {
+        const e = ev.error && typeof ev.error === 'object' ? ev.error : {};
+        const msg = String(e.message || (e.data && e.data.message) || ev.message || 'Lỗi OpenCode.');
+        ops.push({ op: 'error', message: clip(e.type && !msg.includes(e.type) ? `${msg} (${e.type})` : msg, 1000) });
+        break;
+      }
+      default: break;
+    }
+    return ops;
+  };
+}
+
 /* ---------- phiên chạy ---------- */
 function cliHistoryId(saved, slot) {
   return saved.historyId || require('node:crypto').createHash('sha256').update(JSON.stringify([saved.root, slot, saved.thread, saved.goal])).digest('hex');
@@ -317,7 +575,7 @@ class CliSession extends EventEmitter {
     this.state.title = saved.title || saved.goal || '';
     this.state.queue = saved.queue.filter(q => q && typeof q.id === 'string' && typeof q.text === 'string' && q.text.length <= MAX_PROMPT && q.opts && typeof q.opts.profileId === 'string').slice(0, MAX_QUEUE)
       .map(q => ({ id: q.id, text: q.text, createdAt: Number(q.createdAt) || 0, opts: { profileId: q.opts.profileId, model: q.opts.model, effort: q.opts.effort, speed: q.opts.speed === true } }));
-    Object.assign(this.state, { root, thread: THREAD_RE.test(saved.thread) ? saved.thread : '', profileId: String(saved.profileId || ''), kind: ['codex','agy'].includes(saved.kind) ? saved.kind : '', status: saved.running ? 'cancelled' : 'idle' });
+    Object.assign(this.state, { root, thread: THREAD_RE.test(saved.thread) ? saved.thread : '', profileId: String(saved.profileId || ''), kind: CLI_KINDS.includes(saved.kind) ? saved.kind : '', status: saved.running ? 'cancelled' : 'idle' });
     if (Array.isArray(saved.items)) this.state.items = saved.items.slice(-MAX_ITEMS).filter(item => item && typeof item.id === 'string' && typeof item.role === 'string');
     else if (saved.goal) this._push({ role: 'user', text: String(saved.goal).slice(0, MAX_PROMPT), status: 'done' });
     if (!saved.running && ['done','error','cancelled'].includes(saved.status)) this.state.status = saved.status;
@@ -395,8 +653,10 @@ class CliSession extends EventEmitter {
     const root = this.getRoot();
     if (!root) throw new Error('Chưa mở thư mục project.');
     const profile = this.profiles.get(String(opts.profileId || ''));
-    const model = opts.model && MODEL_RE.test(String(opts.model)) ? String(opts.model) : '';
-    const effort = opts.effort && EFFORT_RE.test(String(opts.effort)) ? String(opts.effort) : '';
+    const modelRe = profile.kind === 'opencode' ? OC_MODEL_RE : MODEL_RE;
+    const model = opts.model && modelRe.test(String(opts.model)) ? String(opts.model) : '';
+    // OpenCode chỉ nhận variant kèm model (provider/model#variant).
+    const effort = opts.effort && EFFORT_RE.test(String(opts.effort)) && (profile.kind !== 'opencode' || model) ? String(opts.effort) : '';
     const speed = opts.speed === true;
     const st = this.state;
     this._activeRequest = opts._failoverState || {
@@ -422,6 +682,15 @@ class CliSession extends EventEmitter {
       for (const f of saved) if (f.kind === 'image') flags.push('-i', f.path);
       args = resume ? ['exec', 'resume', ...flags, resume, '-'] : ['exec', ...flags, '-C', root, '-'];
       stdinText = text + attachmentsLib.renderTextSection(files);
+    } else if (profile.kind === 'opencode') {
+      // --standalone: server riêng trong tiến trình này (env của profile áp dụng đúng; Dừng = giết luôn server, không để
+      // lượt chạy tiếp tục trong service nền). --auto: tự duyệt quyền chưa bị cấm (toàn quyền như Codex/agy).
+      args = ['run', '--standalone', '--format', 'json', '--auto', '--thinking'];
+      if (model) args.push('-m', effort ? `${model}#${effort}` : model);
+      if (resume) args.push('-s', resume);
+      // Ảnh: cờ -f của OpenCode; tệp văn bản: nhúng vào prompt (rào + nhãn dữ liệu không tin cậy).
+      for (const f of saved) if (f.kind === 'image') args.push('-f', f.path);
+      stdinText = text + attachmentsLib.renderTextSection(files);
     } else {
       if (text.length > 30_000) { this._cleanupTurn(); throw new Error('Yêu cầu quá dài cho Antigravity CLI (tối đa 30.000 ký tự).'); }
       // agy không có cờ ảnh: lưu tệp vào thư mục tạm, cho agy quyền đọc thư mục đó (--add-dir) và nêu đường dẫn trong prompt.
@@ -438,7 +707,7 @@ class CliSession extends EventEmitter {
     this._keys = new Map();
     this._sawDone = false;
     if (!opts._failoverState) {
-      this._push({ role: 'user', text: clip(text, MAX_TEXT), status: 'done', ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}), meta: `${profile.kind === 'codex' ? 'Codex' : 'Antigravity'} · ${profile.name}${model ? ' · ' + model : ''}${effort ? ' · ' + effort : ''}${st.speed ? ' · Fast' : ''}${resume ? ' · tiếp tục' : ''}` });
+      this._push({ role: 'user', text: clip(text, MAX_TEXT), status: 'done', ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}), meta: `${KIND_NAME[profile.kind] || profile.kind} · ${profile.name}${model ? ' · ' + model : ''}${effort ? ' · ' + effort : ''}${st.speed ? ' · Fast' : ''}${resume ? ' · tiếp tục' : ''}` });
     }
     this._emit(true);
 
@@ -450,7 +719,7 @@ class CliSession extends EventEmitter {
       throw err;
     }
     this.child = child;
-    const parse = profile.kind === 'codex' ? codexEventOps : agyEventOps;
+    const parse = profile.kind === 'codex' ? codexEventOps : profile.kind === 'opencode' ? opencodeParser() : agyEventOps;
     let buf = '', errBuf = '';
     child.stdout.on('data', d => {
       buf += d.toString('utf8');
@@ -471,7 +740,8 @@ class CliSession extends EventEmitter {
       if (this.child !== child) return;
       if (this._cancelled) return this._finish('cancelled', '');
       if (code === 0 || this._sawDone) return this._finish(this.state.error && !this._sawDone ? 'error' : 'done', '');
-      const msg = (errBuf.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^Reading additional input/i.test(l)).slice(-6).join('\n')) || `CLI thoát với mã ${code}.`;
+      // Lỗi đã được CLI báo qua luồng JSON (state.error) thì không thêm dòng "thoát với mã" trùng lặp.
+      const msg = (errBuf.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^Reading additional input/i.test(l)).slice(-6).join('\n')) || (this.state.error ? '' : `CLI thoát với mã ${code}.`);
       this._finish('error', msg);
     });
     if (stdinText !== null) { child.stdin.on('error', () => {}); child.stdin.end(stdinText); } else { try { child.stdin.end(); } catch { /* ignore */ } }
@@ -614,8 +884,10 @@ class CliSession extends EventEmitter {
 
 /* ---------- dịch vụ: model, hạn mức, đăng nhập ---------- */
 class CliService {
-  constructor({ profiles, getRoot, env = process.env, spawnImpl, runCaptureImpl, attachDir = '', sessionDir = '', onSave }) {
+  constructor({ profiles, getRoot, env = process.env, spawnImpl, runCaptureImpl, opencodeQueryImpl, attachDir = '', sessionDir = '', onSave }) {
     this.onSave = onSave;
+    this.opencodeQuery = opencodeQueryImpl || ((exe, env2, cwd, paths, o = {}) => opencodeServerQuery(exe, env2, cwd, paths, { spawnImpl: this.spawnImpl, ...o }));
+    this._authPending = new Map();
     this.profiles = profiles;
     this.attachDir = attachDir;
     this.sessionDir = sessionDir;
@@ -661,6 +933,32 @@ class CliService {
         if (list.length) break;
       }
       value = { models: list, efforts: [], note: list.length ? '' : 'Chưa có danh sách model: đăng nhập và chạy Codex một lần để CLI tải danh sách.' };
+    } else if (p.kind === 'opencode') {
+      const { exe, extraEnv } = resolveExe('opencode', this.env);
+      const env = { ...envFor(p, this.env), ...extraEnv };
+      const cwd = this._opencodeCwd(p);
+      // Hai nguồn song song: `opencode models` (đầy đủ id) + server tạm (tên, variant = mức suy nghĩ, model mặc định).
+      let cliCount = 0;
+      const DEFAULT = '/api/model/default';
+      const [cliRes, apiRes] = await Promise.allSettled([
+        this.runCapture(exe, ['models', '--standalone'], env, 60_000, { cwd }).then(out => { const l = parseOpencodeModelLines(out); cliCount = l.length; return l; }),
+        this.opencodeQuery(exe, env, cwd, [DEFAULT], { minCount: () => cliCount })
+      ]);
+      const fromCli = cliRes.status === 'fulfilled' ? cliRes.value : [];
+      const fromApi = apiRes.status === 'fulfilled' ? parseOpencodeModels(apiRes.value.models) : [];
+      if (!fromCli.length && !fromApi.length) {
+        const why = [cliRes, apiRes].map(r => (r.status === 'rejected' ? r.reason && r.reason.message : '')).filter(Boolean).join(' · ');
+        throw new Error(`Không đọc được danh sách model của OpenCode${why ? `: ${clip(why, 200)}` : '.'}`);
+      }
+      const list = mergeOpencodeModels(fromApi, fromCli);
+      const def = apiRes.status === 'fulfilled' ? apiRes.value.extra && apiRes.value.extra[DEFAULT] : null;
+      const d = def && def.data && typeof def.data === 'object' ? def.data : null;
+      const defaultModel = d && OC_MODEL_RE.test(`${d.providerID}/${d.id || d.modelID}`) ? `${d.providerID}/${d.id || d.modelID}` : '';
+      this.refreshAuth(p.id, { force: refresh }).catch(() => {});
+      value = {
+        models: list, efforts: [], defaultModel,
+        note: apiRes.status === 'rejected' ? `Không đọc được mức suy nghĩ của từng model (${clip(apiRes.reason && apiRes.reason.message, 120)}).` : (list.length ? '' : 'OpenCode không trả về model nào.')
+      };
     } else {
       const { exe, extraEnv } = resolveExe('agy', this.env);
       const out = await this.runCapture(exe, ['models'], { ...envFor(p, this.env), ...extraEnv });
@@ -679,6 +977,21 @@ class CliService {
     if (p.kind === 'codex') {
       const r = newestRollout(p.home);
       value = r ? { windows: r.windows, at: r.at, source: 'Lượt chạy Codex gần nhất của profile' } : { windows: [], at: null, note: 'Chưa có dữ liệu hạn mức: chạy một lượt Codex với profile này để cập nhật.' };
+    } else if (p.kind === 'opencode') {
+      const { exe, extraEnv } = resolveExe('opencode', this.env);
+      const env = { ...envFor(p, this.env), ...extraEnv };
+      const cwd = this._opencodeCwd(p);
+      const LIMITS = '/api/experimental/usage/limits';
+      const [limits, stats] = await Promise.all([
+        this.opencodeQuery(exe, env, cwd, [LIMITS]).then(r => r.extra[LIMITS]).catch(() => null),
+        this.runCapture(exe, ['stats', '--json', '--days', '0', '--standalone'], env, 60_000, { cwd }).catch(() => '')
+      ]);
+      const windows = limits && !limits.error ? parseOpencodeLimits(limits) : [];
+      const today = summarizeOpencodeStats(stats);
+      value = {
+        windows, at: Date.now(), source: 'OpenCode', today,
+        note: windows.length ? '' : `OpenCode không cung cấp hạn mức cho tài khoản của profile này (chỉ gói OpenCode Go/Zen có).${today ? ` Hôm nay: ${today}.` : ''}`
+      };
     } else {
       const { exe, extraEnv } = resolveExe('agy', this.env);
       const out = await this.runCapture(exe, ['usage', '--json'], { ...envFor(p, this.env), ...extraEnv });
@@ -689,30 +1002,70 @@ class CliService {
   }
   invalidateQuota(profileId) { this._quotaCache.delete(profileId); }
 
+  /** Thư mục làm việc khi hỏi OpenCode (cấu hình theo dự án có thể thêm nhà cung cấp/model). */
+  _opencodeCwd(p) {
+    const root = this.getRoot && this.getRoot();
+    if (root) return root;
+    return isSystemOpencode(p) ? path.dirname(p.home) : p.home;
+  }
+
+  /**
+   * Trạng thái đăng nhập OpenCode từ `opencode auth list --format json` (chỉ tên integration + số tài khoản),
+   * ghi vào CliProfileStore để describe()/tự đảo profile dùng. Không có id ⇒ mọi profile OpenCode.
+   */
+  async refreshAuth(profileId, { force = false, maxAgeMs = 60_000 } = {}) {
+    const targets = profileId ? [this.profiles.get(profileId)] : this.profiles.profiles.filter(p => p.kind === 'opencode');
+    await Promise.all(targets.filter(p => p.kind === 'opencode').map(p => {
+      if (!force && this.profiles.authAge(p.id) < maxAgeMs) return null;
+      if (this._authPending.has(p.id)) return this._authPending.get(p.id);
+      const job = (async () => {
+        try {
+          if (!isSystemOpencode(p) && !fs.existsSync(p.home)) { this.profiles.setAuth(p.id, { loggedIn: false, accounts: [] }); return; }
+          const { exe, extraEnv } = resolveExe('opencode', this.env);
+          const out = await this.runCapture(exe, ['auth', 'list', '--format', 'json', '--standalone'], { ...envFor(p, this.env), ...extraEnv }, 30_000, { cwd: this._opencodeCwd(p) });
+          this.profiles.setAuth(p.id, parseOpencodeAuth(out));
+        } catch { /* chưa cài / lỗi: giữ kiểm tra theo file */ }
+        finally { this._authPending.delete(p.id); }
+      })();
+      this._authPending.set(p.id, job);
+      return job;
+    }));
+  }
+
   /**
    * Mở cửa sổ console riêng để người dùng tự đăng nhập profile (codex login / agy tương tác).
    * Ứng dụng không thấy và không lưu thông tin đăng nhập.
    */
   login(profileId) {
     const p = this.profiles.get(profileId);
-    fs.mkdirSync(p.home, { recursive: true });
+    const system = isSystemOpencode(p);
+    if (!system) fs.mkdirSync(p.home, { recursive: true });
     const { exe, extraEnv } = resolveExe(p.kind, this.env);
     const env = { ...envFor(p, this.env), ...extraEnv };
     if (process.platform !== 'win32') throw new Error('Mở cửa sổ đăng nhập hiện chỉ hỗ trợ Windows. Hãy chạy CLI với biến môi trường của profile trong terminal.');
     if (/["%&|<>^\r\n]/.test(exe)) throw new Error('Đường dẫn CLI có ký tự không an toàn.');
-    const title = `GPS ${p.kind === 'codex' ? 'Codex' : 'Antigravity'} ${p.name}`;
-    const inner = p.kind === 'codex' ? `"${exe}" login` : `"${exe}"`;
+    const title = `GPS ${KIND_NAME[p.kind] || p.kind} ${p.name}`;
+    // OpenCode: --standalone để đăng nhập ghi vào dữ liệu của profile (không qua service nền của profile khác).
+    const inner = p.kind === 'codex' ? `"${exe}" login` : p.kind === 'opencode' ? `"${exe}" auth login --standalone` : `"${exe}"`;
     const cmdline = `/d /c start "${title}" cmd /k "${inner}"`;
-    const child = this.spawnImpl('cmd.exe', [cmdline], { env, detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true, cwd: p.home });
+    const child = this.spawnImpl('cmd.exe', [cmdline], { env, detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true, cwd: system ? path.dirname(p.home) : p.home });
     if (child && typeof child.unref === 'function') child.unref();
     this._modelCache.delete(p.id);
     this._quotaCache.delete(p.id);
-    return { ok: true, hint: p.kind === 'codex' ? 'Làm theo hướng dẫn trong cửa sổ vừa mở (trình duyệt sẽ mở trang đăng nhập OpenAI). Xong thì bấm Làm mới.' : 'Trong cửa sổ vừa mở, làm theo hướng dẫn đăng nhập Google của Antigravity, sau đó gõ /exit và bấm Làm mới.' };
+    if (p.kind === 'opencode') this.profiles.setAuth(p.id, null);
+    return {
+      ok: true,
+      hint: p.kind === 'codex' ? 'Làm theo hướng dẫn trong cửa sổ vừa mở (trình duyệt sẽ mở trang đăng nhập OpenAI). Xong thì bấm Làm mới.'
+        : p.kind === 'opencode' ? 'Trong cửa sổ vừa mở, chọn nhà cung cấp (OpenCode Zen/Go, Google, OpenAI…) và làm theo hướng dẫn đăng nhập; xong thì bấm Làm mới. Các model miễn phí của OpenCode chạy được cả khi chưa đăng nhập.'
+        : 'Trong cửa sổ vừa mở, làm theo hướng dẫn đăng nhập Google của Antigravity, sau đó gõ /exit và bấm Làm mới.'
+    };
   }
 }
 
 module.exports = {
   cliHistoryId,
   CliSession, CliService, codexEventOps, agyEventOps, parseCodexModels, parseAgyModels, parseAgyUsage, parseCodexRateLimits,
-  lastRateLimits, newestRollout, resolveCodex, resolveAgy, windowLabel, AGY_EFFORTS, isQuotaError
+  lastRateLimits, newestRollout, resolveCodex, resolveAgy, resolveOpencode, windowLabel, AGY_EFFORTS, isQuotaError,
+  opencodeParser, parseOpencodeModels, parseOpencodeModelLines, mergeOpencodeModels, parseOpencodeLimits, summarizeOpencodeStats, parseOpencodeAuth,
+  opencodeServerQuery, KIND_NAME
 };

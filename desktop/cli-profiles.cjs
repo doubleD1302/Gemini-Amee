@@ -1,25 +1,44 @@
 'use strict';
 /**
- * Hồ sơ (profile) cho Codex CLI và Antigravity CLI (agy). Mỗi profile = MỘT thư mục riêng trong thư mục người dùng,
- * đăng nhập một tài khoản riêng:
- *   - codex: CODEX_HOME=~/.codex-<tên>   (auth.json, config.toml, models_cache.json, sessions/…)
- *   - agy:   USERPROFILE/HOME/APPDATA/LOCALAPPDATA trỏ vào ~/.agy-<tên>   (agy lưu đăng nhập dưới AppData của "người dùng" đó)
+ * Hồ sơ (profile) cho Codex CLI, Antigravity CLI (agy) và OpenCode CLI. Mỗi profile = MỘT thư mục riêng trong thư mục
+ * người dùng, đăng nhập một tài khoản riêng:
+ *   - codex:    CODEX_HOME=~/.codex-<tên>   (auth.json, config.toml, models_cache.json, sessions/…)
+ *   - agy:      USERPROFILE/HOME/APPDATA/LOCALAPPDATA trỏ vào ~/.agy-<tên>   (agy lưu đăng nhập dưới AppData của "người dùng" đó)
+ *   - opencode: XDG_DATA_HOME/XDG_CONFIG_HOME/XDG_STATE_HOME/XDG_CACHE_HOME trỏ vào ~/.opencode-<tên>/{.local/share,.config,…}
+ *               (OpenCode v2 lưu đăng nhập trong opencode.db của thư mục dữ liệu). Profile đặc biệt "default" (thư mục
+ *               ~/.opencode) KHÔNG đổi biến nào ⇒ dùng đúng cấu hình/đăng nhập OpenCode sẵn có của máy.
  * Danh sách profile lưu ở userData (NGOÀI project). Ứng dụng KHÔNG BAO GIỜ đọc nội dung file đăng nhập
- * (auth.json, credential…): chỉ kiểm tra file có tồn tại hay không.
+ * (auth.json, credential, opencode.db…): chỉ kiểm tra file có tồn tại hay không; với OpenCode, trạng thái đăng nhập
+ * lấy từ `opencode auth list` (CHỈ giữ tên integration + số tài khoản, không giữ nhãn/bí mật) do CliService ghi vào.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-const KINDS = Object.freeze(['codex', 'agy']);
+const KINDS = Object.freeze(['codex', 'agy', 'opencode']);
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const DEFAULT_CODEX = Object.freeze(['default']);
 const DEFAULT_AGY_COUNT = 3;
 const MAX_PROFILES = 40;
-const LABEL = { codex: 'Codex CLI', agy: 'Antigravity CLI' };
+const LABEL = { codex: 'Codex CLI', agy: 'Antigravity CLI', opencode: 'OpenCode CLI' };
+/** Tên profile OpenCode dùng cấu hình sẵn có của máy (thư mục ~/.opencode, không đổi biến XDG). */
+const OPENCODE_SYSTEM = 'default';
+const OPENCODE_SYSTEM_DIR = '.opencode';
 
 function dirFor(kind, name, home) {
-  return path.join(home, kind === 'codex' ? `.codex-${name}` : `.agy-${name}`);
+  return path.join(home, `.${kind}-${name}`);
+}
+/** Profile OpenCode "default": chạy với cấu hình OpenCode thật của máy. */
+function isSystemOpencode(profile) {
+  return !!profile && profile.kind === 'opencode' && path.basename(String(profile.home || '')) === OPENCODE_SYSTEM_DIR;
+}
+/** Thư mục dữ liệu OpenCode (chứa opencode.db / auth.json) của một profile. */
+function opencodeDataDir(profile, baseEnv = process.env) {
+  if (isSystemOpencode(profile)) {
+    const xdg = baseEnv.XDG_DATA_HOME;
+    return path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(path.dirname(profile.home), '.local', 'share'), 'opencode');
+  }
+  return path.join(profile.home, '.local', 'share', 'opencode');
 }
 function safeName(raw) {
   const name = String(raw == null ? '' : raw).trim().toLowerCase().replace(/[\s_]+/g, '-');
@@ -34,6 +53,13 @@ function envFor(profile, baseEnv = process.env) {
   const env = { ...baseEnv };
   if (profile.kind === 'codex') {
     env.CODEX_HOME = profile.home;
+  } else if (profile.kind === 'opencode') {
+    if (!isSystemOpencode(profile)) {
+      env.XDG_DATA_HOME = path.join(profile.home, '.local', 'share');
+      env.XDG_CONFIG_HOME = path.join(profile.home, '.config');
+      env.XDG_STATE_HOME = path.join(profile.home, '.local', 'state');
+      env.XDG_CACHE_HOME = path.join(profile.home, '.cache');
+    }
   } else {
     env.USERPROFILE = profile.home;
     env.HOME = profile.home;
@@ -48,6 +74,11 @@ function scaffoldAgy(home) {
   for (const sub of ['.gemini', path.join('AppData', 'Local'), path.join('AppData', 'Roaming')]) {
     fs.mkdirSync(path.join(home, sub), { recursive: true });
   }
+}
+
+/** Khung thư mục cho một profile OpenCode riêng. */
+function scaffoldOpencode(home) {
+  for (const sub of [path.join('.local', 'share'), '.config']) fs.mkdirSync(path.join(home, sub), { recursive: true });
 }
 
 /** Đọc vài khoá cấp cao nhất của config.toml (không phải file bí mật) để hiển thị mặc định của profile. */
@@ -72,6 +103,8 @@ class CliProfileStore {
     this.file = file;
     this.home = opts.home || os.homedir();
     this.profiles = [];
+    this._auth = new Map();   // id → {loggedIn, accounts:[tên integration], at} (chỉ trong bộ nhớ)
+    this._seeded = [];
     this._load();
   }
 
@@ -79,7 +112,9 @@ class CliProfileStore {
     if (typeof home !== 'string' || !path.isAbsolute(home)) return false;
     if (path.dirname(path.resolve(home)) !== path.resolve(this.home)) return false;   // phải là con trực tiếp của thư mục người dùng
     const base = path.basename(home);
-    return kind === 'codex' ? /^\.codex(-[a-z0-9][a-z0-9-]{0,31})?$/.test(base) : /^\.agy-[a-z0-9][a-z0-9-]{0,31}$/.test(base);
+    if (kind === 'codex') return /^\.codex(-[a-z0-9][a-z0-9-]{0,31})?$/.test(base);
+    if (kind === 'opencode') return /^\.opencode(-[a-z0-9][a-z0-9-]{0,31})?$/.test(base);
+    return /^\.agy-[a-z0-9][a-z0-9-]{0,31}$/.test(base);
   }
 
   _load() {
@@ -94,6 +129,13 @@ class CliProfileStore {
         if (seen.has(id)) continue;
         seen.add(id);
         this.profiles.push({ id, kind: p.kind, name: p.name, home: path.resolve(p.home), createdAt: Number(p.createdAt) || Date.now() });
+      }
+      // File cũ (trước khi có OpenCode) không có "seeded": coi như đã nạp codex + agy, nạp thêm loại mới một lần.
+      this._seeded = Array.isArray(raw.seeded) ? raw.seeded.filter(k => KINDS.includes(k)) : ['codex', 'agy'];
+      const missing = KINDS.filter(k => !this._seeded.includes(k));
+      if (missing.length) {
+        for (const k of missing) this._seedKind(k);
+        try { this._save(); } catch { /* userData chỉ đọc: thử lại lần sau */ }
       }
       return;
     }
@@ -111,28 +153,45 @@ class CliProfileStore {
     } catch { return []; }
   }
 
-  /** Lần đầu: nạp các ~/.codex-* / ~/.agy-* có sẵn; nếu chưa có thì tạo Codex "default" và Antigravity account1..3. */
+  /**
+   * Lần đầu: nạp các ~/.codex-* / ~/.agy-* / ~/.opencode-* có sẵn; nếu chưa có thì tạo Codex "default",
+   * Antigravity account1..3. OpenCode luôn có profile "default" = cấu hình OpenCode sẵn có của máy.
+   */
   _seed() {
-    const now = Date.now();
-    let codex = this._existing('codex');
-    if (!codex.length) codex = [...DEFAULT_CODEX];
-    for (const name of codex.slice(0, MAX_PROFILES)) {
-      this.profiles.push({ id: `codex:${name}`, kind: 'codex', name, home: dirFor('codex', name, this.home), createdAt: now });
-    }
-    let agy = this._existing('agy');
-    if (!agy.length) agy = Array.from({ length: DEFAULT_AGY_COUNT }, (_, i) => `account${i + 1}`);
-    for (const name of agy.slice(0, MAX_PROFILES - this.profiles.length)) {
-      const home = dirFor('agy', name, this.home);
-      try { scaffoldAgy(home); } catch { /* thư mục chỉ cần khi đăng nhập */ }
-      this.profiles.push({ id: `agy:${name}`, kind: 'agy', name, home, createdAt: now });
-    }
+    for (const k of KINDS) this._seedKind(k);
     this._save();
+  }
+  _seedKind(kind) {
+    const now = Date.now();
+    const push = (name, home) => {
+      const id = `${kind}:${name}`;
+      if (this.profiles.length >= MAX_PROFILES || this.profiles.some(p => p.id === id)) return;
+      this.profiles.push({ id, kind, name, home, createdAt: now });
+    };
+    if (kind === 'codex') {
+      let codex = this._existing('codex');
+      if (!codex.length) codex = [...DEFAULT_CODEX];
+      for (const name of codex) push(name, dirFor('codex', name, this.home));
+    } else if (kind === 'agy') {
+      let agy = this._existing('agy');
+      if (!agy.length) agy = Array.from({ length: DEFAULT_AGY_COUNT }, (_, i) => `account${i + 1}`);
+      for (const name of agy) {
+        const home = dirFor('agy', name, this.home);
+        try { scaffoldAgy(home); } catch { /* thư mục chỉ cần khi đăng nhập */ }
+        push(name, home);
+      }
+    } else if (kind === 'opencode') {
+      // KHÔNG tạo thư mục ~/.opencode: profile này chỉ là "không đổi biến môi trường".
+      push(OPENCODE_SYSTEM, path.join(this.home, OPENCODE_SYSTEM_DIR));
+      for (const name of this._existing('opencode')) if (name !== OPENCODE_SYSTEM) push(name, dirFor('opencode', name, this.home));
+    }
+    if (!this._seeded.includes(kind)) this._seeded.push(kind);
   }
 
   _save() {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, profiles: this.profiles }, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, seeded: this._seeded, profiles: this.profiles }, null, 2), 'utf8');
     fs.renameSync(tmp, this.file);
   }
 
@@ -149,8 +208,32 @@ class CliProfileStore {
       const cfg = readCodexConfig(p.home);
       return { ...base, loggedIn: exists(path.join(p.home, 'auth.json')), defaults: { model: cfg.model || '', effort: cfg.model_reasoning_effort || '', speed: cfg.service_tier === 'fast' || cfg.service_tier === 'priority' } };
     }
+    if (p.kind === 'opencode') {
+      const data = opencodeDataDir(p);
+      const auth = this._auth.get(p.id);
+      const system = isSystemOpencode(p);
+      return {
+        ...base,
+        home: system ? data : p.home,
+        exists: system ? isDir(data) : base.exists,
+        system,
+        // v1 lưu auth.json; v2 lưu trong opencode.db ⇒ dựa vào kết quả `auth list` (CliService.refreshAuth) khi đã có.
+        loggedIn: auth ? auth.loggedIn : exists(path.join(data, 'auth.json')),
+        accounts: auth ? auth.accounts.slice() : undefined,
+        defaults: { model: '', effort: '', speed: false }
+      };
+    }
     return { ...base, loggedIn: exists(path.join(p.home, 'AppData', 'Roaming', 'antigravity', 'credential-user-scope')), defaults: { model: '', effort: '', speed: false } };
   }
+
+  /** Ghi trạng thái đăng nhập OpenCode đọc từ `opencode auth list` (chỉ tên integration, tối đa 10). */
+  setAuth(id, info) {
+    if (!this.profiles.some(p => p.id === id)) return;
+    if (!info) { this._auth.delete(id); return; }
+    const accounts = (Array.isArray(info.accounts) ? info.accounts : []).map(a => String(a).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 60)).filter(Boolean).slice(0, 10);
+    this._auth.set(id, { loggedIn: info.loggedIn === true, accounts, at: Date.now() });
+  }
+  authAge(id) { const a = this._auth.get(id); return a ? Date.now() - a.at : Infinity; }
 
   list() { return this.profiles.map(p => this.describe(p)); }
 
@@ -163,6 +246,7 @@ class CliProfileStore {
     const home = dirFor(kind, name, this.home);
     fs.mkdirSync(home, { recursive: true });
     if (kind === 'agy') scaffoldAgy(home);
+    if (kind === 'opencode') scaffoldOpencode(home);
     const p = { id, kind, name, home, createdAt: Date.now() };
     this.profiles.push(p);
     this._save();
@@ -173,10 +257,11 @@ class CliProfileStore {
   remove(id) {
     const idx = this.profiles.findIndex(p => p.id === id);
     if (idx === -1) throw new Error('Không tìm thấy profile.');
+    this._auth.delete(this.profiles[idx].id);
     this.profiles.splice(idx, 1);
     this._save();
     return { ok: true };
   }
 }
 
-module.exports = { CliProfileStore, envFor, safeName, readCodexConfig, dirFor, KINDS, DEFAULT_CODEX, LABEL };
+module.exports = { CliProfileStore, envFor, safeName, readCodexConfig, dirFor, isSystemOpencode, opencodeDataDir, KINDS, DEFAULT_CODEX, LABEL, OPENCODE_SYSTEM };

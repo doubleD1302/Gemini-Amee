@@ -13,12 +13,13 @@ function errText(err: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
 }
 
-type NumKey = 'maxTurns' | 'contextBudgetTokens' | 'contextFiles' | 'contextChars' | 'bridgePort';
+type NumKey = 'maxTurns' | 'contextBudgetTokens' | 'contextFiles' | 'contextChars' | 'fileDeliveryThreshold' | 'bridgePort';
 const NUM_KEYS: { key: NumKey; hint: string; restart?: boolean }[] = [
   { key: 'maxTurns', hint: 'Agent dừng và hỏi lại sau số lượt này.' },
   { key: 'contextBudgetTokens', hint: 'Tính bằng token (ước lượng ~3,5 ký tự/token). Khi cuộc trò chuyện Gemini gần ngân sách này, agent tự mở chat mới kèm bản tóm tắt. Chưa kiểm chứng với giới hạn thật của Gemini.' },
   { key: 'contextFiles', hint: 'Số file tối đa gửi kèm ở chế độ Chat.' },
   { key: 'contextChars', hint: 'Số ký tự tối đa gửi kèm ở chế độ Chat.' },
+  { key: 'fileDeliveryThreshold', hint: 'Ở chế độ Tự động, prompt dài hơn số ký tự này được gửi phần dữ liệu thành tệp .txt đính kèm.' },
   { key: 'bridgePort', hint: 'Cổng cầu nối 127.0.0.1. Đổi cổng cần mở lại ứng dụng và ghép nối lại extension.', restart: true }
 ];
 
@@ -57,6 +58,7 @@ export function SettingsPanel({ onUiLanguage, shortcuts, onShortcutsChange, onOp
   useEffect(() => { window.studio.settings.get().then(p => apply(p)).catch(e => setErr(errText(e))); }, [apply]);
 
   const act = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); try { await fn(); } catch (e) { setErr(errText(e)); } finally { setBusy(false); } };
+  const changeDelivery = (promptDelivery: 'auto' | 'inline' | 'file') => act(async () => { setData(await window.studio.settings.set({ promptDelivery })); });
   const changeReplyLanguage = async (replyLanguage: string) => {
     setBusy(true);
     setLanguageError('');
@@ -126,6 +128,15 @@ export function SettingsPanel({ onUiLanguage, shortcuts, onShortcutsChange, onOp
         <small>{t("Lệnh chạy trong thư mục dự án với quyền của bạn · lệnh nguy hiểm vẫn hỏi")}</small>
       </label>
       <RemotePanel />
+      <label className="settings-row" title={t('Gemini Web hay treo hoặc từ chối khi dán prompt rất dài. Gửi phần mã nguồn, log và lịch sử thành tệp .txt chậm hơn nhưng ổn định hơn; câu hỏi và chỉ dẫn vẫn nằm trong ô chat.')}>
+        <span>{t(data.labels.promptDelivery || 'Cách gửi prompt dài')}</span>
+        <select value={data.settings.promptDelivery ?? 'auto'} disabled={busy} onChange={e => changeDelivery(e.target.value === 'inline' ? 'inline' : e.target.value === 'file' ? 'file' : 'auto')}>
+          <option value="auto">{t('Tự động (tệp .txt khi dài hoặc khi Gemini bị treo)')}</option>
+          <option value="inline">{t('Luôn gửi thẳng vào ô chat')}</option>
+          <option value="file">{t('Luôn gửi dữ liệu bằng tệp .txt')}</option>
+        </select>
+        <small>{t('Áp dụng ngay cho Chat và Agent. Nếu không đính kèm được tệp, Amee gửi thẳng.')}</small>
+      </label>
       {NUM_KEYS.map(({ key, hint, restart }) => (
         <label key={key} className="settings-row" title={t(hint)}>
           <span>{t(data.labels[key])}{restart ? ' *' : ''}</span>

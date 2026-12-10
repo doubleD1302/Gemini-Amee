@@ -53,7 +53,9 @@ export function sanitizeSessions(rawList: unknown): ChatSession[] {
         preparedPrompt: typeof m.preparedPrompt === 'string' ? m.preparedPrompt : undefined,
         jobId: typeof m.jobId === 'string' ? m.jobId : undefined,
         firstTokenMs: finiteMs(m.firstTokenMs),
-        durationMs: finiteMs(m.durationMs)
+        durationMs: finiteMs(m.durationMs),
+        delivery: m.delivery === 'file' || m.delivery === 'inline_fallback' || m.delivery === 'inline' ? m.delivery : undefined,
+        fileChars: finiteMs(m.fileChars)
       });
     }
     out.push({

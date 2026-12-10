@@ -121,8 +121,10 @@ test('profiles: first run seeds the existing ~/.codex-* and ~/.agy-* folders (no
   const main=list.find(p=>p.id==='codex:main');
   assert.equal(main.loggedIn,true);assert.equal(main.defaults.model,'gpt-x');assert.equal(main.defaults.speed,true);
   assert.equal(list.find(p=>p.id==='codex:dev').loggedIn,false);
-  // nạp lại từ file
-  assert.equal(new CliProfileStore(path.join(home,'ud','cli.json'),{home}).list().length,6);
+  // OpenCode luôn có profile "default" (cấu hình OpenCode sẵn có của máy)
+  assert.deepEqual(list.filter(p=>p.kind==='opencode').map(p=>p.name),['default']);
+  // nạp lại từ file (3 codex + 3 agy + opencode default)
+  assert.equal(new CliProfileStore(path.join(home,'ud','cli.json'),{home}).list().length,7);
 });
 test('profiles: without existing agy folders, account1..3 are created ready for login', ()=>{
   const home=tmp('gps-home-');
@@ -148,8 +150,10 @@ test('profiles: add validates names, creates the folder, remove keeps the folder
 test('profiles: a tampered list cannot point a profile outside the user folder', ()=>{
   const home=tmp('gps-home-');const file=path.join(home,'ud','cli.json');
   fs.mkdirSync(path.dirname(file),{recursive:true});
-  fs.writeFileSync(file,JSON.stringify({profiles:[
+  fs.writeFileSync(file,JSON.stringify({seeded:['codex','agy','opencode'],profiles:[
     {kind:'codex',name:'ok',home:path.join(home,'.codex-ok')},
+    {kind:'opencode',name:'evil3',home:path.join(home,'proj','.opencode-evil3')},
+    {kind:'opencode',name:'evil4',home:path.join(home,'.agy-evil4')},
     {kind:'codex',name:'evil',home:path.join(home,'proj','.codex-evil')},
     {kind:'agy',name:'evil2',home:'C:\\Windows'},
     {kind:'agy',name:'x',home:path.join(home,'.codex-x')},

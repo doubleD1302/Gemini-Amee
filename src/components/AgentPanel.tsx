@@ -443,7 +443,7 @@ function PinnedRequirements({ value, busy, onSave }: { value: string; busy: bool
   );
 }
 
-export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, onDelegateToCli, layout = 'full', hidePlan = false, dockRequest }: {
+export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, onReviewCheckpoints, onDelegateToCli, layout = 'full', hidePlan = false, dockRequest }: {
   layout?: 'full' | 'transcript' | 'tools';
   /** Ẩn checklist kế hoạch (transcript) khi tab Agent bên phải đang hiện nó. */
   hidePlan?: boolean;
@@ -454,6 +454,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
   onToast: (message: string) => void;
   onFilesChanged?: () => void;
   onOpenFileInStudio?: (rel: string, line?: number) => void;
+  onReviewCheckpoints?: () => void;
   onDelegateToCli?: (prompt: string) => void;
 }) {
   const confirm = useConfirm();
@@ -818,6 +819,22 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
           </div>
         )}
 
+        {stepList.some(s => s.buildCheck && s.status === 'failed') && <details className="agent-build-history">
+          <summary>{t('Lịch sử lỗi build')}</summary>
+          <ol>{stepList.filter(s => s.buildCheck).map(step => {
+            const check = step.buildCheck!;
+            return <li key={step.id}>
+              <strong>{t('Lần {n}', { n: check.attempt })} · {t(step.status === 'done' ? 'Đạt' : 'Thất bại')}</strong> <code>{check.command}</code>
+              {check.edits.length > 0 && <div>{t('File Agent vừa sửa')} · {check.edits.join(', ')}</div>}
+              {check.errors.map((e, i) => <div key={i}>
+                {e.file && <code>{e.file}:{e.line} </code>}{e.code} {e.message}
+                {e.streak > 1 && <strong> · {t('Lặp {n} lần', { n: e.streak })}</strong>}
+              </div>)}
+              {step.status === 'failed' && !check.errors.length && <small>{t('Xem log lệnh để biết chi tiết.')}</small>}
+            </li>;
+          })}</ol>
+          <button className="agent-btn" onClick={() => onReviewCheckpoints ? onReviewCheckpoints() : setDock('changes')}>{t('Xem điểm hoàn tác')}</button>
+        </details>}
         {stepList.map((step, i) => <StepRow key={step.id} step={step} fresh={step.at > openedAt} preview={previewPrefix} onOpenFile={onOpenFileInStudio} changed={step.tool === 'finish' ? changedFilesBefore(stepList, i) : undefined} />)}
 
         {state.pending.map(item => <ApprovalCard key={item.id} item={item} busy={busy} onDecide={decide} />)}
@@ -888,7 +905,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
               <button className="agent-btn primary" disabled={busy} onClick={() => run(() => api.runQueued!())}><Play size={14} /> Chạy mục kế trong hàng đợi ({state.queue!.length})</button>
             )}
             {hasRun && onDelegateToCli && (
-              <button className="agent-btn" disabled={busy} onClick={() => onDelegateToCli(buildCliHandoff())} title="Chuyển mục tiêu + kế hoạch + tiến độ hiện tại sang Codex / Antigravity CLI để code nhanh">
+              <button className="agent-btn" disabled={busy} onClick={() => onDelegateToCli(buildCliHandoff())} title="Chuyển mục tiêu + kế hoạch + tiến độ hiện tại sang Codex / Antigravity / OpenCode CLI để code nhanh">
                 <TerminalSquare size={14} /> Chuyển sang CLI thực thi
               </button>
             )}

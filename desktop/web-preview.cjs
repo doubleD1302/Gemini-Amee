@@ -156,17 +156,21 @@ class WebPreview {
   }
 
   /** Chụp trang hiện tại → PNG (thu nhỏ nếu rộng hơn 1280px). Người gọi PHẢI đã có sự duyệt. */
-  async capture() {
+  async capture({ originalSize = false } = {}) {
     if (!this.status().open) throw new Error('Chưa mở trang xem trước. Hãy mở một địa chỉ localhost trước.');
-    let img = await this.win.webContents.capturePage();
+    const win = this.win;
+    const url = validateUrl(win.webContents.getURL());
+    let img = await win.webContents.capturePage();
+    if (win !== this.win || win.isDestroyed() || win.webContents.getURL() !== url) throw new Error('Trang xem trước đã thay đổi. Hãy chụp lại.');
     if (!img || (img.isEmpty && img.isEmpty())) throw new Error('Không chụp được trang (trang trống hoặc cửa sổ bị ẩn).');
     let size = img.getSize();
-    if (size.width > MAX_WIDTH) {
+    if (originalSize && size.width * size.height > 12_000_000) throw new Error('Ảnh chụp vượt quá 12 triệu điểm ảnh.');
+    if (!originalSize && size.width > MAX_WIDTH) {
       img = img.resize({ width: MAX_WIDTH });
       size = img.getSize();
     }
     const png = img.toPNG();
-    return { png, width: size.width, height: size.height, url: this.url, title: String(this.win.webContents.getTitle() || '').slice(0, 120) };
+    return { png, width: size.width, height: size.height, url, title: String(this.win.webContents.getTitle() || '').slice(0, 120) };
   }
 
   close() {

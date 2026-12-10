@@ -11,6 +11,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { normalizeReplyLanguage, REPLY_LANGUAGES } = require('./language.cjs');
+const { MODES: DELIVERY_MODES, normalizeMode: normalizeDeliveryMode } = require('./delivery.cjs');
 
 const DEFAULTS = Object.freeze({
   maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000, bridgePort: 47821, checkpointDir: '',
@@ -24,11 +25,16 @@ const DEFAULTS = Object.freeze({
   // Ngôn ngữ AI trả lời (Chat + Agent): 'auto' = theo câu hỏi. Xem desktop/language.cjs.
   replyLanguage: 'auto',
   // Tự kiểm tra + tải bản mới từ GitHub Releases (người dùng chọn bật mặc định 2026-12-10); chỉ CÀI khi người dùng bấm.
-  autoUpdate: true
+  autoUpdate: true,
+  // Prompt dài vào Gemini Web: 'auto' = chuyển phần dữ liệu sang tệp .txt khi cả prompt dài hơn ngưỡng (và khi tự gửi lại lượt bị treo),
+  // 'inline' = luôn gửi thẳng, 'file' = luôn dùng tệp khi có dữ liệu. Ngưỡng theo phép đo 10/12/2026 (desktop/delivery.cjs).
+  promptDelivery: 'auto',
+  fileDeliveryThreshold: 48000
 });
 const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'remoteEnabled', 'autoUpdate']);
 const RANGES = Object.freeze({
-  maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535], remotePort: [1025, 65535]
+  maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535], remotePort: [1025, 65535],
+  fileDeliveryThreshold: [8000, 400000]
 });
 const CHARS_PER_TOKEN = 3.5;   // phải khớp desktop/context.cjs
 /** Ngân sách ký tự cho ContextMeter từ cài đặt token. */
@@ -82,6 +88,7 @@ function sanitize(raw) {
   out.checkpointDir = typeof r.checkpointDir === 'string' && r.checkpointDir.length <= 500 && !r.checkpointDir.includes('\0') ? r.checkpointDir.trim() : '';
   for (const k of BOOL_KEYS) out[k] = typeof r[k] === 'boolean' ? r[k] : DEFAULTS[k];
   out.replyLanguage = normalizeReplyLanguage(r.replyLanguage);
+  out.promptDelivery = normalizeDeliveryMode(r.promptDelivery);
   return out;
 }
 
@@ -106,6 +113,11 @@ class SettingsStore {
       if (k === 'checkpointDir') { next.checkpointDir = validateCheckpointDir(p[k], projectRoot); continue; }
       if (k === 'replyLanguage') {
         if (normalizeReplyLanguage(p[k]) !== p[k]) throw new Error(`${LABELS[k]} không hợp lệ.`);
+        next[k] = p[k];
+        continue;
+      }
+      if (k === 'promptDelivery') {
+        if (!DELIVERY_MODES.includes(p[k])) throw new Error(`${LABELS[k]} không hợp lệ.`);
         next[k] = p[k];
         continue;
       }
@@ -142,7 +154,9 @@ const LABELS = {
   remoteEnabled: 'Điều khiển từ điện thoại (mạng LAN)',
   autoUpdate: 'Tự kiểm tra và tải bản mới từ GitHub',
   remotePort: 'Cổng điều khiển từ xa',
-  replyLanguage: 'Ngôn ngữ AI trả lời'
+  replyLanguage: 'Ngôn ngữ AI trả lời',
+  promptDelivery: 'Cách gửi prompt dài',
+  fileDeliveryThreshold: 'Ngưỡng chuyển sang tệp .txt (ký tự)'
 };
 
 module.exports = { REPLY_LANGUAGES, SettingsStore, budgetCharsFromSettings, DEFAULTS, RANGES, RESTART_KEYS, LABELS, BOOL_KEYS, sanitize, validateCheckpointDir, clampInt };

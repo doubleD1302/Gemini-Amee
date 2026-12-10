@@ -6,7 +6,7 @@
 
 **Trợ lý lập trình trên máy tính dùng Gemini Web**
 
-Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc chạy Codex và Antigravity CLI trong cùng một dự án. Amee dùng phiên Gemini Web đang mở trong trình duyệt của bạn.
+Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc chạy Codex, Antigravity hay OpenCode CLI trong cùng một dự án. Amee dùng phiên Gemini Web đang mở trong trình duyệt của bạn.
 
 [![Tải cho Windows](https://img.shields.io/badge/T%E1%BA%A3i%20cho%20Windows-GitHub%20Releases-A5A3F2?style=for-the-badge)](https://github.com/doubleD1302/Gemini-Amee/releases/latest)
 
@@ -18,9 +18,9 @@ Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc ch�
 
 | Chế độ | Cách dùng |
 | --- | --- |
-| **Chat** | Hỏi đáp chỉ đọc về dự án. Amee chọn file liên quan và bạn có thể ghim thêm bằng `@`. Xem các bước suy nghĩ Gemini hiển thị và bấm gửi câu hỏi gợi ý khi có. |
+| **Chat** | Hỏi đáp chỉ đọc về dự án. Amee chọn file liên quan và bạn có thể ghim thêm bằng `@file` hoặc `@thư_mục/`. Khi chọn thư mục, ô chat hiện số file được chọn, số bị lược trong chỉ mục và số ký tự dự kiến gửi. Xem các bước suy nghĩ Gemini hiển thị và bấm gửi câu hỏi gợi ý khi có. |
 | **Agent** | Giao việc nhiều bước cho Gemini. Amee hiện kế hoạch và diff, tạo điểm hoàn tác và hỗ trợ tối đa ba phiên Agent song song. |
-| **CLI** | Chạy Codex CLI hoặc Antigravity CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. |
+| **CLI** | Chạy Codex CLI, Antigravity CLI hoặc OpenCode CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. |
 
 Khi mở lại dự án, chọn **Tiếp tục phiên trước** để xem chặng đang làm và các chặng còn chờ. Worktree riêng giữ bản sửa qua lần đóng app. Trong CLI, dùng **Chạy chặng kế tiếp** để tiếp tục hàng đợi. Khi Agent hoàn thành chặng có sửa mã, thẻ kết quả liệt kê các lệnh kiểm tra đã đạt. Với JavaScript và TypeScript, Agent có thể tìm định nghĩa và các nơi sử dụng ký hiệu theo vị trí dòng, cột.
 
@@ -29,6 +29,10 @@ Chọn **Tiếng Việt hoặc English** cho giao diện desktop chính và đ�
 Vào **Cài đặt → Lối tắt** để gán lại phím hoặc bấm **Ctrl+/** để xem các phím đang dùng. Mặc định **Ctrl+K** tìm file, **Ctrl+N** mở chat mới và **Ctrl+Shift+A** chuyển giữa Chat và Agent.
 
 Mở mục **Dự án** ở thanh bên để gom các thư mục và chat, chọn thư mục chính, tìm file trong nhiều thư mục, ghim hoặc lưu trữ chat. Bạn có thể ghim dự án, xếp vào nhóm có tên và đổi thứ tự trong nhóm. Lệnh lưu sẵn chạy ở thư mục chính khi bấm **Chạy**. Amee tự mở lại thư mục dùng gần nhất ở lần khởi động sau.
+
+Trong **Agent → Lịch sử lỗi build**, mỗi lần kiểm tra hiện lệnh đã chạy, file Agent vừa sửa và lỗi còn lặp. Amee lấy mã lỗi, đường dẫn và dòng khi trình biên dịch cung cấp. Bấm **Xem điểm hoàn tác** để xem lại các bản sửa.
+
+Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, JPEG hoặc WebP rồi bấm **Chụp localhost và so sánh**. Amee đặt hai ảnh cạnh nhau, tô hồng điểm ảnh khác và báo kích thước từng ảnh. Hai ảnh được căn ở góc trên bên trái, theo kích thước gốc. Bấm **Đính kèm cặp ảnh cho Agent** nếu muốn hỏi Gemini về khác biệt ở lượt kế tiếp.
 
 ## Chạy Amee
 
@@ -50,6 +54,8 @@ Trên Windows có thể nhấp đúp `scripts\windows\start-windows.bat`. `npm r
 1. Mở `chrome://extensions` hoặc `edge://extensions` và bật **Chế độ dành cho nhà phát triển**.
 2. Chọn **Tải tiện ích đã giải nén** rồi chọn [thư mục `extension/`](extension/).
 3. Đăng nhập [Gemini Web](https://gemini.google.com/app), mở hoặc tải lại tab, rồi bấm **Cho phép** khi Amee hỏi ghép nối.
+
+Khi Gemini đổi giao diện, vào **Kết nối → Sửa kết nối Gemini Web → Kiểm tra tab**. Dán hoặc nạp JSON với bộ chọn CSS cho phần tử cần thay, chẳng hạn `{"composer":"textarea.new-prompt"}` nếu ô nhập mới khớp CSS đó. Các khóa hỗ trợ là `composer`, `sendButton`, `response` và `responseContent`. Mở một chat có câu trả lời để thử hai khóa cuối. Chọn **Thử bộ chọn**, rồi **Áp dụng bộ chọn**. Cấu hình nằm trong hồ sơ extension và vẫn dùng được khi tải lại tab. **Hoàn tác bộ chọn** khôi phục cấu hình trước lần áp dụng gần nhất. Thử và áp dụng `{}` để trở về mặc định.
 
 Amee cũng có thể chép prompt đã chuẩn bị vào bộ nhớ tạm để bạn dán câu hỏi và đưa câu trả lời về thủ công.
 

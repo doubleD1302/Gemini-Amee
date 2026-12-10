@@ -29,8 +29,19 @@
     settleNoSignal: 2000,   // không bao giờ thấy nút Dừng (bộ chọn hỏng): giữ quy tắc cũ 2s
     minRun: 1200,           // tối thiểu kể từ lúc gửi trước khi chốt câu trả lời
     emptyAfterBusy: 15000,  // nút Dừng hoặc bước suy nghĩ đã tắt 15s mà vẫn không có chữ/tệp: Gemini trả về khung trống
-    giveUpNoText: 180000    // 3 phút im lặng hoàn toàn (< waitTimeoutMs 4 phút của bridge): báo empty_response để nhả job và tự thử lại
+    // Chờ KHÔNG giới hạn thời gian (quyết định của người dùng 2026-12-10): không tự bỏ cuộc khi im lặng lâu và không tự
+    // dừng lượt khi Gemini lâu không có chữ/bước suy nghĩ mới — người dùng tự bấm Dừng trong Amee hoặc trên Gemini.
+    // (Nhánh 'stalled' vẫn còn: test Chromium rút ngắn stallNoProgress qua gpsTestTiming.)
+    giveUpNoText: Infinity,
+    stallNoProgress: Infinity
   };
+  // Chỉ test (Chromium + extension thật) mới rút ngắn được thời gian, qua chrome.storage.local của extension (trang web không đụng tới được).
+  try {
+    chrome.storage.local.get('gpsTestTiming', r => {
+      const v = r && r.gpsTestTiming && r.gpsTestTiming.stallNoProgress;
+      if (Number.isInteger(v) && v >= 2000 && v <= T.stallNoProgress) T.stallNoProgress = v;
+    });
+  } catch (_) { /* không có chrome.storage (trang thử nghiệm) */ }
   let hudText;
   let hudDot;
 
@@ -733,11 +744,12 @@
     return blocks.join('') || '<p><br></p>';
   }
 
-  async function insertPrompt(text) {
+  // replace = thay chữ CHÍNH Amee vừa điền (đã kiểm tra người dùng chưa sửa), giữ nguyên tệp/ảnh đã đính kèm.
+  async function insertPrompt(text, { replace = false } = {}) {
     const composer = getComposer();
     if (!composer) throw new Error('Không tìm thấy ô nhập Gemini. Hãy mở chat mới trên tab gemini.google.com hoặc dùng copy/paste thủ công.');
     composer.focus();
-    requireEmptyComposer(composer);
+    if (!replace) requireEmptyComposer(composer);
 
     if (composer.tagName === 'TEXTAREA') {
       const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
@@ -838,10 +850,48 @@
   // Không xác nhận được thì báo lỗi code 'attachment_failed' (Amee sẽ hướng dẫn gửi chỉ chữ hoặc đính kèm thủ công);
   // KHÔNG bao giờ lặng lẽ gửi tin nhắn thiếu ảnh.
   function b64ToFile(a) {
+    // Tệp ngữ cảnh .txt của Amee đến dưới dạng chữ (không base64).
+    if (typeof a.text === 'string') return new File([a.text], String(a.name || 'amee-context.txt'), { type: 'text/plain' });
     const bin = atob(String(a.data || ''));
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new File([bytes], String(a.name || 'image.png'), { type: String(a.mime || 'image/png') });
+  }
+  /** Đính kèm và xác nhận bằng số ô xem trước. Trả true/false, KHÔNG ném lỗi. */
+  async function tryAttach(list, composer) {
+    const files = list.slice(0, 3).map(b64ToFile);
+    const before = S.countAttachmentPreviews(document);
+    const make = () => { const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); return dt; };
+    const attempts = [
+      () => { composer.focus(); composer.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: make() })); },
+      () => { composer.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: make() })); },
+      () => {
+        const input = S.findFileInputs(document)[0];
+        if (!input) return;
+        input.files = make().files;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    ];
+    // Dán (paste) là cách đã thấy chạy trên Gemini thật (10/12/2026): chờ lâu nhất; thả/chọn tệp là dự phòng, chờ ngắn hơn.
+    for (const [i, attempt] of attempts.entries()) {
+      // Một lần thử trước có thể hiện xem trước muộn: không thử tiếp để tránh đính kèm hai lần.
+      if (S.countAttachmentPreviews(document) > before) return true;
+      try { attempt(); } catch (_) { continue; }
+      if (await previewsIncreased(before, i === 0 ? 5000 : 2500)) return true;
+    }
+    return false;
+  }
+  /** Gỡ ô xem trước của tệp ngữ cảnh nếu nó hiện muộn sau khi đã quay về gửi thẳng (nút "close amee-context" trên Gemini thật). */
+  async function removeContextPreview(baseName) {
+    for (let i = 0; i < 10; i++) {
+      const btn = Array.from(document.querySelectorAll('uploader-file-preview button[aria-label]'))
+        .find(b => !S.isOwnUi(b) && (b.getAttribute('aria-label') || '').toLowerCase().includes(baseName));
+      if (!btn) return true;
+      clickButton(btn);
+      await pause(300);
+    }
+    return false;
   }
   async function previewsIncreased(before, ms) {
     const start = Date.now();
@@ -874,6 +924,21 @@
     const err = new Error('Không đính kèm được ảnh vào Gemini (không thấy ảnh xem trước sau khi dán/thả/chọn tệp). Gửi chỉ phần chữ hoặc đính kèm ảnh thủ công trong tab Gemini.');
     err.code = 'attachment_failed';
     throw err;
+  }
+
+  /** Bấm Dừng tới khi Gemini thôi tạo (tối đa 5s). Dùng khi lượt bị treo; không đánh dấu huỷ. */
+  async function stopGenerating(turn) {
+    const deadline = Date.now() + 5000;
+    let lastClick = 0;
+    while (active === turn && Date.now() < deadline) {
+      const button = S.findStopButton(document, { isVisible: visible })?.el;
+      if (!button) break;
+      if (!isButtonDisabled(button) && Date.now() - lastClick >= 500) {
+        clickButton(button);
+        lastClick = Date.now();
+      }
+      await pause(100);
+    }
   }
 
   async function stopCancelledTurn(turn) {
@@ -913,7 +978,7 @@
   async function report(status, text, extra = {}) {
     if (!active) return;
     const turn = active;
-    const result = await api({ type: 'GPS_REPORT', id: active.id, ...(active.lease ? { lease: active.lease } : {}), status, text, ...(status === 'claim' ? { queries: userQueries().length } : {}), conversationUrl: conversationUrlNow(), clientId: CLIENT_ID, ...extra });
+    const result = await api({ type: 'GPS_REPORT', id: active.id, ...(active.lease ? { lease: active.lease } : {}), status, text, ...(status === 'claim' ? { queries: userQueries().length } : {}), conversationUrl: conversationUrlNow(), clientId: CLIENT_ID, ...(active.delivery && status !== 'claim' ? { delivery: active.delivery } : {}), ...extra });
     if (active !== turn || turn.cancelled) return 'cancelled';
     if (result?.error) throw new Error(result.error);
     // Job đã được Amee giao lại cho tab Gemini khác (tab này từng bị đóng băng/nằm nền): dừng hẳn, không báo gì thêm.
@@ -1020,22 +1085,49 @@
         if (!active) return;
       }
       const before = responses();
-      active.expectedText = job.prompt.replace(/\s+/g, ' ').trim();
+      // Dữ liệu dài: Amee đã tách sẵn prompt ngắn (chỉ dẫn + câu hỏi) và tệp .txt chứa phần dữ liệu.
+      const fd = job.fileDelivery && typeof job.fileDelivery.prompt === 'string' && job.fileDelivery.prompt.trim() &&
+        job.fileDelivery.file && typeof job.fileDelivery.file.text === 'string' && job.fileDelivery.file.text ? job.fileDelivery : null;
+      let promptText = fd ? fd.prompt : job.prompt;
+      active.delivery = 'inline';
+      active.expectedText = promptText.replace(/\s+/g, ' ').trim();
       seenCount = before.length;
       preSendEls = new WeakSet(before);
       lastText = '';
       lastTextChangedAt = Date.now();
       active.started = Date.now();
-      const composer = await insertPrompt(job.prompt);
-      const inserted = composerText(composer);
+      let composer = await insertPrompt(promptText);
+      let inserted = composerText(composer);
       const hasImages = Array.isArray(job.attachments) && job.attachments.length > 0;
       if (hasImages) {
         setBadge('Đang đính kèm ảnh…', 'working');
         await attachImages(job.attachments, composer);
       }
+      if (fd) {
+        setBadge('Đang đính kèm tệp ngữ cảnh…', 'working');
+        const withImages = S.countAttachmentPreviews(document);
+        if (await tryAttach([{ name: fd.file.name, text: fd.file.text }], composer)) {
+          active.delivery = 'file';
+        } else {
+          // Không đính kèm được: gửi thẳng bản đầy đủ (không mất dữ liệu, khác với ảnh). Chỉ khi ô nhập vẫn đúng chữ Amee đã điền.
+          if (getComposer() !== composer || composerText(composer) !== inserted) throw toolError(DRAFT_MESSAGE, 'draft_present');
+          setBadge('Không đính kèm được tệp · gửi thẳng', 'working');
+          promptText = job.prompt;
+          active.expectedText = promptText.replace(/\s+/g, ' ').trim();
+          composer = await insertPrompt(promptText, { replace: true });
+          inserted = composerText(composer);
+          active.delivery = 'inline_fallback';
+          if (S.countAttachmentPreviews(document) > withImages) {
+            const base = String(fd.file.name).replace(/\.[^.]+$/, '').toLowerCase();
+            if (!await removeContextPreview(base) || S.countAttachmentPreviews(document) > withImages) {
+              throw toolError('Tệp ngữ cảnh hiện muộn sau khi Amee đã chuyển sang gửi thẳng. Hãy xoá tệp đính kèm trong ô nhập Gemini rồi thử lại.', 'attachment_failed');
+            }
+          }
+        }
+      }
 
-      // Wait for Send button to appear and enable (handles large prompts up to 6 seconds; ảnh cần thời gian tải lên)
-      const button = await waitForSendButton(hasImages ? 15000 : 6000);
+      // Wait for Send button to appear and enable (handles large prompts up to 6 seconds; ảnh/tệp cần thời gian tải lên)
+      const button = await waitForSendButton(hasImages || active.delivery === 'file' ? 15000 : 6000);
       // A stop may arrive while the composer is pasting or uploading attachments.
       if (active.lease) {
         await report('claim', '');
@@ -1125,8 +1217,20 @@
     const newStep = trackThinking();
     if (text && !active.firstTextAt) active.firstTextAt = Date.now();
     const mediaTool = MEDIA_WAIT_MS[active.tool] ? active.tool : '';
+    if (newStep || text) active.lastProgressAt = Date.now();
     if (!text && (isBusy || !S.findResponseMedia(lastResponseEl()).length)) {
       if (isBusy) active.lastBusyAt = Date.now();
+      // Treo: nút Dừng vẫn hiện nhưng lâu không có chữ lẫn bước suy nghĩ mới. Tín hiệu sống bên dưới làm bridge không bao giờ hết giờ,
+      // nên extension tự dừng lượt này và báo 'stalled' (Amee mở chat mới, gửi lại bằng tệp).
+      if (isBusy && !mediaTool && Date.now() - (active.lastProgressAt || active.started) > T.stallNoProgress) {
+        const turn = active;
+        setBadge('Gemini bị treo · đang dừng lượt này', 'error');
+        await stopGenerating(turn);
+        if (active !== turn) return;
+        await report('error', 'Gemini không có tiến triển (không có chữ hay bước suy nghĩ mới) nên Amee đã dừng lượt này.', { code: 'stalled' }).catch(() => {});
+        active = null;
+        return;
+      }
       // Gemini đã thôi trả lời mà không có chữ/tệp nào (khung trống). Trước đây job bị giữ mãi: tab ngừng hỏi việc,
       // Amee báo mất kết nối và mọi lần "Thử lại" đều treo. Báo lỗi rõ ràng rồi nhả job (kể cả khi chỉ thấy khung suy nghĩ rồi tắt).
       if (!isBusy && !mediaTool) {
@@ -1252,6 +1356,7 @@
   async function poll() {
     if (/^\/(?:u\/\d+\/)?usage\/?$/.test(location.pathname)) return 'busy';
     if (active || polling || capturing || Date.now() < navigatingUntil) return 'busy';
+    globalThis.__ameeSelectorRepair?.syncWhenIdle();
     if (!CLIENT_ID) {
       polling = true;
       try { await reconnect(); }
@@ -1291,11 +1396,21 @@
       if (result?.data?.uiAction) {
         // Amee bấm "Thêm từ Drive" / Photos / …: mở bộ chọn trong tab Gemini, người dùng tự chọn tệp ở đó.
         const ua = result.data.uiAction;
-        const r = ua.type === 'upload' ? await openUploadSource(String(ua.target || '')) : { ok: false, error: 'Lệnh không hỗ trợ.' };
-        await api({ type: 'GPS_UI_REPORT', actionId: String(ua.id || ''), ok: !!r.ok, error: r.error || '' }).catch(() => {});
-        setBadge(r.ok ? 'Chọn tệp trong tab Gemini · tệp sẽ đi kèm câu hỏi kế tiếp từ Amee' : (r.error || 'Không mở được bộ chọn tệp'), r.ok ? 'ready' : 'error');
+        if (ua.type === 'selectors') {
+          let report;
+          try { report = { ok: true, details: await globalThis.__ameeSelectorRepair.run(ua.target, ua.id) }; }
+          catch (err) { report = { ok: false, error: String(err.message || err) }; }
+          await api({ type: 'GPS_UI_REPORT', actionId: ua.id, ...report });
+        } else {
+          const r = ua.type === 'upload' ? await openUploadSource(String(ua.target || '')) : { ok: false, error: 'Lệnh không hỗ trợ.' };
+          await api({ type: 'GPS_UI_REPORT', actionId: String(ua.id || ''), ok: !!r.ok, error: r.error || '' }).catch(() => {});
+          setBadge(r.ok ? 'Chọn tệp trong tab Gemini · tệp sẽ đi kèm câu hỏi kế tiếp từ Amee' : (r.error || 'Không mở được bộ chọn tệp'), r.ok ? 'ready' : 'error');
+        }
       }
-      if (result?.data?.job) await processJob(result.data.job);
+      if (result?.data?.job) {
+        globalThis.__ameeSelectorRepair?.syncWhenIdle();
+        await processJob(result.data.job);
+      }
       else if (result?.error && result.error.includes('Chưa ghép nối')) setBadge(result.error.slice(0, 110), 'error');
       else if (result?.error && result.error.includes('tự cập nhật')) setBadge(result.error.slice(0, 110), 'working');
       else if (result?.error && !result.error.includes('Chưa cấu hình')) setBadge('Bridge chưa kết nối', 'error');
@@ -1341,6 +1456,7 @@
     }
   }
   async function pollLoop() {
+    await globalThis.__ameeSelectorRepair?.ready;
     for (;;) {
       const started = Date.now();
       let outcome;

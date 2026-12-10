@@ -31,7 +31,7 @@ const FAIL_LIMIT = 10;
 const FAIL_WINDOW_MS = 60_000;
 const LOCK_MS = 5 * 60_000;
 const SID_RE = /^[a-z0-9_-]{1,40}$/i;
-const PID_RE = /^(codex|agy):[a-z0-9][a-z0-9-]{0,31}$/;
+const PID_RE = /^(codex|agy|opencode):[a-z0-9][a-z0-9-]{0,31}$/;
 
 function newToken() { return crypto.randomBytes(32).toString('base64url'); }
 function loadOrCreateToken(file) {

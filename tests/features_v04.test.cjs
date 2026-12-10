@@ -186,3 +186,43 @@ test('AgentRunner starts with the configured auto-edit default and keeps it afte
   assert.equal(on.policy.autoEdits, false);
   assert.equal(new AgentRunner(deps).policy.autoEdits, false, 'no setting passed → off (library default)');
 });
+
+test('folder suggestions and quoted pins round-trip, including Windows separators', () => {
+  const paths = M.mentionChoices(['src/UI kit/button.ts', 'src/UI kit/menu.ts']);
+  assert.equal(paths.filter(p => p === 'src/UI kit/').length, 1);
+  const typed = 'xem @"src/UI k';
+  const at = M.findMentionAt(typed, typed.length);
+  const choice = M.rankMentionFiles(paths, at.query)[0];
+  assert.equal(choice, 'src/UI kit/');
+  const inserted = M.applyMention(typed, at, typed.length, choice).text;
+  assert.equal(inserted, 'xem @"src/UI kit/" ');
+  assert.deepEqual(M.extractMentions(inserted, paths), [choice]);
+  assert.equal(M.removeMention('xem @src/ @"SRC\\UI KIT/" tiếp', choice), 'xem @src/ tiếp');
+});
+
+test('folder pins select indexed descendants under both budgets and keep explicit files first', () => {
+  const root = project();
+  fs.mkdirSync(path.join(root, 'src', 'UI kit'));
+  fs.writeFileSync(path.join(root, 'src', 'UI kit', 'button.ts'), 'b'.repeat(4000));
+  fs.writeFileSync(path.join(root, 'src', 'private.ts'), 'OMITTED_PRIVATE');
+  fs.writeFileSync(path.join(root, '.gitignore'), 'src/private.ts\n');
+  fs.mkdirSync(path.join(root, 'src-old'));
+  fs.writeFileSync(path.join(root, 'src-old', 'a.ts'), 'OMITTED_SIBLING');
+  clearScanCache();
+  const ctx = buildContext(root, '@SRC/ @src/deep/ @package.json', { maxFiles: 3 });
+  assert.equal(ctx.included[0], 'package.json');
+  assert.equal(ctx.included.length, 3);
+  assert.deepEqual(ctx.pinned, ctx.included);
+  assert.equal(ctx.folderStats.included, 2);
+  assert.equal(ctx.folderStats.omitted, 7);
+  assert.ok(ctx.folderStats.characters > 0);
+  assert.doesNotMatch(ctx.prompt, /OMITTED_PRIVATE|OMITTED_SIBLING/);
+  const single = buildContext(root, '@"src\\UI kit/"', { pinsOnly: true, maxCharacters: 600 });
+  assert.deepEqual(single.included, ['src/UI kit/button.ts']);
+  assert.equal(single.folderStats.characters, 600);
+  assert.match(single.prompt, /TRUNCATED/);
+  const follow = buildContext(root, '@src/', { isFollowUp: true });
+  assert.equal(follow.included.length, 4);
+  assert.ok(follow.included.every(p => p.startsWith('src/')));
+  assert.equal(buildContext(root, '@../', { pinsOnly: true }).prompt, '');
+});

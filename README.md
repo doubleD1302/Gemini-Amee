@@ -6,7 +6,7 @@
 
 **A desktop coding assistant for Gemini Web**
 
-Ask about a local codebase, review Agent edits, or run Codex and Antigravity CLI in the same workspace. Amee uses the Gemini Web session already open in your browser.
+Ask about a local codebase, review Agent edits, or run Codex, Antigravity or OpenCode CLI in the same workspace. Amee uses the Gemini Web session already open in your browser.
 
 [![Download for Windows](https://img.shields.io/badge/Download%20for%20Windows-GitHub%20Releases-A5A3F2?style=for-the-badge)](https://github.com/doubleD1302/Gemini-Amee/releases/latest)
 
@@ -20,7 +20,7 @@ English · [Tiếng Việt](README.vi.md) · [Download source ZIP](https://githu
 | --- | --- |
 | **Chat** | Ask read-only questions about a project. Amee selects relevant files, and you can pin more with `@`. Follow Gemini’s visible thinking steps and send a suggested reply with one click when Gemini supplies one. |
 | **Agent** | Give Gemini a task that spans multiple steps. Amee shows its plan and diffs, keeps rollback checkpoints, and supports up to three parallel Agent sessions. |
-| **CLI** | Run Codex CLI or Antigravity CLI in the project folder with separate profiles and usage information. |
+| **CLI** | Run Codex CLI, Antigravity CLI or OpenCode CLI in the project folder with separate profiles and usage information. |
 
 Reopen a project to resume its Agent stage and queue. Isolated worktrees keep pending edits between launches. CLI queues can be resumed with **Run next stage**. The Agent completion message lists the project checks that passed after the last edit. For JavaScript and TypeScript, the Agent can look up definitions and references by line and column.
 
@@ -52,6 +52,14 @@ On Windows you can also double-click `scripts\windows\start-windows.bat`. `npm r
 3. Sign in to [Gemini Web](https://gemini.google.com/app), open or reload the tab, then choose **Allow** when Amee asks to pair.
 
 Amee can also copy a prepared prompt to your clipboard so you can paste the prompt and reply manually.
+
+In Chat or Agent, type `@` and choose a folder such as `@src/components/`. The composer previews the number of indexed files included and omitted, and the number of source characters. Paths containing spaces are quoted automatically.
+
+If the Gemini UI changes, open **Connection → Repair Gemini Web connection**. Check the tab, load or paste a JSON object mapping `composer`, `sendButton`, `response` or `responseContent` to CSS selectors, then test and apply it. Use a conversation with a reply to test response selectors. Undo restores the previous rules. Applying `{}` restores the defaults.
+
+The Agent transcript includes **Build error history** after a failed check. Compare commands, edited files and repeated diagnostics across attempts, including checks restored from a saved session.
+
+In the Agent web preview, open localhost and choose a PNG, JPEG or WebP reference. **Capture localhost and compare** shows both images and a local pixel-difference map. Images are aligned at the top left at their original size. You can attach the pair to your next Agent message for visual review.
 
 ## Project data and permissions
 

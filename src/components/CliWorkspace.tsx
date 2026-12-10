@@ -21,7 +21,9 @@ function readPrefs(): Prefs {
 function writePrefs(p: Prefs) { try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* bỏ qua */ } }
 
 const EFFORT_LABEL: Record<string, string> = { low: 'Thấp', medium: 'Vừa', high: 'Cao', xhigh: 'Rất cao', max: 'Tối đa', ultra: 'Ultra', minimal: 'Tối thiểu', none: 'Không' };
-const KIND_NAME: Record<CliKind, string> = { codex: 'Codex', agy: 'Antigravity' };
+const KIND_NAME: Record<CliKind, string> = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
+const KINDS: CliKind[] = ['codex', 'agy', 'opencode'];
+const PROFILE_DIR: Record<CliKind, string> = { codex: '~/.codex-<tên>', agy: '~/.agy-<tên>', opencode: '~/.opencode-<tên>' };
 
 function errText(err: unknown): string {
   const m = err instanceof Error ? err.message : String(err);
@@ -38,7 +40,11 @@ function resetIn(ts: number | null): string {
 
 function QuotaBars({ quota, compact = false }: { quota: CliQuota | null | undefined; compact?: boolean }) {
   if (!quota) return null;
-  if (!quota.windows.length) return <div className="cli-quota-note">{quota.note || 'Chưa có dữ liệu hạn mức.'}</div>;
+  if (!quota.windows.length) {
+    // OpenCode thường không có hạn mức (chỉ gói Go/Zen): ở đầu trang chỉ hiện dòng ngắn, chi tiết trong bảng Profile.
+    if (compact && quota.today !== undefined) return <span className="cli-quota-note" title={quota.note}>{t('Không có hạn mức')}</span>;
+    return <div className="cli-quota-note">{quota.note || 'Chưa có dữ liệu hạn mức.'}</div>;
+  }
   // Gom theo nhóm (agy: "Gemini Models" / "Claude and GPT models").
   const groups = new Map<string, typeof quota.windows>();
   for (const w of quota.windows) { const g = w.group || ''; groups.set(g, [...(groups.get(g) || []), w]); }
@@ -148,6 +154,7 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
     try { setBusy('add'); const p = await window.studio.cli.addProfile(kind, name); setName(''); onReload(); onToast(`Đã thêm profile ${KIND_NAME[p.kind]} "${p.name}". Bấm Đăng nhập để gắn tài khoản.`); }
     catch (err) { onToast(errText(err)); } finally { setBusy(''); }
   };
+  const loginTitle = (p: CliProfile) => p.kind === 'opencode' && p.accounts?.length ? t('Đã kết nối: {list}', { list: p.accounts.join(', ') }) : '';
   const login = async (p: CliProfile) => {
     try { const r = await window.studio.cli.login(p.id); onToast(r.hint); } catch (err) { onToast(errText(err)); }
   };
@@ -163,19 +170,19 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
         <button type="button" className="cli-icon" onClick={onClose} aria-label="Đóng"><X size={14} /></button>
       </div>
       <div className="cli-profiles-list">
-        {(['codex', 'agy'] as CliKind[]).map(k => (
+        {KINDS.map(k => (
           <section key={k}>
-            <h4>{k === 'codex' ? 'Codex CLI' : 'Antigravity CLI'}</h4>
+            <h4>{KIND_NAME[k]} CLI</h4>
             {profiles.filter(p => p.kind === k).map(p => {
               const q = quotas[p.id];
               return (
                 <div key={p.id} className={`cli-prof ${p.id === selectedId ? 'on' : ''}`}>
                   <div className="cli-prof-top">
-                    <button type="button" className="cli-prof-name" onClick={() => onSelect(p.id)} title={p.home}>
+                    <button type="button" className="cli-prof-name" onClick={() => onSelect(p.id)} title={p.system ? t('Cấu hình OpenCode sẵn có của máy ({home})', { home: p.home }) : p.home}>
                       <span className={`cli-dot ${p.loggedIn ? 'ok' : ''}`} />
                       {p.name}
                     </button>
-                    <span className="cli-prof-state">{p.loggedIn ? 'đã đăng nhập' : 'chưa đăng nhập'}</span>
+                    <span className="cli-prof-state" title={loginTitle(p)}>{p.loggedIn ? 'đã đăng nhập' : 'chưa đăng nhập'}</span>
                     <button type="button" className="cli-text-btn" onClick={() => void login(p)} title="Mở cửa sổ đăng nhập tài khoản cho profile này"><LogIn size={12} /> Đăng nhập</button>
                     <button type="button" className="cli-icon" onClick={() => void remove(p)} title="Gỡ khỏi danh sách"><Trash2 size={12} /></button>
                   </div>
@@ -192,13 +199,12 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
       </div>
       <div className="cli-add">
         <select value={kind} onChange={e => setKind(e.target.value as CliKind)} aria-label="Loại CLI">
-          <option value="codex">Codex</option>
-          <option value="agy">Antigravity</option>
+          {KINDS.map(k => <option key={k} value={k}>{KIND_NAME[k]}</option>)}
         </select>
         <input value={name} onChange={e => setName(e.target.value)} placeholder="tên-profile" maxLength={32} onKeyDown={e => { if (e.key === 'Enter' && name.trim()) void add(); }} aria-label="Tên profile mới" />
         <button type="button" className="cli-text-btn" disabled={!name.trim() || busy === 'add'} onClick={() => void add()}><Plus size={12} /> Thêm</button>
       </div>
-      <p className="cli-profiles-foot">Mỗi profile là một thư mục riêng ({kind === 'codex' ? '~/.codex-<tên>' : '~/.agy-<tên>'}) đăng nhập một tài khoản riêng. Amee không đọc thông tin đăng nhập.</p>
+      <p className="cli-profiles-foot">Mỗi profile là một thư mục riêng ({PROFILE_DIR[kind]}) đăng nhập một tài khoản riêng. Amee không đọc thông tin đăng nhập.{kind === 'opencode' ? ' ' + t('Profile “default” dùng cấu hình OpenCode sẵn có của máy.') : ''}</p>
     </aside>
   );
 }
@@ -223,8 +229,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const [openedAt] = useState(Date.now);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
-  const loadProfiles = useCallback(() => {
-    window.studio.cli.profiles().then(setProfiles).catch(err => onToast(errText(err)));
+  const loadProfiles = useCallback((refresh = false) => {
+    window.studio.cli.profiles(refresh).then(setProfiles).catch(err => onToast(errText(err)));
   }, [onToast]);
   useEffect(() => { loadProfiles(); }, [loadProfiles]);
 
@@ -271,7 +277,15 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const modelList = ml && 'models' in ml ? ml.models : [];
   const modelId = profileId ? (prefs.model[profileId] ?? profile?.defaults.model ?? '') : '';
   const model = modelList.find(m => m.id === modelId) || null;
-  const effortList = profile?.kind === 'codex' ? (model?.efforts || []) : (ml && 'efforts' in ml ? ml.efforts : []);
+  // OpenCode: nhóm theo nhà cung cấp; nhãn giữ đúng id "provider/model" để chọn chính xác.
+  const modelGroups = useMemo(() => {
+    if (!modelList.some(m => m.group)) return null;
+    const map = new Map<string, typeof modelList>();
+    for (const m of modelList) { const g = m.group || ''; map.set(g, [...(map.get(g) || []), m]); }
+    return [...map.entries()];
+  }, [modelList]);
+  // Codex/OpenCode: mức suy nghĩ (OpenCode gọi là variant) theo từng model; agy: một danh sách chung.
+  const effortList = profile && profile.kind !== 'agy' ? (model?.efforts || []) : (ml && 'efforts' in ml ? ml.efforts : []);
   const effortRaw = profileId ? (prefs.effort[profileId] ?? (profile?.kind === 'codex' ? profile.defaults.effort : '')) : '';
   const effort = effortList.includes(effortRaw) ? effortRaw : '';
   const speed = profile?.kind === 'codex' ? (prefs.speed[profileId] ?? profile.defaults.speed) : false;
@@ -377,7 +391,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
             {!items.length && (
               <div className="cli-empty">
                 <h3>Vibe coding bằng CLI</h3>
-                <p>Codex CLI hoặc Antigravity CLI làm việc thẳng trong thư mục dự án: tự đọc, tạo, sửa, xoá file và chạy lệnh, không cần duyệt từng bước. Mỗi profile đăng nhập một tài khoản riêng; đổi profile khi hết hạn mức.</p>
+                <p>Codex CLI, Antigravity CLI hoặc OpenCode CLI làm việc thẳng trong thư mục dự án: tự đọc, tạo, sửa, xoá file và chạy lệnh, không cần duyệt từng bước. Mỗi profile đăng nhập một tài khoản riêng; đổi profile khi hết hạn mức.</p>
                 {!workspaceOpen && <p className="cli-warn">Hãy mở một thư mục dự án trước.</p>}
                 {profile && !profile.loggedIn && <p className="cli-warn">Profile “{profile.name}” có vẻ chưa đăng nhập. Mở Profile → Đăng nhập.</p>}
               </div>
@@ -392,7 +406,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
             quotas={quotas}
             selectedId={profileId}
             onSelect={id => updatePrefs(p => ({ ...p, profileId: id }))}
-            onReload={() => { loadProfiles(); setModels({}); }}
+            onReload={() => { loadProfiles(true); setModels({}); }}
             onQuota={loadQuota}
             onClose={() => setPanelOpen(false)}
             onToast={onToast}
@@ -436,15 +450,21 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
         />
         <div className="cli-controls">
           <select value={profileId} onChange={e => updatePrefs(p => ({ ...p, profileId: e.target.value }))} aria-label="Profile" title="Profile (tài khoản)">
-            {(['codex', 'agy'] as CliKind[]).map(k => (
-              <optgroup key={k} label={k === 'codex' ? 'Codex CLI' : 'Antigravity CLI'}>
+            {KINDS.map(k => (
+              <optgroup key={k} label={`${KIND_NAME[k]} CLI`}>
                 {profiles.filter(p => p.kind === k).map(p => <option key={p.id} value={p.id}>{p.name}{p.loggedIn ? '' : ' (chưa đăng nhập)'}</option>)}
               </optgroup>
             ))}
           </select>
           <select value={modelId} onChange={e => updatePrefs(p => ({ ...p, model: { ...p.model, [profileId]: e.target.value } }))} aria-label="Model" title={ml && 'error' in ml ? ml.error : (ml && 'note' in ml && ml.note) || 'Model'}>
-            <option value="">Model mặc định của profile</option>
-            {modelList.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            <option value="">{ml && 'defaultModel' in ml && ml.defaultModel ? t('Mặc định: {model}', { model: ml.defaultModel }) : 'Model mặc định của profile'}</option>
+            {modelGroups
+              ? modelGroups.map(([g, ms]) => (
+                <optgroup key={g} label={g}>
+                  {ms.map(m => <option key={m.id} value={m.id} title={m.label}>{m.label.startsWith(g + '/') ? m.label.slice(g.length + 1) : m.label}</option>)}
+                </optgroup>
+              ))
+              : modelList.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
             {modelId && !model && <option value={modelId}>{modelId}</option>}
           </select>
           {effortList.length > 0 && (
@@ -464,7 +484,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
             disabled={!workspaceOpen || running}
             count={files.length}
             onPick={list => void addFiles(list)}
-            title={profile?.kind === 'agy' ? 'Đính kèm ảnh hoặc tệp văn bản (Antigravity đọc từ thư mục tạm ngoài dự án)' : 'Đính kèm ảnh (gửi bằng -i) hoặc tệp văn bản (nhúng vào yêu cầu)'}
+            title={profile?.kind === 'agy' ? 'Đính kèm ảnh hoặc tệp văn bản (Antigravity đọc từ thư mục tạm ngoài dự án)' : profile?.kind === 'opencode' ? t('Đính kèm ảnh (gửi bằng -f) hoặc tệp văn bản (nhúng vào yêu cầu)') : 'Đính kèm ảnh (gửi bằng -i) hoặc tệp văn bản (nhúng vào yêu cầu)'}
           />
           <span className="cli-grow" />
           {window.studio.cli.queue && !running && (

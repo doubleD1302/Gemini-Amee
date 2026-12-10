@@ -276,3 +276,19 @@ test('context budget is set in TOKENS; an old character-based value is migrated 
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).contextBudgetTokens, 400000);
   assert.equal(new SettingsStore(file).get().contextBudgetTokens, 400000);
 });
+
+test('prompt delivery settings: auto with a 48k threshold by default, validated and persisted', () => {
+  assert.equal(DEFAULTS.promptDelivery, 'auto');
+  assert.equal(DEFAULTS.fileDeliveryThreshold, 48000);
+  assert.deepEqual(RANGES.fileDeliveryThreshold, [8000, 400000]);
+  assert.equal(sanitize({ promptDelivery: 'junk', fileDeliveryThreshold: 1 }).promptDelivery, 'auto');
+  assert.equal(sanitize({ fileDeliveryThreshold: 1 }).fileDeliveryThreshold, 8000);
+  const file = path.join(tmp('gps-set-'), 'settings.json');
+  const store = new SettingsStore(file);
+  assert.throws(() => store.set({ promptDelivery: 'always' }), /không hợp lệ/);
+  assert.throws(() => store.set({ fileDeliveryThreshold: 500 }), /8\.000/);
+  assert.deepEqual(store.set({ promptDelivery: 'inline', fileDeliveryThreshold: 60000 }).restartRequired, []);
+  const again = new SettingsStore(file).get();
+  assert.equal(again.promptDelivery, 'inline');
+  assert.equal(again.fileDeliveryThreshold, 60000);
+});

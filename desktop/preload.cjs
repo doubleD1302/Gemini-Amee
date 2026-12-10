@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('studio', {
   readFile: path => invoke('studio:read-file',path),
   writeFile: (path, content) => invoke('studio:write-file', path, content),
   search: query => invoke('studio:search',query),
+  folderPreview: (...args) => invoke('studio:folder-preview', ...args),
   prepare: (question,activePath,isFollowUp,opts) => invoke('studio:prepare',question,activePath,isFollowUp,opts),
   send: (question,activePath,isFollowUp,opts) => invoke('studio:send',question,activePath,isFollowUp,opts),
   cancelJob: id => invoke('studio:cancel', id),
@@ -102,6 +103,7 @@ contextBridge.exposeInMainWorld('studio', {
     save: id => invoke('received:save', id)
   },
   // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini; kết quả về qua onUi.
+  selectorRepair: (mode, rules) => invoke('gemini:selectors', mode, rules),
   uploadSource: target => invoke('gemini:upload-source', target),
   geminiUsage: language => invoke('gemini:usage', language),
   onUi: callback => {
@@ -161,6 +163,8 @@ contextBridge.exposeInMainWorld('studio', {
     clearLogs: () => invoke('preview:clear-logs'),
     open: url => invoke('preview:open', url),
     close: () => invoke('preview:close'),
+    comparisonShot: () => invoke('preview:comparison-shot'),
+    attachPair: (sid, reference, actual) => invoke('preview:attach-pair', sid, reference, actual),
     captureAttach: sid => invoke('preview:capture-attach', sid),
     onChange: callback => {
       const listener = (_event, st) => callback(st);
@@ -207,9 +211,9 @@ contextBridge.exposeInMainWorld('studio', {
       return () => ipcRenderer.removeListener('studio:sessions', listener);
     }
   },
-  // Codex CLI / Antigravity CLI: profile, model, hạn mức, phiên chạy trực tiếp trong thư mục project.
+  // Codex CLI / Antigravity CLI / OpenCode CLI: profile, model, hạn mức, phiên chạy trực tiếp trong thư mục project.
   cli: {
-    profiles: () => invoke('cli:profiles'),
+    profiles: refresh => invoke('cli:profiles', refresh === true),
     addProfile: (kind, name) => invoke('cli:add-profile', kind, name),
     removeProfile: id => invoke('cli:remove-profile', id),
     login: id => invoke('cli:login', id),

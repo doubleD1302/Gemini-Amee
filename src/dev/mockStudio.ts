@@ -188,7 +188,7 @@ function mockModelState() {
 }
 function emitModel() { const st = mockModelState(); modelListeners.forEach(fn => fn(st)); return st; }
 
-// CLI giả: profile Codex/Antigravity, model, hạn mức, một lượt chạy có lệnh + sửa file.
+// CLI giả: profile Codex/Antigravity/OpenCode, model, hạn mức, một lượt chạy có lệnh + sửa file.
 type MockCliItem = { id: string; at: number; role: string; text?: string; title?: string; detail?: string; status?: string; meta?: string; changes?: { path: string; kind: string }[] };
 const cliListeners = new Set<(st: unknown) => void>();
 const cliProfiles = [
@@ -197,20 +197,29 @@ const cliProfiles = [
   { id: 'codex:work', kind: 'codex', kindLabel: 'Codex CLI', name: 'work', home: 'C:/Users/demo/.codex-work', exists: true, loggedIn: true, defaults: { model: 'gpt-6.1-terra', effort: 'high', speed: true } },
   { id: 'codex:dev', kind: 'codex', kindLabel: 'Codex CLI', name: 'dev', home: 'C:/Users/demo/.codex-dev', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } },
   { id: 'agy:account1', kind: 'agy', kindLabel: 'Antigravity CLI', name: 'account1', home: 'C:/Users/demo/.agy-account1', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: false } },
-  { id: 'agy:account2', kind: 'agy', kindLabel: 'Antigravity CLI', name: 'account2', home: 'C:/Users/demo/.agy-account2', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }
-];
+  { id: 'agy:account2', kind: 'agy', kindLabel: 'Antigravity CLI', name: 'account2', home: 'C:/Users/demo/.agy-account2', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } },
+  { id: 'opencode:default', kind: 'opencode', kindLabel: 'OpenCode CLI', name: 'default', home: 'C:/Users/demo/.local/share/opencode', exists: true, loggedIn: true, system: true, accounts: ['Google AI Ultra plan'], defaults: { model: '', effort: '', speed: false } },
+  { id: 'opencode:zen', kind: 'opencode', kindLabel: 'OpenCode CLI', name: 'zen', home: 'C:/Users/demo/.opencode-zen', exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }
+] as { id: string; kind: string; kindLabel: string; name: string; home: string; exists: boolean; loggedIn: boolean; system?: boolean; accounts?: string[]; defaults: { model: string; effort: string; speed: boolean } }[];
+// 18 model đọc thật từ OpenCode 2.5.1 (2026-12-10) để xem giao diện chọn model.
+const OPENCODE_MOCK_MODELS = [{"id":"google-ai-plan/gemini-3.5-flash-lite","label":"google-ai-plan/gemini-3.5-flash-lite · Gemini 3.5 Flash-Lite","group":"google-ai-plan","efforts":["minimal","low","medium","high"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-4-carbon","label":"google-ai-plan/gemini-4-carbon · Gemini 4 Carbon","group":"google-ai-plan","efforts":["low","medium","high"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-4-hydrogen","label":"google-ai-plan/gemini-4-hydrogen · Gemini 4 Hydrogen","group":"google-ai-plan","efforts":["low","medium","high","xhigh"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-4-neon","label":"google-ai-plan/gemini-4-neon · Gemini 4 Neon","group":"google-ai-plan","efforts":["low","medium","high","xhigh"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-flash-lite-latest","label":"google-ai-plan/gemini-flash-lite-latest · Gemini Flash-Lite Latest","group":"google-ai-plan","efforts":["minimal","low","medium","high"],"defaultEffort":"","speed":""},{"id":"opencode/big-pickle","label":"opencode/big-pickle · Big Pickle","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/deepseek-v4.1-flash-free","label":"opencode/deepseek-v4.1-flash-free · DeepSeek V4.1 Flash Free","group":"opencode","efforts":["low","high","max"],"defaultEffort":"","speed":""},{"id":"opencode/flint-v1.1-free","label":"opencode/flint-v1.1-free · Flint 1.1 Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/hy4-flash-free","label":"opencode/hy4-flash-free · Hy4 flash Free","group":"opencode","efforts":["none","high"],"defaultEffort":"","speed":""},{"id":"opencode/iceman-free","label":"opencode/iceman-free · Iceman Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/mimo-v2.6-flash-free","label":"opencode/mimo-v2.6-flash-free · MiMo-V2.6-Flash Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/muse-ember-1.1-free","label":"opencode/muse-ember-1.1-free · Muse Ember 1.1 Free","group":"opencode","efforts":["minimal","low","medium","high","xhigh","max"],"defaultEffort":"","speed":""},{"id":"opencode/nemotron-3.5-lightning-free","label":"opencode/nemotron-3.5-lightning-free · Nemotron 3.5 Lightning Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/nemotron-3.5-super-vl-free","label":"opencode/nemotron-3.5-super-vl-free · Nemotron 3.5 Super VL Free","group":"opencode","efforts":["none","minimal","low","medium","high","xhigh"],"defaultEffort":"","speed":""},{"id":"opencode/seaglass-alpha-free","label":"opencode/seaglass-alpha-free · Seaglass Alpha Free","group":"opencode","efforts":["minimal","low","medium","high","xhigh","max"],"defaultEffort":"","speed":""},{"id":"opencode/subq-savant-1.4-free","label":"opencode/subq-savant-1.4-free · SubQ Savant 1.4 Free","group":"opencode","efforts":["low","high","max"],"defaultEffort":"","speed":""},{"id":"opencode/tidepool-alpha-free","label":"opencode/tidepool-alpha-free · Tidepool Alpha Free","group":"opencode","efforts":["minimal","low","medium","high","xhigh","max"],"defaultEffort":"","speed":""},{"id":"opencode/tinsel-alpha-free","label":"opencode/tinsel-alpha-free · Tinsel Alpha Free","group":"opencode","efforts":["max"],"defaultEffort":"","speed":""}];
+const MOCK_KIND_LABEL: Record<string, string> = { codex: 'Codex CLI', agy: 'Antigravity CLI', opencode: 'OpenCode CLI' };
 const cliState: Record<string, { id: string; status: string; profileId: string; kind: string; model: string; effort: string; speed: boolean; thread: string; items: MockCliItem[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string }> = {};
 const cliGet = (sid: string) => (cliState[sid] ||= { id: sid, status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '' });
 const cliEmit = (sid: string) => { const st = JSON.parse(JSON.stringify(cliGet(sid))); cliListeners.forEach(fn => fn(st)); };
 const cli = {
   profiles: async () => cliProfiles,
-  addProfile: async (kind: string, name: string) => { const p = { id: `${kind}:${name}`, kind, kindLabel: kind === 'codex' ? 'Codex CLI' : 'Antigravity CLI', name, home: `C:/Users/demo/.${kind === 'codex' ? 'codex' : 'agy'}-${name}`, exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }; cliProfiles.push(p); return p; },
+  addProfile: async (kind: string, name: string) => { const p = { id: `${kind}:${name}`, kind, kindLabel: MOCK_KIND_LABEL[kind] || kind, name, home: `C:/Users/demo/.${kind}-${name}`, exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }; cliProfiles.push(p); return p; },
   removeProfile: async (id: string) => { const i = cliProfiles.findIndex(p => p.id === id); if (i >= 0) cliProfiles.splice(i, 1); return { ok: true }; },
   login: async () => ({ ok: true, hint: 'Đã mở cửa sổ đăng nhập (giả lập).' }),
-  models: async (id: string) => id.startsWith('codex')
+  models: async (id: string) => id.startsWith('opencode')
+    ? { models: OPENCODE_MOCK_MODELS, efforts: [], defaultModel: 'google-ai-plan/gemini-4-hydrogen' }
+    : id.startsWith('codex')
     ? { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: 'medium', speed: '1.5x nhanh hơn, tiêu hạn mức nhiều hơn' }, { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', efforts: ['low', 'medium', 'high'], defaultEffort: 'low', speed: '1.5x nhanh hơn' }], efforts: [] }
     : { models: [{ id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', efforts: [], defaultEffort: '', speed: '' }, { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', efforts: [], defaultEffort: '', speed: '' }], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  quota: async (id: string) => id.startsWith('codex')
+  quota: async (id: string) => id.startsWith('opencode')
+    ? { windows: [], at: Date.now(), source: 'OpenCode', today: '15.369 token vào · 112 ra (2 yêu cầu)', note: 'OpenCode không cung cấp hạn mức cho tài khoản của profile này (chỉ gói OpenCode Go/Zen có). Hôm nay: 15.369 token vào · 112 ra (2 yêu cầu).' }
+    : id.startsWith('codex')
     ? { windows: [{ label: '5 giờ', usedPercent: 9, resetsAt: Date.now() + 3 * 3600e3 }, { label: 'Tuần', usedPercent: 40, resetsAt: Date.now() + 4 * 86400e3 }], at: Date.now() }
     : { windows: [{ group: 'Gemini Models', label: 'Tuần', usedPercent: 97, resetsAt: Date.now() + 4 * 86400e3 }, { group: 'Gemini Models', label: '5 giờ', usedPercent: 1, resetsAt: Date.now() + 2 * 3600e3 }, { group: 'Claude and GPT models', label: 'Tuần', usedPercent: 100, resetsAt: Date.now() + 86400e3 }], at: Date.now() },
   state: async (sid: string) => cliGet(sid),
@@ -241,14 +250,14 @@ function remoteEmit() { for (const fn of remoteListeners) fn({ ...remoteInfo });
 const defaultSettings: AppSettings = {
   maxTurns: 25, contextBudgetTokens: 70000, contextFiles: 12, contextChars: 48000,
   bridgePort: 47821, checkpointDir: '', autoApplyEdits: true, autoRunCommands: true,
-  remoteEnabled: false, remotePort: 47823, replyLanguage: 'auto',
+  remoteEnabled: false, remotePort: 47823, replyLanguage: 'auto', promptDelivery: 'auto', fileDeliveryThreshold: 48000,
 };
 let mockSettings = { ...defaultSettings };
 function settingsPayload(): SettingsPayload {
   return {
     settings: mockSettings, defaults: defaultSettings,
-    ranges: { maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535] },
-    labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetTokens: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (token)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' },
+    ranges: { maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], fileDeliveryThreshold: [8000, 400000], bridgePort: [1025, 65535] },
+    labels: { maxTurns: 'Số lượt tối đa mỗi lần chạy', contextBudgetTokens: 'Ngân sách ngữ cảnh mỗi cuộc trò chuyện (token)', contextFiles: 'Số file tối đa gửi kèm', contextChars: 'Số ký tự tối đa gửi kèm', fileDeliveryThreshold: 'Ngưỡng chuyển sang tệp .txt (ký tự)', promptDelivery: 'Cách gửi prompt dài', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint' },
     languages: [
       { id: 'auto', label: 'Tự động (theo câu hỏi)' }, { id: 'vi', label: 'Tiếng Việt' }, { id: 'en', label: 'English' },
       { id: 'zh', label: '中文（简体）' }, { id: 'ja', label: '日本語' }, { id: 'ko', label: '한국어' },

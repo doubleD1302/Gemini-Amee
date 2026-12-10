@@ -45,7 +45,7 @@ export function chatMenuItems(ctx: ChatMenuContext): SessionMenuItem[] {
     { id: 'move', label: 'Chuyển sang dự án', submenu: true, separatorBefore: true, disabled: ctx.busy || ctx.moveTargets === 0,
       hint: ctx.busy ? BUSY_HINT : ctx.moveTargets === 0 ? 'Chưa có dự án đã lưu nào khác' : undefined },
     { id: 'cli', label: 'Tiếp tục bằng CLI', disabled: !ctx.hasMessages || !ctx.hasWorkspace,
-      hint: !ctx.hasWorkspace ? 'Mở thư mục của cuộc trò chuyện này để dùng CLI' : !ctx.hasMessages ? 'Chưa có nội dung để chuyển' : 'Đưa nội dung cuộc trò chuyện vào khung CLI (Codex / Antigravity) — bấm Gửi để chạy' },
+      hint: !ctx.hasWorkspace ? 'Mở thư mục của cuộc trò chuyện này để dùng CLI' : !ctx.hasMessages ? 'Chưa có nội dung để chuyển' : 'Đưa nội dung cuộc trò chuyện vào khung CLI (Codex / Antigravity / OpenCode) — bấm Gửi để chạy' },
     { id: 'archive', label: 'Lưu trữ', shortcut: 'A', separatorBefore: true, disabled: ctx.busy, hint: ctx.busy ? BUSY_HINT : undefined },
     { id: 'delete', label: 'Xoá', shortcut: 'Backspace', danger: true, disabled: ctx.busy, hint: ctx.busy ? BUSY_HINT : undefined }
   ];

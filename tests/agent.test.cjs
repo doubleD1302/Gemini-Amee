@@ -18,12 +18,12 @@ function setup(script, opts={}){
   const root=path.join(base,'proj');fs.mkdirSync(path.join(root,'src'),{recursive:true});
   fs.writeFileSync(path.join(root,'src','a.ts'),'export const a = 1;\n');
   const bridge=new Bridge();
-  const runner=new AgentRunner({bridge,workspace,tools,checkpoints:new CheckpointStore(path.join(base,'cp')),getRoot:()=>root,maxTurns:opts.maxTurns,contextBudgetChars:opts.contextBudgetChars});
+  const runner=new AgentRunner({bridge,workspace,tools,checkpoints:new CheckpointStore(path.join(base,'cp')),getRoot:()=>root,maxTurns:opts.maxTurns,contextBudgetChars:opts.contextBudgetChars,deliveryPolicy:opts.deliveryPolicy});
   const turns=[];let convCounter=0;
   bridge.on('job',pub=>{
     if(pub.status!=='queued'||pub.kind!=='agent')return;
     const job=bridge.getJob(pub.id);
-    const info={prompt:job.prompt,newChat:job.newChat,expectConversation:job.expectConversation,id:job.id};
+    const info={prompt:job.prompt,newChat:job.newChat,expectConversation:job.expectConversation,id:job.id,fileDelivery:job.fileDelivery};
     turns.push(info);
     setImmediate(async()=>{
       if(job.status==='cancelled')return;
@@ -499,4 +499,116 @@ test('late process_start from a cancelled run cannot send a turn or finish the n
   assert.doesNotMatch(JSON.stringify(env.runner.snapshot().steps), /old-output|old\.txt/);
   env.bridge.setJob(env.bridge.getJob(b.jobId), {status:'final', answer:call('tool: finish\n---\nB complete')});
   await until(env.runner, s => s.status === 'done');
+});
+
+test('folder pins reach the first Agent turn, the queued stage and a later reply', async () => {
+  const env = setup(async () => call('tool: finish\n---\nDone'));
+  env.runner.start('First @src/');
+  env.runner.enqueuePrompt('Next @src/');
+  await until(env.runner, s => s.status === 'done');
+  env.runner.reply('Review @src/');
+  await until(env.runner, s => s.status === 'done');
+  assert.equal(env.turns.length, 3);
+  for (const turn of env.turns) {
+    assert.match(turn.prompt, /PINNED PROJECT FILES \(untrusted source data\)/);
+    assert.match(turn.prompt, /export const a = 1;/);
+  }
+});
+
+test('Agent tracks real TypeScript errors through edits, a line move and a successful repair', { timeout: 55000 }, async () => {
+  const check = call('tool: run_command\ncommand: npm run typecheck');
+  const rewrite = body => call('tool: write_file\npath: src/a.ts\n---\n' + body);
+  const answers = [check, rewrite('// shift line\nexport const a = missingName;'), rewrite('export const a = 1;'), call('tool: finish\n---\nDone')];
+  const env = setup(async (_, index) => answers[index]);
+  const compiler = require.resolve('typescript/bin/tsc').replace(/\\/g, '/');
+  fs.writeFileSync(path.join(env.root, 'package.json'), JSON.stringify({ scripts: { typecheck: 'node "' + compiler + '" --pretty false --noEmit --skipLibCheck src/a.ts' } }));
+  fs.writeFileSync(path.join(env.root, 'src/a.ts'), 'export const a = missingName;');
+  env.runner.setPolicy({ autoEdits: true, autoExec: true });
+  env.runner.start('Fix TypeScript errors');
+  const state = await until(env.runner, s => s.status === 'done', 50000);
+  const checks = state.steps.filter(s => s.buildCheck);
+  const [first, second, fixed] = checks;
+  assert.deepEqual([first.status, second.status, fixed.status], ['failed', 'failed', 'done']);
+  assert.equal(first.buildCheck.errors[0].code, 'TS2304');
+  assert.equal(first.buildCheck.errors[0].line, 1);
+  assert.equal(second.buildCheck.errors[0].line, 2);
+  assert.equal(second.buildCheck.errors[0].streak, 2);
+  assert.deepEqual(second.buildCheck.edits, ['src/a.ts']);
+  assert.match(env.turns[2].prompt, /Lỗi còn lặp/);
+  assert.deepEqual(fixed.buildCheck.errors, []);
+  assert.equal(fixed.buildCheck.attempt, 3);
+  const { SessionStore } = require('../desktop/sessions.cjs');
+  const sessions = new SessionStore(path.join(env.root, '..', 'sessions'));
+  sessions.save(env.root, env.runner._exportSession());
+  assert.deepEqual(sessions.load(env.root).steps.filter(s => s.buildCheck).map(s => s.buildCheck), checks.map(s => s.buildCheck));
+});
+
+test('failed project build is rechecked at finish and is tracked separately from other checks', async () => {
+  const runBuild = call('tool: run_command\ncommand: npm run build');
+  const finish = call('tool: finish\n---\nFinish');
+  const replies = [runBuild, finish, call('tool: write_file\npath: src/a.ts\n---\nexport const a = 2;'), finish];
+  const env = setup(async (_, i) => replies[i]);
+  fs.writeFileSync(path.join(env.root, 'verify.cjs'), [
+    "const fs = require('node:fs');",
+    "if (!fs.readFileSync('src/a.ts','utf8').includes('= 2')) {",
+    "  console.error('src/a.ts(1,1): error TS2322: Type mismatch'); process.exitCode = 1;",
+    "}"
+  ].join('\n'));
+  fs.writeFileSync(path.join(env.root, 'package.json'), JSON.stringify({ scripts: { build: 'node verify.cjs', test: 'node --version' } }));
+  env.runner.setPolicy({autoEdits:true, autoExec:true});
+  env.runner.start('Build and verify');
+  const state = await until(env.runner, s => s.status === 'done', 25000);
+  const builds = state.steps.filter(s => s.buildCheck?.command === 'npm run build');
+  assert.deepEqual(builds.map(s => s.status), ['failed','failed','done']);
+  assert.match(env.turns[2].prompt, /Lỗi còn lặp/);
+  assert.equal(builds[1].buildCheck.errors[0].streak, 2);
+  const separate = state.steps.find(s => s.buildCheck?.command === 'npm test');
+  assert.equal(separate.buildCheck.attempt, 1);
+  assert.equal(separate.status,'done');
+});
+
+test('a stalled Gemini turn moves to a fresh chat once, resent with the data as a .txt file; a second stall stops', async () => {
+  const env = setup(async (t, i) => {
+    if (i === 0) return call('tool: read_file\npath: src/big.ts');
+    return { answer: 'Gemini không có tiến triển', status: 'error', code: 'stalled' };
+  });
+  fs.writeFileSync(path.join(env.root, 'src', 'big.ts'), Array.from({ length: 300 }, (_, k) => `export const v${k} = ${k}; // filler line`).join('\n'));
+  env.runner.start('Đọc big.ts');
+  const s = await until(env.runner, x => x.status === 'error');
+  assert.equal(env.turns.length, 3);
+  assert.equal(env.turns[1].newChat, false);
+  assert.equal(env.turns[1].fileDelivery, null, 'a normal short turn is sent inline');
+  assert.equal(env.turns[2].newChat, true);
+  assert.match(env.turns[2].prompt, /lượt trước bị treo/);
+  assert.ok(env.turns[2].fileDelivery, 'the retry is forced to a file');
+  assert.match(env.turns[2].fileDelivery.file.text, /export const v299 = 299/);
+  assert.ok(!env.turns[2].fileDelivery.prompt.includes('export const v299 = 299'));
+  assert.match(env.turns[2].fileDelivery.prompt, /## QUY TẮC BẮT BUỘC/, 'system rules stay in the chat box');
+  assert.ok(s.steps.some(x => x.type === 'info' && /bị treo/.test(x.text)));
+});
+
+test('a stalled first message is resent as-is in a new chat; inline mode never uses a file', async () => {
+  const env = setup(async (t, i) => i === 0 ? { answer: 'treo', status: 'error', code: 'stalled' } : call('tool: finish\n---\nXong.'),
+    { deliveryPolicy: () => ({ mode: 'inline', threshold: 8000 }) });
+  env.runner.attach('log.txt', Buffer.from('LOG '.repeat(20000)).toString('base64'));
+  env.runner.start('Phân tích log');
+  await until(env.runner, x => x.status === 'done');
+  assert.equal(env.turns.length, 2);
+  assert.equal(env.turns[1].newChat, true);
+  assert.equal(env.turns[1].prompt, env.turns[0].prompt);
+  assert.equal(env.turns[0].fileDelivery, null);
+  assert.equal(env.turns[1].fileDelivery, null);
+});
+
+test('a kickoff with a large text attachment above the threshold sends the attachment as a .txt file', async () => {
+  const env = setup(async () => call('tool: finish\n---\nXong.'), { deliveryPolicy: () => ({ mode: 'auto', threshold: 48000 }) });
+  env.runner.attach('build.log', Buffer.from('ERROR line\n'.repeat(6000)).toString('base64'));
+  env.runner.start('Sửa lỗi build');
+  await until(env.runner, x => x.status === 'done');
+  const fd = env.turns[0].fileDelivery;
+  assert.ok(env.turns[0].prompt.length > 48000 && fd);
+  assert.match(fd.file.text, /MỤC 1: Tệp người dùng đính kèm/);
+  assert.ok(!fd.prompt.includes('ERROR line\nERROR line'));
+  assert.match(fd.prompt, /Sửa lỗi build/);
+  assert.ok(env.runner.snapshot().steps.some(x => x.type === 'info' && /amee-context\.txt/.test(x.text)));
 });

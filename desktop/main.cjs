@@ -23,9 +23,10 @@ const git = require('./git.cjs');
 const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
 const { CliProfileStore } = require('./cli-profiles.cjs');
-const { CliService, cliHistoryId } = require('./cli-runner.cjs');
+const { CliService, cliHistoryId, KIND_NAME: CLI_KIND_NAME } = require('./cli-runner.cjs');
 const { WorkHistory, ChatHistory } = require('./work-history.cjs');
 const attachmentsLib = require('./attachments.cjs');
+const { planDelivery } = require('./delivery.cjs');
 const { ReceivedStore } = require('./received.cjs');
 const { RemoteServer, loadOrCreateToken, saveToken, newToken, lanAddresses, liteAgent } = require('./remote.cjs');
 let cliProfiles = null;
@@ -170,6 +171,16 @@ function applyLiveSettings(s) {
     if (typeof s.autoRunCommands === 'boolean' && r.defaultAutoExec !== s.autoRunCommands) r.setDefaultAutoExec(s.autoRunCommands);
   }
 }
+/** Cách gửi prompt dài hiện hành (Cài đặt, áp dụng ngay). */
+function deliveryPolicy() {
+  const s = settingsStore ? settingsStore.get() : SETTING_DEFAULTS;
+  return { mode: s.promptDelivery, threshold: s.fileDeliveryThreshold };
+}
+/** Kế hoạch gửi kèm tệp .txt cho một prompt Chat (null = gửi thẳng). `data` là các đoạn dữ liệu có thật trong prompt. */
+function chatFileDelivery(prompt, data, { force = false } = {}) {
+  const plan = planDelivery(prompt, { ...deliveryPolicy(), data, force });
+  return plan.mode === 'file' ? { prompt: plan.prompt, file: plan.file } : null;
+}
 function settingsPayload(extra = {}) {
   const languages = Object.entries(REPLY_LANGUAGES).map(([id, { label }]) => ({ id, label }));
   return { settings: settingsStore.get(), defaults: SETTING_DEFAULTS, ranges: SETTING_RANGES, labels: SETTING_LABELS, languages, restartKeys: RESTART_KEYS, version: APP_VERSION, checkpointDirInUse: checkpoints ? checkpoints.dir : '', ...extra };
@@ -181,7 +192,7 @@ function makeRunner(slot, opts = {}) {
   const wt = opts.worktree || null;
   const activeRoot = wt ? wt.path : mainRoot;
   const worktreeInfo = wt ? { path: wt.path, branch: wt.branch || '', slot: sid } : null;
-  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), replyLanguage: cfg.replyLanguage, bridge, workspace, tools, checkpoints, getRoot: () => activeRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1, worktreeInfo });
+  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), replyLanguage: cfg.replyLanguage, bridge, workspace, tools, checkpoints, getRoot: () => activeRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1, worktreeInfo, deliveryPolicy });
   if (wt) r._worktreeMeta = { mainRoot, path: wt.path, baseline: wt.baseline || {} };
   let lastStatus = '';
   let lastPendingIds = '';
@@ -401,7 +412,7 @@ app.whenReady().then(async () => {
     const wt = runners.get(slot)?._worktreeMeta;
     history.save(wt?.path === root ? wt.mainRoot : root, 'agent', slot, root, data);
   });
-  // CLI (Codex / Antigravity): profile lưu ở userData; mỗi profile một thư mục đăng nhập riêng trong thư mục người dùng.
+  // CLI (Codex / Antigravity / OpenCode): profile lưu ở userData; mỗi profile một thư mục đăng nhập riêng trong thư mục người dùng.
   assistant = new LocalAssistant({ workspace, git, sessions: sessionStore, statsFile: path.join(userData, 'assistant.json') });
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
   cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, attachDir: path.join(userData, 'cli-attachments'), sessionDir: path.join(userData, 'cli-sessions'),
@@ -410,8 +421,9 @@ app.whenReady().then(async () => {
     s.on('state', st => { send('studio:cli', st); if (remote) remote.broadcast('cli', st); });
     s.on('finished', info => {
       cli.invalidateQuota(info.profileId);
-      if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, info.kind === 'codex' ? 'Codex' : 'Antigravity');
-      else if (info.status === 'error') notifier.agentAttention({ kind: 'cli-error', id: `cli:${info.sessionId}:${Date.now()}` }, info.kind === 'codex' ? 'Codex' : 'Antigravity');
+      const cliName = CLI_KIND_NAME[info.kind] || 'CLI';
+      if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, cliName);
+      else if (info.status === 'error') notifier.agentAttention({ kind: 'cli-error', id: `cli:${info.sessionId}:${Date.now()}` }, cliName);
     });
   };
   // Điều khiển từ điện thoại: mã ghép nối riêng (userData), server chỉ chạy khi bật trong Cài đặt.
@@ -433,14 +445,19 @@ app.whenReady().then(async () => {
         if (m && job.status !== 'queued') lastChatUrl = m[0];
         if (job.status === 'final') chatActive = true;
       }
-      // Tab Gemini đang ở cuộc trò chuyện khác → gửi lại kèm TOÀN BỘ ngữ cảnh trong chat mới (bản cũ làm mất snapshot).
-      if (current && job.status === 'error' && job.code === 'conversation_mismatch' && !meta.retried && (currentRoot || meta.media)) {
+      // Gửi lại kèm TOÀN BỘ ngữ cảnh trong chat mới (bản cũ làm mất snapshot) khi:
+      // - tab Gemini đang ở cuộc trò chuyện khác;
+      // - lượt bị treo (extension báo 'stalled'): chat cũ còn câu hỏi chưa trả lời, gửi lại bằng tệp .txt (phép đo 10/12/2026).
+      const retryable = job.code === 'conversation_mismatch' || (job.code === 'stalled' && !meta.media);
+      if (current && job.status === 'error' && retryable && !meta.retried && (currentRoot || meta.media)) {
         meta.retried = true;
         try {
-          const prompt = meta.media ? meta.question : workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, priorMessages: meta.priorMessages, replyLanguage: meta.replyLanguage }).prompt;
+          const ctx = meta.media ? { prompt: meta.question, dataSections: [] } : workspace.buildContext(currentRoot, meta.question, { activePath: meta.activePath, priorMessages: meta.priorMessages, replyLanguage: meta.replyLanguage });
+          const prompt = ctx.prompt + (meta.attText || '');
+          const data = meta.attText ? [...ctx.dataSections, { label: 'Tệp người dùng đính kèm', text: meta.attText }] : ctx.dataSections;
           lastChatUrl = null; chatActive = false;
           lastChatReplyLanguage = meta.media ? 'auto' : meta.replyLanguage;
-          bridge.requeue(job.id, { prompt: prompt + (meta.attText || ''), newChat: true });
+          bridge.requeue(job.id, { prompt, newChat: true, fileDelivery: meta.media ? null : chatFileDelivery(prompt, data, { force: job.code === 'stalled' }) });
           return;
         } catch { /* rơi xuống: báo lỗi như bình thường */ }
       }
@@ -604,6 +621,12 @@ app.whenReady().then(async () => {
   ipcMain.handle('studio:search', (_event, query) => workspace.grepProject(requireWorkspace(), String(query).slice(0,200)));
   // Tạo ảnh/video/nhạc (công cụ Gemini): chỉ gửi đúng câu mô tả, không kèm mã nguồn dự án.
   const isMediaTool = opts => !!(opts && ['image', 'video', 'music'].includes(opts.tool));
+  ipcMain.handle('studio:folder-preview', (_event, question, activePath, isFollowUp, sessionId, agentId) => {
+    const root = agentId ? R(agentId).getRoot() : requireWorkspace();
+    const sameSession = !sessionId || !lastChatSessionId || sessionId === lastChatSessionId;
+    const followUp = !agentId && isFollowUp && chatActive && sameSession && settingsStore.get().replyLanguage === lastChatReplyLanguage;
+    return workspace.buildContext(root, question, { activePath: agentId ? '' : activePath, isFollowUp: followUp, pinsOnly: !!agentId }).folderStats;
+  });
   ipcMain.handle('studio:prepare', (_event, question, activePath='', isFollowUp=false, opts=null) => {
     const priorMessages = opts && Array.isArray(opts.priorMessages) ? opts.priorMessages : undefined;
     const ctx = isMediaTool(opts)
@@ -635,7 +658,10 @@ app.whenReady().then(async () => {
       chatGeneration++;
     }
     if (sessionId) lastChatSessionId = sessionId;
-    const queued = bridge.enqueue(String(question), context.prompt + attText, context.included, { kind: 'chat', newChat: !followUp, expectConversation: followUp ? lastChatUrl : null, attachments: images, tool: opts && opts.tool, personal: opts && typeof opts.personal === 'boolean' ? opts.personal : undefined });
+    const fullPrompt = context.prompt + attText;
+    // Prompt dài: chuyển phần dữ liệu (mã nguồn, lịch sử, tệp văn bản đính kèm) sang tệp .txt; câu hỏi + chỉ dẫn ở lại ô chat.
+    const fileDelivery = media ? null : chatFileDelivery(fullPrompt, [...(context.dataSections || []), ...(attText ? [{ label: 'Tệp người dùng đính kèm', text: attText }] : [])]);
+    const queued = bridge.enqueue(String(question), fullPrompt, context.included, { kind: 'chat', newChat: !followUp, fileDelivery, expectConversation: followUp ? lastChatUrl : null, attachments: images, tool: opts && opts.tool, personal: opts && typeof opts.personal === 'boolean' ? opts.personal : undefined });
     if (!media || !followUp) lastChatReplyLanguage = media ? 'auto' : replyLanguage;
     chatJobs.set(queued.id, { question: String(question), activePath, priorMessages, attText, media, replyLanguage, generation: chatGeneration, retried: false });
     return { ...queued, characters: context.characters + attText.length, attachmentCount: list.length };
@@ -658,6 +684,7 @@ app.whenReady().then(async () => {
   });
   // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini (người dùng chọn tệp ở đó).
   ipcMain.handle('gemini:upload-source', (_event, target) => bridge.requestUiAction('upload', String(target || '')));
+  ipcMain.handle('gemini:selectors', (_event, mode, rules) => bridge.repairSelectors(mode, rules));
   ipcMain.handle('gemini:usage', (_event, language) => bridge.checkUsage(language));
   ipcMain.handle('studio:cancel', (_event, id) => {
     chatJobs.delete(String(id || ''));
@@ -776,6 +803,18 @@ app.whenReady().then(async () => {
   ipcMain.handle('preview:clear-logs', () => preview.clearLogs());
   ipcMain.handle('preview:open', (_event, url) => preview.open(String(url || '')));
   ipcMain.handle('preview:close', () => { preview.close(); return preview.status(); });
+  ipcMain.handle('preview:comparison-shot', async () => {
+    const shot = await preview.capture({ originalSize: true });
+    return { data: shot.png.toString('base64'), url: shot.url };
+  });
+  ipcMain.handle('preview:attach-pair', (_event, sid, reference, actual) => {
+    const runner = R(sid);
+    const first = attachmentsLib.normalize({ name: 'anh-mau.png', base64: reference }, runner.attachments);
+    const second = attachmentsLib.normalize({ name: 'localhost.png', base64: actual }, [...runner.attachments, first]);
+    if (first.mime !== 'image/png' || second.mime !== 'image/png') throw Error('Cần hai ảnh PNG.');
+    runner.attachments.push(first, second);
+    runner.emitState();
+  });
   ipcMain.handle('preview:capture-attach', async (_event, sid) => {
     const shot = await preview.capture();
     const info = R(sid).attach('xem-truoc.png', shot.png.toString('base64'));   // vào hàng đính kèm; chỉ rời máy khi bạn gửi tin nhắn
@@ -888,8 +927,12 @@ app.whenReady().then(async () => {
     for (const p of res.paths) send('studio:file-written', { path: p });
     return res;
   });
-  // ----- CLI: Codex CLI / Antigravity CLI -----
-  ipcMain.handle('cli:profiles', () => cliProfiles.list());
+  // ----- CLI: Codex CLI / Antigravity CLI / OpenCode CLI -----
+  ipcMain.handle('cli:profiles', async (_event, refresh) => {
+    // OpenCode lưu đăng nhập trong opencode.db ⇒ hỏi `opencode auth list` (có bộ nhớ đệm 60s), chờ tối đa 4s.
+    await Promise.race([cli.refreshAuth(null, { force: refresh === true }).catch(() => {}), new Promise(r => setTimeout(r, 4000))]);
+    return cliProfiles.list();
+  });
   ipcMain.handle('cli:add-profile', (_event, kind, name) => cliProfiles.add(String(kind || ''), String(name || '')));
   ipcMain.handle('cli:remove-profile', (_event, id) => {
     for (const s of cli.sessions.values()) if (s.isRunning() && s.state.profileId === String(id)) throw new Error('Profile đang chạy trong một phiên CLI.');

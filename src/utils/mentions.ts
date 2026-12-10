@@ -19,6 +19,8 @@ export const MAX_PINNED = 8;
 /** Trả về truy vấn @ đang gõ tại vị trí con trỏ, hoặc null nếu con trỏ không nằm trong một @mention. */
 export function findMentionAt(text: string, caret: number): MentionQuery | null {
   if (caret < 1 || caret > text.length) return null;
+  const quoted = /(?:^|[\s(\[{"'\x60])@"([^"\r\n]*)$/.exec(text.slice(0, caret));
+  if (quoted) return { start: caret - quoted[1].length - 2, query: quoted[1] };
   let i = caret - 1;
   while (i >= 0) {
     const ch = text[i];
@@ -47,13 +49,21 @@ function subsequenceScore(hay: string, needle: string): number {
   return score;
 }
 
+export function mentionChoices(paths: string[]): string[] {
+  const folders = new Set<string>();
+  for (const path of paths) {
+    for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) folders.add(path.slice(0, i + 1));
+  }
+  return [...folders, ...paths];
+}
+
 /** Xếp hạng đường dẫn file cho truy vấn @ (không phân biệt hoa/thường, chấp nhận dấu \ của Windows). */
 export function rankMentionFiles(paths: string[], query: string, limit = 8): string[] {
   const q = query.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
   const scored: Array<{ path: string; score: number }> = [];
   for (const path of paths) {
     const p = path.toLowerCase();
-    const name = p.slice(p.lastIndexOf('/') + 1);
+    const name = p.replace(/\/$/, '').split('/').pop() || p;
     let score: number;
     if (!q) score = 100 - Math.min(99, p.split('/').length * 10 + p.length / 20);
     else if (p === q) score = 10000;
@@ -78,7 +88,11 @@ export function applyMention(text: string, mention: MentionQuery, caret: number,
   // Bỏ cả phần còn lại của "từ" sau con trỏ (khi người dùng sửa giữa chừng một @mention cũ).
   let end = caret;
   while (end < text.length && !STOP.test(text[end])) end++;
-  const insert = `@${path}`;
+  if (text[mention.start + 1] === '"') {
+    const close = text.indexOf('"', caret);
+    if (close >= caret && !text.slice(caret, close).includes('\n')) end = close + 1;
+  }
+  const insert = STOP.test(path) ? '@"' + path + '"' : '@' + path;
   const after = text.slice(end);
   const hasSpace = after.startsWith(' ');
   const sep = hasSpace || after.startsWith('\n') ? '' : ' ';
@@ -91,10 +105,10 @@ export function applyMention(text: string, mention: MentionQuery, caret: number,
 export function extractMentions(text: string, paths: string[]): string[] {
   const byLower = new Map(paths.map(p => [p.toLowerCase(), p]));
   const out: string[] = [];
-  const re = /(^|[\s(\[{"'`])@([^\s@"'`<>|()[\]{}]+)/g;
+  const re = /(^|[\s(\[{"'`])@(?:"([^"\r\n]+)"|([^\s@"'\x60<>|()[\]{}]+))/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) && out.length < MAX_PINNED) {
-    const raw = m[2].replace(/\\/g, '/').replace(/^\.\//, '').replace(/[.,;:!?]+$/, '').toLowerCase();
+    const raw = (m[2] ?? m[3].replace(/[.,;:!?]+$/, '')).replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
     const hit = byLower.get(raw);
     if (hit && !out.includes(hit)) out.push(hit);
   }
@@ -103,6 +117,11 @@ export function extractMentions(text: string, paths: string[]): string[] {
 
 /** Bỏ một @mention khỏi câu hỏi (nút × trên chip). */
 export function removeMention(text: string, path: string): string {
-  const esc = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return text.replace(new RegExp(`(^|[\\s(\\[{"'\`])@${esc}(?=$|[\\s.,;:!?)\\]}])\\s?`, 'gi'), '$1').replace(/[ \t]{2,}/g, ' ');
+  const re = /(?<![^\s(\[{"'\x60])@(?:"([^"\r\n]+)"|([^\s@"'\x60<>|()[\]{}]+))(\s?)/g;
+  return text.replace(re, (whole, quoted, word, space) => {
+    const raw = quoted ?? word.replace(/[.,;:!?]+$/, '');
+    if (raw.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase() !== path.toLowerCase()) return whole;
+    const punctuation = quoted === undefined ? word.slice(raw.length) : '';
+    return punctuation ? punctuation + space : '';
+  }).replace(/[ \t]{2,}/g, ' ');
 }

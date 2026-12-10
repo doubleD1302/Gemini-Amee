@@ -19,16 +19,48 @@ const fixture = '<div class="input-area"><textarea aria-label="prompt"></textare
       document.querySelector('main').append(q, r);
     };
     turns.forEach(render);
-    document.querySelector('button').onclick = () => {
-      const prompt = document.querySelector('textarea').value;
+    // /app/nofile…: trang không nhận tệp dán vào. /app/stall…: bấm Gửi xong Gemini "bận" mãi, không có chữ.
+    const flags = location.pathname;
+    document.querySelector('textarea').addEventListener('paste', event => {
+      const files = event.clipboardData && event.clipboardData.files;
+      if (!files || !files.length || flags.includes('nofile')) return;
+      event.preventDefault();
+      const file = files[0];
+      file.text().then(text => {
+        const preview = document.createElement('uploader-file-preview');
+        preview.dataset.chars = String(text.length);
+        const close = document.createElement('button');
+        close.setAttribute('aria-label', 'close ' + file.name.replace(/\.[^.]+$/, ''));
+        close.onclick = () => preview.remove();
+        preview.append(close);
+        document.querySelector('.input-area').append(preview);
+      });
+    });
+    const button = document.querySelector('.input-area > button');
+    button.onclick = () => {
+      const preview = document.querySelector('uploader-file-preview');
+      const prompt = document.querySelector('textarea').value + (preview ? ' +file(' + preview.dataset.chars + ')' : '');
+      if (preview) preview.remove();
       document.querySelector('textarea').value = '';
+      if (flags.includes('stall')) {
+        const q = document.createElement('user-query');
+        q.textContent = prompt;
+        document.querySelector('main').append(q);
+        const stop = document.createElement('div');
+        stop.setAttribute('role', 'button');
+        stop.setAttribute('aria-label', 'Stop response');   // trang giả không khai charset: dùng nhãn ASCII
+        stop.textContent = 'Stop';
+        stop.onclick = () => { window.__stopped = true; stop.replaceWith(button); };
+        button.replaceWith(stop);
+        return;
+      }
       turns.push(prompt);
       sessionStorage.setItem(key, JSON.stringify(turns));
       render(prompt);
     };
   }.toString().replace(/^function fixturePage\(\) \{|\}$/g, '') + '</script>';
 
-async function openFixture(t, conversation = 'https://gemini.google.com/app/fixture') {
+async function openFixture(t, conversation = 'https://gemini.google.com/app/fixture', { timing } = {}) {
   const bridge = new Bridge({ port: 0 });
   await bridge.start();
   const ext = path.resolve(__dirname, '../../extension');
@@ -39,6 +71,7 @@ async function openFixture(t, conversation = 'https://gemini.google.com/app/fixt
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const { url, token } = bridge.info();
   await worker.evaluate(pairing => chrome.storage.local.set({ pairing }), { url, token });
+  if (timing) await worker.evaluate(gpsTestTiming => chrome.storage.local.set({ gpsTestTiming }), timing);
   await context.route('https://gemini.google.com/**', route => route.fulfill({ contentType: 'text/html', body: fixture }));
   const page = await context.newPage();
   await page.goto(conversation);
@@ -496,4 +529,69 @@ test('extension scans and switches thinking levels across nested, CDK overlay, a
   await expect.poll(() => bridge.modelState().thinkingCurrent, { timeout: 10000 }).toBe('Cao');
   assert.equal(bridge.modelState().syncStatus, 'synced');
   assert.deepEqual(bridge.modelState().thinkingLevels.map(l => [l.label, l.selected]), [['Thấp', false], ['Trung bình', false], ['Cao', true]]);
+});
+
+test('repair renamed Gemini composer: diagnose, dry run, apply, send after reload and undo', { timeout: 60000 }, async t => {
+  const { page, bridge, conversation } = await openFixture(t);
+  async function repair(mode, rules) {
+    try { return await bridge.repairSelectors(mode, rules); }
+    catch (error) { throw new Error(mode + ' ' + JSON.stringify(rules || {}) + ': ' + error.message, { cause: error }); }
+  }
+  const rename = () => page.locator('textarea').evaluate(el => {
+    el.removeAttribute('aria-label');
+    el.className = 'gemini-composer-v2';
+  });
+  await rename();
+  await expect.poll(() => bridge.isConnected()).toBe(true);
+  const rules = { composer: 'textarea.gemini-composer-v2' };
+  await page.locator('textarea').fill('private draft');
+  assert.equal((await repair('inspect')).matched.composer, false);
+  assert.equal((await repair('test', rules)).valid, true);
+  assert.equal((await repair('inspect')).matched.composer, false);
+  await assert.rejects(repair('apply', { composer: '#missing' }), /chưa khớp/);
+  await assert.rejects(repair('test', { composer: '[' }), /CSS/);
+  await expect(page.locator('textarea')).toHaveValue('private draft');
+  await expect(page.locator('user-query')).toHaveCount(0);
+  assert.deepEqual((await repair('apply', rules)).current, rules);
+  await page.reload();
+  await rename();
+  const report = await repair('inspect');
+  assert.equal(report.matched.composer, true);
+  assert.equal(report.canUndo, true);
+  assert.equal((await repair('apply', rules)).canUndo, true, 'applying the same rules preserves the undo target');
+  const job = bridge.enqueue('hello', 'hello', [], { expectConversation: conversation });
+  await expect.poll(() => bridge.getJob(job.id).status, { timeout: 10000 }).toBe('final');
+  assert.equal(bridge.getJob(job.id).answer, 'Reply to hello');
+  assert.deepEqual((await repair('undo')).current, {});
+  assert.equal((await repair('inspect')).matched.composer, false);
+});
+
+test('long prompts attach their data as a .txt file and keep the question in the chat box', { timeout: 45000 }, async t => {
+  const { page, bridge, conversation } = await openFixture(t);
+  const fileText = 'DATA-LINE\n'.repeat(400);
+  const job = bridge.enqueue('q', 'FULL PROMPT', [], { expectConversation: conversation, fileDelivery: { prompt: 'Short question', file: { name: 'amee-context.txt', text: fileText } } });
+  await expect.poll(() => bridge.getJob(job.id).status, { timeout: 15000 }).toBe('final');
+  assert.equal(bridge.getJob(job.id).answer, 'Reply to Short question +file(' + fileText.length + ')');
+  assert.equal(bridge.getJob(job.id).delivery, 'file');
+  await expect(page.locator('uploader-file-preview')).toHaveCount(0);
+});
+
+test('a page that refuses the .txt file gets the full prompt, sent once', { timeout: 45000 }, async t => {
+  const other = 'https://gemini.google.com/app/nofile1';
+  const { page, bridge } = await openFixture(t, other);
+  const fileText = 'DATA-LINE\n'.repeat(400);
+  const fallback = bridge.enqueue('q', 'FULL PROMPT', [], { expectConversation: other, fileDelivery: { prompt: 'Short question', file: { name: 'amee-context.txt', text: fileText } } });
+  await expect.poll(() => bridge.getJob(fallback.id).status, { timeout: 30000 }).toBe('final');
+  assert.equal(bridge.getJob(fallback.id).answer, 'Reply to FULL PROMPT');
+  assert.equal(bridge.getJob(fallback.id).delivery, 'inline_fallback');
+  await expect(page.locator('user-query')).toHaveCount(1);
+});
+
+test('a turn that stays busy without text or new thinking steps is stopped and reported as stalled', { timeout: 45000 }, async t => {
+  const conversation = 'https://gemini.google.com/app/stall1';
+  const { page, bridge } = await openFixture(t, conversation, { timing: { stallNoProgress: 3000 } });
+  const job = bridge.enqueue('q', 'Hang please', [], { expectConversation: conversation });
+  await expect.poll(() => bridge.getJob(job.id).code, { timeout: 25000 }).toBe('stalled');
+  assert.equal(bridge.getJob(job.id).status, 'error');
+  assert.equal(await page.evaluate(() => window.__stopped === true), true, 'the stop button was pressed');
 });

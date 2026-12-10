@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Camera, ChevronDown, ChevronRight, Globe, Trash2 } from 'lucide-react';
 import type { PreviewLogsInfo, PreviewStatus } from '../types';
+import { ImageComparison } from './ImageComparison';
 import './AgentPanel.css';
 
 function errText(err: unknown): string {
@@ -64,6 +65,7 @@ export function PreviewPanel({ sessionId, onToast, defaultOpen = false }: { sess
                 </button>
                 <button className="agent-btn ghost" disabled={busy} onClick={() => act(() => window.studio.preview.close())}>Đóng xem trước</button>
               </div>
+              {window.studio.preview.comparisonShot && <ImageComparison key={sessionId + st.url} sessionId={sessionId} />}
               <div className="agent-preview-logs">
                 <div className="agent-row">
                   <strong style={{ fontSize: 12 }}>Console trình duyệt ({logInfo.total}{logInfo.errorCount ? ` · ${logInfo.errorCount} lỗi` : ''})</strong>

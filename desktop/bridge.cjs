@@ -4,10 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
+const { normalizeFileDelivery, normalizeDelivered } = require('./delivery.cjs');
 
 const VERSION = require('../package.json').version;
 // Số giao thức giữa Amee ↔ extension; tăng khi hợp đồng đổi (2: tệp đính kèm trong job; 3: công cụ menu "+", uiAction, nhận tệp /v1/file). Extension gửi kèm header mỗi lần gọi.
-const PROTOCOL = 5;
+const PROTOCOL = 6;
 const VERSION_RE = /^[0-9A-Za-z.+-]{1,24}$/;
 const DEFAULT_PORT = 47821;
 const TERMINAL = new Set(['final', 'error', 'cancelled']);
@@ -153,8 +154,10 @@ class Bridge extends EventEmitter {
     this.preferredPort = opts.port === undefined ? 0 : opts.port;
     this.fallbackPort = opts.fallbackPort;
     this.dispatchTimeoutMs = opts.dispatchTimeoutMs ?? 45_000;
-    this.waitTimeoutMs = opts.waitTimeoutMs ?? 240_000;     // đã gửi, chưa có chữ nào (Gemini đang suy nghĩ)
-    this.streamIdleTimeoutMs = opts.streamIdleTimeoutMs ?? 120_000; // đang stream mà đứng im
+    // Chờ câu trả lời KHÔNG giới hạn thời gian (quyết định của người dùng 2026-12-10): Gemini suy nghĩ/viết lâu bao nhiêu
+    // cũng chờ, người dùng tự bấm Dừng. Chỉ test mới truyền số để thử nhánh hết giờ.
+    this.waitTimeoutMs = opts.waitTimeoutMs ?? Infinity;          // đã gửi, chưa có chữ nào (Gemini đang suy nghĩ)
+    this.streamIdleTimeoutMs = opts.streamIdleTimeoutMs ?? Infinity; // đang stream mà đứng im
     this.modelActionTimeoutMs = opts.modelActionTimeoutMs ?? 18_000;
     this.maxAttempts = opts.maxAttempts ?? 2;
     this.jobs = [];
@@ -312,6 +315,8 @@ class Bridge extends EventEmitter {
           navigations: job.navigations,
           expectConversation: job.expectConversation,
           attachments: job.attachments,
+          // Bản gửi kèm tệp .txt (prompt ngắn + tệp). Extension cũ bỏ qua trường này và gửi `prompt` đầy đủ như trước.
+          ...(job.fileDelivery ? { fileDelivery: job.fileDelivery } : {}),
           sessionId: job.session,
           navigate: job.navigate,
           model: job.model || this.model.desired || '',
@@ -323,7 +328,13 @@ class Bridge extends EventEmitter {
     }
     const primary = this.primaryClientId(now);
     const blockedSecondary = !!(primary && clientId && primary !== clientId);
-    if (!blockedSecondary && this.uiAction && !this.uiAction.dispatched) {
+    const repair = this.uiAction?.type === 'selectors';
+    // A long poll can outlive its content script across a reload. Redeliver
+    // the same repair ID only to the same tab; apply/undo are idempotent.
+    const owner = repair && this.uiAction.owner;
+    const retry = owner && owner === clientId && now - this.uiAction.dispatchedAt >= 2500;
+    if (!blockedSecondary && this.uiAction && (!owner || owner === clientId) && (!this.uiAction.dispatched || retry)) {
+      if (repair) Object.assign(this.uiAction, { owner: clientId, dispatchedAt: now });
       this.uiAction.dispatched = true;
       return { job: null, uiAction: { id: this.uiAction.id, type: this.uiAction.type, target: this.uiAction.target } };
     }
@@ -378,6 +389,8 @@ class Bridge extends EventEmitter {
   }
   async stop() {
     this.usageRequest?.finish({ error: 'offline' });
+    this.uiAction?.finish?.(false);
+    this.uiAction = null;
     this.emit('closing');
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     for (const w of [...this.waiters]) { clearTimeout(w.timer); this.waiters.delete(w); w.resolve({ job: null }); }
@@ -592,7 +605,15 @@ class Bridge extends EventEmitter {
   }
 
   // Không bao giờ phát dữ liệu ảnh (base64) ra ngoài bridge/giao diện: chỉ số lượng.
-  publicJob(job) { return { ...job, prompt: undefined, attachments: undefined, lease: undefined, claimed: undefined, dispatchedTo: undefined, attachmentCount: (job.attachments || []).length }; }
+  // Tệp ngữ cảnh .txt cũng vậy: chỉ phát số ký tự và cách gửi dự kiến.
+  publicJob(job) {
+    return {
+      ...job, prompt: undefined, attachments: undefined, fileDelivery: undefined, lease: undefined, claimed: undefined, dispatchedTo: undefined,
+      attachmentCount: (job.attachments || []).length,
+      deliveryPlanned: job.fileDelivery ? 'file' : 'inline',
+      fileChars: job.fileDelivery ? job.fileDelivery.file.text.length : 0
+    };
+  }
 
   enqueue(question, prompt, included, opts = {}) {
     const job = {
@@ -604,7 +625,9 @@ class Bridge extends EventEmitter {
       attachments: Array.isArray(opts.attachments) ? opts.attachments.slice(0, 3) : [],   // ảnh {name,mime,data(base64)} đã được attachments.cjs kiểm tra
       tool: normalizeTool(opts.tool),
       personal: typeof opts.personal === 'boolean' ? opts.personal : undefined,
-      files: [],          // tệp Gemini tạo ra: chỉ metadata { id, name, mime, size, kind }
+      fileDelivery: normalizeFileDelivery(opts.fileDelivery),   // `prompt` vẫn là bản đầy đủ (gửi thẳng / chép thủ công)
+      delivery: '',       // cách extension thực sự đã gửi: inline | file | inline_fallback
+      files: [],         // tệp Gemini tạo ra: chỉ metadata { id, name, mime, size, kind }
       fileErrors: 0       // số tệp extension không tải/gửi được
     };
     this.jobs.push(job);
@@ -681,10 +704,10 @@ class Bridge extends EventEmitter {
     return true;
   }
   /** Đưa job về hàng đợi với prompt mới (dùng khi tab Gemini lệch cuộc trò chuyện). */
-  requeue(id, { prompt, newChat, expectConversation = null, attachments }) {
+  requeue(id, { prompt, newChat, expectConversation = null, attachments, fileDelivery = null }) {
     const job = this.getJob(id);
     if (!job) return false;
-    this.setJob(job, { status: 'queued', prompt, newChat: !!newChat, expectConversation, conversationUrl: expectConversation, attempts: 0, code: '', answer: '', ...(attachments !== undefined ? { attachments } : {}) });
+    this.setJob(job, { status: 'queued', prompt, newChat: !!newChat, expectConversation, conversationUrl: expectConversation, attempts: 0, code: '', answer: '', delivery: '', fileDelivery: normalizeFileDelivery(fileDelivery), ...(attachments !== undefined ? { attachments } : {}) });
     return true;
   }
   /** Dán câu trả lời thủ công (không cần extension). Đi qua cùng luồng sự kiện nên vòng lặp agent vẫn chạy tiếp. */
@@ -698,9 +721,22 @@ class Bridge extends EventEmitter {
     return true;
   }
   /** Mở bộ chọn nguồn tải lên trong tab Gemini (người dùng tự chọn tệp ở đó; tệp đi kèm câu hỏi kế tiếp). */
+  async repairSelectors(mode, rules) {
+    if (!['inspect', 'test', 'apply', 'undo'].includes(mode)) throw Error('Thao tác không hợp lệ.');
+    if (!this.isConnected()) throw Error('Extension chưa kết nối với tab Gemini Web.');
+    if (this.extensionStatus().protocol < 6) throw Error('Hãy cập nhật extension rồi tải lại tab Gemini.');
+    if (this.uiAction) throw Error('Tab đang xử lý yêu cầu khác. Hãy thử lại.');
+    if (JSON.stringify(rules ?? {}).length > 2048) throw Error('Bộ quy tắc quá lớn.');
+    return new Promise((resolve, reject) => {
+      this.uiAction = { id: 'sr_' + crypto.randomUUID(), type: 'selectors', target: { mode, rules }, dispatched: false, at: Date.now(),
+        finish: (ok, details, error) => ok && details ? resolve(details) : reject(Error(error || 'Tab chưa phản hồi. Hãy thử lại.')) };
+      this.wakeWaiters();
+    });
+  }
   requestUiAction(type, target) {
     if (type !== 'upload' || !UPLOAD_TARGETS.includes(target)) return { ok: false, error: 'Nguồn tải lên không hợp lệ.' };
     if (!this.isConnected()) return { ok: false, error: 'Extension chưa kết nối với tab Gemini Web.' };
+    if (this.uiAction) return { ok: false, error: 'Tab đang xử lý yêu cầu khác. Hãy thử lại.' };
     this.uiAction = { id: `ua_${++this.nextUiSeq}`, type, target, dispatched: false, at: Date.now() };
     this.wakeWaiters();
     return { ok: true, id: this.uiAction.id };
@@ -720,9 +756,10 @@ class Bridge extends EventEmitter {
   sweep(now = Date.now()) {
     if (this.suspended) return;
     if (this.uiAction && now - this.uiAction.at > this.uiActionTimeoutMs) {
-      const id = this.uiAction.id;
+      const { id, finish } = this.uiAction;
       this.uiAction = null;
-      this.emit('ui', { id, ok: false, error: 'Tab Gemini Web không phản hồi. Hãy mở hoặc tải lại tab gemini.google.com.' });
+      finish?.(false);
+      if (!finish) this.emit('ui', { id, ok: false, error: 'Tab Gemini Web không phản hồi. Hãy mở hoặc tải lại tab gemini.google.com.' });
     }
     for (const job of this.jobs) {
       if (job.status === 'dispatched' && now - job.dispatchedAt > this.dispatchTimeoutMs) {
@@ -747,6 +784,7 @@ class Bridge extends EventEmitter {
       }
     }
     // Nếu tab chủ cũ vừa đóng và hết thời gian ghim, đánh thức tab khác đang chờ để tiếp quản job còn trong hàng đợi.
+    if (this.uiAction?.type === 'selectors' && this.waiters.size) this.wakeWaiters();
     if (this.jobs.some(j => j.status === 'queued') && this.waiters.size > 0) this.wakeWaiters();
     if (this.model.pendingAction && now - this.model.pendingAction.at > this.modelActionTimeoutMs) {
       this.model.pendingAction = null;
@@ -963,6 +1001,8 @@ class Bridge extends EventEmitter {
         if (thoughts && thoughts.length) patch.thoughts = thoughts;
         if (Number.isFinite(body.thinkingMs) && body.thinkingMs > 0) patch.thinkingMs = Math.min(Math.round(body.thinkingMs), 3_600_000);
         if (body.status === 'final') { const sug = cleanSuggestions(body.suggestions); if (sug) patch.suggestions = sug; }
+        const delivered = normalizeDelivered(body.delivery);
+        if (delivered) patch.delivery = delivered;
         if (typeof body.conversationUrl === 'string' && /^https:\/\/gemini\.google\.com\//.test(body.conversationUrl)) patch.conversationUrl = body.conversationUrl.slice(0, 300);
         if (['sent', 'streaming', 'final'].includes(body.status)) this.bindJobClient(job, reportClientId, patch.conversationUrl);
         this.setJob(job, patch);
@@ -993,7 +1033,13 @@ class Bridge extends EventEmitter {
       if (req.method === 'POST' && route === '/v1/ui') {
         const body = await this.body(req);
         const id = cleanModelText(body && body.actionId, 40);
-        if (this.uiAction && (!id || this.uiAction.id === id)) this.uiAction = null;
+        if (!this.uiAction || this.uiAction.id !== id || !this.uiAction.dispatched) return this.json(res, 409, { error: 'Expired UI action' });
+        const { finish } = this.uiAction;
+        this.uiAction = null;
+        if (finish) {
+          finish(body.ok === true, body.details, cleanModelText(body.error, 200));
+          return this.json(res, 200, { ok: true });
+        }
         this.emit('ui', { id, ok: !!(body && body.ok === true), error: cleanModelText(body && body.error, 200) });
         return this.json(res, 200, { ok: true });
       }
