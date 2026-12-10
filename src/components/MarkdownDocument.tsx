@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { remarkTableBreaks } from '../utils/markdown';
-import { t } from '../i18n';
+import { getUiLanguage, t } from '../i18n';
 import 'katex/dist/katex.min.css';
 
 const remarkPlugins: Options['remarkPlugins'] = [remarkGfm, remarkMath, remarkTableBreaks];
@@ -362,21 +362,26 @@ export default function MarkdownDocument({
   const noteId = React.useId();
   const availableSet = React.useMemo(() => new Set(availableFiles?.map(file => file.path)), [availableFiles]);
   const lines = React.useMemo(() => content.split(/\r?\n/), [content]);
+  const language = getUiLanguage();
+  // Incoming snapshots also re-render the transcript. Only parse the document whose text changed.
+  const document = React.useMemo(() => (
+    <ReactMarkdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={rehypePlugins}
+      remarkRehypeOptions={{ clobberPrefix: 'amee-' + noteId + '-', footnoteLabel: t('Chú thích'), footnoteBackLabel: t('Quay lại nội dung') }}
+      components={components}
+      urlTransform={urlTransform}
+      skipHtml
+    >
+      {content}
+    </ReactMarkdown>
+  ), [content, noteId, language]);
   if (!content) return null;
 
   return (
     <OptionsContext.Provider value={{ lines, activeFile, availableFiles, availableSet, allowApply, onProposeWrite, onOpenFile }}>
       <div className="markdown-content">
-        <ReactMarkdown
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={rehypePlugins}
-          remarkRehypeOptions={{ clobberPrefix: 'amee-' + noteId + '-', footnoteLabel: t('Chú thích'), footnoteBackLabel: t('Quay lại nội dung') }}
-          components={components}
-          urlTransform={urlTransform}
-          skipHtml
-        >
-          {content}
-        </ReactMarkdown>
+        {document}
       </div>
     </OptionsContext.Provider>
   );

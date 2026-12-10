@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
 import { ArrowUp, ChevronRight, FileText, Image as ImageIcon, ListPlus, LoaderCircle, LogIn, Plus, RefreshCw, Square, Trash2, Users, X } from 'lucide-react';
 import type { CliItem, CliKind, CliModels, CliProfile, CliQuota, CliSessionState } from '../types';
-import { MarkdownRenderer } from './MarkdownRenderer';
+import { ProgressiveMarkdown } from './ProgressiveText';
+import { useFollowOutput } from './useFollowOutput';
 import { t } from '../i18n';
 import { AttachButton, AttachmentStrip, DropOverlay } from './ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from '../utils/attachments';
@@ -65,7 +66,7 @@ function QuotaBars({ quota, compact = false }: { quota: CliQuota | null | undefi
   );
 }
 
-function ItemView({ item }: { item: CliItem }) {
+function ItemView({ item, fresh }: { item: CliItem; fresh: boolean }) {
   const [open, setOpen] = useState(false);
   switch (item.role) {
     case 'user':
@@ -86,7 +87,7 @@ function ItemView({ item }: { item: CliItem }) {
       );
     case 'assistant':
       if (!(item.text || '').trim()) return null;
-      return <div className="cli-item assistant"><MarkdownRenderer content={item.text || ''} /></div>;
+      return <div className="cli-item assistant"><ProgressiveMarkdown animate={item.status !== 'stopped' && item.status !== 'failed'} revealFrom={fresh ? '' : undefined} content={item.text || ''} /></div>;
     case 'thinking':
       return (
         <div className="cli-item thinking">
@@ -218,7 +219,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const [panelOpen, setPanelOpen] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const scroll = useFollowOutput(state?.historyId);
+  const [openedAt] = useState(Date.now);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   const loadProfiles = useCallback(() => {
@@ -257,11 +259,6 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
       if (state.profileId) loadQuota(state.profileId, true);
     }
   }, [state, onFilesChanged, loadQuota]);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [state?.items.length, state?.items.at(-1)?.text?.length, state?.items.at(-1)?.status]);
 
   useEffect(() => {
     if (!handoffPrompt) return;
@@ -375,17 +372,19 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
       </div>
 
       <div className="cli-body">
-        <div className="cli-transcript" ref={scrollRef}>
-          {!items.length && (
-            <div className="cli-empty">
-              <h3>Vibe coding bằng CLI</h3>
-              <p>Codex CLI hoặc Antigravity CLI làm việc thẳng trong thư mục dự án: tự đọc, tạo, sửa, xoá file và chạy lệnh, không cần duyệt từng bước. Mỗi profile đăng nhập một tài khoản riêng; đổi profile khi hết hạn mức.</p>
-              {!workspaceOpen && <p className="cli-warn">Hãy mở một thư mục dự án trước.</p>}
-              {profile && !profile.loggedIn && <p className="cli-warn">Profile “{profile.name}” có vẻ chưa đăng nhập. Mở Profile → Đăng nhập.</p>}
-            </div>
-          )}
-          {items.map(it => <ItemView key={it.id} item={it} />)}
-          {running && <div className="cli-working"><LoaderCircle size={13} className="spin" /> {profile ? KIND_NAME[profile.kind] : 'CLI'} đang làm việc…</div>}
+        <div className="cli-transcript" ref={scroll.viewport}>
+          <div className="cli-transcript-content" ref={scroll.content}>
+            {!items.length && (
+              <div className="cli-empty">
+                <h3>Vibe coding bằng CLI</h3>
+                <p>Codex CLI hoặc Antigravity CLI làm việc thẳng trong thư mục dự án: tự đọc, tạo, sửa, xoá file và chạy lệnh, không cần duyệt từng bước. Mỗi profile đăng nhập một tài khoản riêng; đổi profile khi hết hạn mức.</p>
+                {!workspaceOpen && <p className="cli-warn">Hãy mở một thư mục dự án trước.</p>}
+                {profile && !profile.loggedIn && <p className="cli-warn">Profile “{profile.name}” có vẻ chưa đăng nhập. Mở Profile → Đăng nhập.</p>}
+              </div>
+            )}
+            {items.map(it => <ItemView key={it.id} item={it} fresh={it.at > openedAt} />)}
+            {running && <div className="cli-working"><LoaderCircle size={13} className="spin" /> {profile ? KIND_NAME[profile.kind] : 'CLI'} đang làm việc…</div>}
+          </div>
         </div>
         {panelOpen && (
           <ProfilesPanel

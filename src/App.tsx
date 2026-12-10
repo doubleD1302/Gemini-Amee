@@ -18,6 +18,8 @@ import type {
 } from './types';
 import type { AssistantSuggestion, AssistantWelcome, LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
+import { ProgressiveMarkdown } from './components/ProgressiveText';
+import { useFollowOutput } from './components/useFollowOutput';
 import { OnboardingModal, type ModelOption, type ModeOption, type TabType } from './components/OnboardingModal';
 import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
 import { AgentPanel } from './components/AgentPanel';
@@ -309,7 +311,6 @@ function MainApp() {
   // Sửa & gửi lại: id tin nhắn người dùng đang được sửa (các tin từ đó trở đi sẽ được thay thế khi gửi)
   const [editingFromId, setEditingFromId] = useState<string | null>(null);
 
-  const bottomRef = useRef<HTMLDivElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const previewCodeRef = useRef<HTMLDivElement>(null);
@@ -536,6 +537,10 @@ function MainApp() {
   );
 
   const messages = useMemo(() => activeSession?.messages || [], [activeSession]);
+  const transcriptKey = agentMode
+    ? `agent-${workspace?.root}-${activeAgentId}`
+    : `${activeSession?.id}/${messages.at(-1)?.id || ''}`;
+  const chatScroll = useFollowOutput(cliMode ? undefined : transcriptKey);
 
   const inFlightChatMsg = useMemo(
     () => [...messages].reverse().find(m => m.role === 'assistant' && m.jobId && isInFlightStatus(m.status)) || null,
@@ -761,10 +766,6 @@ function MainApp() {
     }, 3000);
     return () => { active = false; offJob(); offConn(); offUi?.(); window.clearInterval(interval); };
   }, []);
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, inFlightChatMsg?.text]);
 
   useEffect(() => {
     if (!highlightedLine || previewMode !== 'code' || !previewCodeRef.current) return;
@@ -2377,9 +2378,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             </div>
           </div>
 
-          <div className={`chat-scroll ${agentMode ? 'is-agent' : ''}`}>
+          <div className={`chat-scroll ${agentMode ? 'is-agent' : ''}`} ref={chatScroll.viewport}>
             {agentMode ? (
-              <div className="transcript-col">
+              <div className="transcript-col" ref={chatScroll.content}>
                 <AgentPanel
                   key={`transcript-${workspace?.root}-${activeAgentId}`}
                   layout="transcript"
@@ -2459,7 +2460,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 )}
               </div>
             ) : (
-              <div className="message-list">
+              <div className="message-list" key={activeSession?.id} ref={chatScroll.content}>
                 {messages.map(msg => (
                   <article className={'message ' + msg.role} key={msg.id}>
                     <div className="message-avatar">
@@ -2562,16 +2563,15 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             {msg.thoughts && msg.thoughts.length > 0 && (
                               <ThinkingSteps steps={msg.thoughts} thinkingMs={msg.thinkingMs} live={msg.status === 'sent' || msg.status === 'dispatched'} />
                             )}
-                            {msg.text && !(msg.thoughts && msg.thoughts.length && (msg.status === 'sent' || msg.status === 'dispatched')) && (
-                              <MarkdownRenderer
-                                content={msg.text}
-                                activeFile={activeFile}
-                                availableFiles={files}
-                                allowApply
-                                onProposeWrite={handleProposeWriteFromChat}
-                                onOpenFile={p => void openFileAtLine(p)}
-                              />
-                            )}
+                            <ProgressiveMarkdown
+                              content={msg.thoughts?.length && (msg.status === 'sent' || msg.status === 'dispatched') ? '' : msg.text}
+                              animate={!!msg.jobId && (msg.status === 'streaming' || msg.status === 'final')}
+                              activeFile={activeFile}
+                              availableFiles={files}
+                              allowApply={!isInFlightStatus(msg.status)}
+                              onProposeWrite={handleProposeWriteFromChat}
+                              onOpenFile={p => void openFileAtLine(p)}
+                            />
                             <ReceivedFiles files={msg.files} fileErrors={msg.fileErrors} onNotice={inform} />
                             {msg.status === 'final' && msg.suggestions && msg.suggestions.items.length > 0 && msg.id === messages[messages.length - 1]?.id && (
                               <SuggestionChips
@@ -2611,7 +2611,6 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     </div>
                   </article>
                 ))}
-                <div ref={bottomRef} />
               </div>
             )}
           </div>

@@ -31,7 +31,7 @@
 
 .cli-body { flex: 1; min-height: 0; display: flex; }
 .cli-transcript { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 0 28px; }
-.cli-transcript > * { width: min(760px, calc(100% - 32px)); margin-left: auto; margin-right: auto; }
+.cli-transcript-content { width: min(760px, calc(100% - 32px)); margin-inline: auto; display: flow-root; }
 
 .cli-empty { padding: 48px 0 16px; color: var(--text-muted); font-size: 14px; line-height: 1.6; }
 .cli-empty h3 { margin: 0 0 8px; font-size: 18px; font-weight: 600; color: var(--text-main); }

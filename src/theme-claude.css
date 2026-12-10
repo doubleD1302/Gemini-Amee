@@ -229,8 +229,8 @@ body { background: var(--bg-app); color: var(--text-main); }
 
 /* Agent dạng transcript ở khung giữa */
 .chat-scroll.is-agent { display: flex; flex-direction: column; }
-.transcript-col { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px 24px 0; }
-.agent-pane-transcript { font-size: 14px; }
+.transcript-col { flex: 1 0 auto; display: flex; flex-direction: column; padding: 8px 24px 0; }
+.agent-pane-transcript { height: auto; flex: 1; font-size: 14px; }
 .agent-pane-transcript .agent-scroll { padding: 14px 0 18px; gap: 10px; overflow: visible; }
 .agent-pane-transcript .agent-intro {
   margin-top: 8vh;

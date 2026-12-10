@@ -8,7 +8,7 @@ import {
   Paperclip, ScrollText, Play, RotateCcw, ShieldAlert, ShieldCheck, Square, TerminalSquare, Undo2, X
 } from 'lucide-react';
 import type { AgentAttachment, AgentPending, AgentPlan, AgentPlanStatus, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession, WorktreeDiffResult } from '../types';
-import { MarkdownRenderer } from './MarkdownRenderer';
+import { LiveAgentProse, ProgressiveMarkdown } from './ProgressiveText';
 import { t } from '../i18n';
 import { RulesPanel } from './RulesPanel';
 import { GitPanel } from './GitPanel';
@@ -360,12 +360,12 @@ export function changedFilesBefore(steps: AgentStep[], idx: number): string[] {
 }
 
 /** Tool `finish` hiển thị như tin nhắn hoàn thành trong chat (kiểu Claude/Codex), không phải thẻ tool thu gọn. */
-function FinishMessage({ step, changed, onOpenFile }: { step: AgentStep; changed: string[]; onOpenFile?: (rel: string, line?: number) => void }) {
+function FinishMessage({ step, changed, onOpenFile, fresh }: { step: AgentStep; changed: string[]; onOpenFile?: (rel: string, line?: number) => void; fresh: boolean }) {
   const summary = (step.output || step.text || '').trim();
   return (
     <div className="agent-step assistant agent-finish" role="status">
       <div className="agent-finish-head"><CircleCheck size={15} /> <strong>Đã hoàn thành</strong></div>
-      <MarkdownRenderer content={summary && summary !== 'Hoàn thành.' ? summary : 'Agent đã hoàn thành nhiệm vụ.'} onOpenFile={p => onOpenFile?.(p)} />
+      <ProgressiveMarkdown animate={fresh} revealFrom="" content={summary && summary !== 'Hoàn thành.' ? summary : 'Agent đã hoàn thành nhiệm vụ.'} onOpenFile={p => onOpenFile?.(p)} />
       {changed.length > 0 && (
         <div className="agent-finish-files">
           <span>Đã thay đổi {changed.length} file:</span>
@@ -376,11 +376,11 @@ function FinishMessage({ step, changed, onOpenFile }: { step: AgentStep; changed
   );
 }
 
-function StepRow({ step, onOpenFile, changed }: { step: AgentStep; onOpenFile?: (rel: string, line?: number) => void; changed?: string[] }) {
+function StepRow({ step, onOpenFile, changed, fresh, preview }: { step: AgentStep; onOpenFile?: (rel: string, line?: number) => void; changed?: string[]; fresh: boolean; preview: string }) {
   const [open, setOpen] = useState(false);
-  if (step.type === 'tool' && step.tool === 'finish' && step.status === 'done') return <FinishMessage step={step} changed={changed || []} onOpenFile={onOpenFile} />;
+  if (step.type === 'tool' && step.tool === 'finish' && step.status === 'done') return <FinishMessage step={step} changed={changed || []} onOpenFile={onOpenFile} fresh={fresh} />;
   if (step.type === 'assistant') {
-    return <div className="agent-step assistant"><MarkdownRenderer content={step.text || ''} onOpenFile={p => onOpenFile?.(p)} /></div>;
+    return <div className="agent-step assistant"><ProgressiveMarkdown animate={fresh} revealFrom={preview} content={step.text || ''} onOpenFile={p => onOpenFile?.(p)} /></div>;
   }
   if (step.type === 'user') return <div className="agent-step user">{step.text}</div>;
   if (step.type === 'info') return <div className="agent-step info">{step.text}</div>;
@@ -481,6 +481,11 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
   useEffect(() => { if (dockRequest) setDock(dockRequest.tab); }, [dockRequest]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastStepCount = useRef(0);
+  const [openedAt] = useState(Date.now);
+  // Carry the visible prefix from the temporary preview into the committed assistant step.
+  const lastPreview = useRef({ jobId: state.jobId, text: '' });
+  const rememberPreview = useCallback((text: string) => { lastPreview.current = { jobId: state.jobId, text }; }, [state.jobId]);
+  const previewPrefix = lastPreview.current.jobId === state.jobId ? lastPreview.current.text : '';
 
   useEffect(() => {
     let alive = true;
@@ -530,9 +535,9 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     if (state.steps.length !== lastStepCount.current) {
       lastStepCount.current = state.steps.length;
       refreshCheckpoints();
-      bottomRef.current?.scrollIntoView({ block: 'end' });
+      if (layout === 'full') bottomRef.current?.scrollIntoView({ block: 'end' });
     }
-  }, [state.steps.length, refreshCheckpoints]);
+  }, [state.steps.length, refreshCheckpoints, layout]);
 
   useEffect(() => {
     if (state.status !== 'running') setForceManual(false);
@@ -813,7 +818,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
           </div>
         )}
 
-        {stepList.map((step, i) => <StepRow key={step.id} step={step} onOpenFile={onOpenFileInStudio} changed={step.tool === 'finish' ? changedFilesBefore(stepList, i) : undefined} />)}
+        {stepList.map((step, i) => <StepRow key={step.id} step={step} fresh={step.at > openedAt} preview={previewPrefix} onOpenFile={onOpenFileInStudio} changed={step.tool === 'finish' ? changedFilesBefore(stepList, i) : undefined} />)}
 
         {state.pending.map(item => <ApprovalCard key={item.id} item={item} busy={busy} onDecide={decide} />)}
 
@@ -843,7 +848,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
             )}
             {showLiveStream && liveSummary && (liveSummary.prose || liveSummary.tools.length > 0) && (
               <div className="agent-live-preview">
-                {liveSummary.prose && <div className="agent-live-prose">{liveSummary.prose.slice(-900)}</div>}
+                {liveSummary.prose && <LiveAgentProse key={state.jobId} content={liveSummary.prose} revealFrom={previewPrefix} onVisible={rememberPreview} />}
                 {liveSummary.tools.length > 0 && (
                   <div className="agent-live-tools">
                     {liveSummary.tools.map((t, idx) => (
