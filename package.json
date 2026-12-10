@@ -1,6 +1,6 @@
 {
   "name": "gemini-project-studio",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "private": true,
   "license": "MIT",
   "description": "Antigravity-style local coding agent desktop app driven by Gemini Web through an opt-in Chrome extension.",
