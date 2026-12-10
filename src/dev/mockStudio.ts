@@ -2,7 +2,7 @@
  * Mock `window.studio` CHỈ để xem giao diện trong trình duyệt thường khi phát triển (vite dev, không có Electron/preload).
  * Không được nạp trong bản build (main.tsx chỉ import khi import.meta.env.DEV và thiếu window.studio). Dữ liệu hoàn toàn giả.
  */
-import type { AgentState, AppSettings, LocalProject, ProjectLibrary, ProjectsApi, SettingsPayload, StudioApi } from '../types';
+import type { AgentState, AppSettings, ChatSession, LocalProject, ProjectLibrary, ProjectsApi, SettingsPayload, StudioApi } from '../types';
 
 const files = [
   { path: 'README.md', name: 'README.md', size: 1800 },
@@ -274,6 +274,19 @@ const handlers: Record<string, unknown> = {
     open: async () => true, reveal: async () => true, save: async () => 'C:/Users/demo/Downloads/gemini-image.svg'
   },
   uploadSource: async () => ({ ok: true, id: 'ua_1' }),
+  // Lịch sử chat giả: lưu trong localStorage của trang dev (bản thật ghi vào userData qua main).
+  chatHistory: {
+    load: () => { try { const raw = localStorage.getItem('gps.mockChatHistory'); return { data: raw ? JSON.parse(raw) : null }; } catch (err) { return { error: String(err) }; } },
+    save: (ids: string[], changed: ChatSession[]) => {
+      try {
+        const raw = localStorage.getItem('gps.mockChatHistory');
+        const byId = new Map<string, ChatSession>((raw ? JSON.parse(raw) as ChatSession[] : []).map(chat => [chat.id, chat]));
+        for (const chat of changed) byId.set(chat.id, chat);
+        localStorage.setItem('gps.mockChatHistory', JSON.stringify(ids.map(id => byId.get(id)).filter(Boolean)));
+        return { ok: true };
+      } catch (err) { return { error: String(err) }; }
+    }
+  },
   init: async () => ({ workspace: demoWorkspace(), projects: demoLibrary(), connection: { url: 'http://127.0.0.1:47821', connected: true, appVersion: '0.3.0', protocol: 2, extension: { status: 'ok', version: '0.5.0', protocol: 2 } } }),
   chooseFolder: async () => {
     const id = crypto.randomUUID().slice(0, 6);

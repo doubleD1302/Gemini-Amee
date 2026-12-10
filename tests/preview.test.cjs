@@ -97,6 +97,23 @@ test('several edits to the same file in ONE message: combined preview first, "ap
   assert.match(env.file('src/a.ts'), /c = 30;/);
 });
 
+test('an editor save between grouped edits invalidates the rest of the group approval',async()=>{
+  const env=setup((t,i)=>i===0
+    ? [edit('src/a.ts','a = 1','a = 10'),edit('src/a.ts','b = 2','b = 20')].join('\n')
+    : call('tool: finish\n---\nok'));
+  env.runner.once('file-written',()=>fs.appendFileSync(path.join(env.root,'src/a.ts'),'// editor saved\n'));
+  env.runner.start('edit the group');
+  const [first]=(await until(env.runner,s=>s.pending.length===1)).pending;
+  await env.runner.approve(first.id,'approve_group');
+  const [second]=(await until(env.runner,s=>s.pending.length===1&&s.pending[0].id!==first.id)).pending;
+  assert.match(env.file('src/a.ts'),/b = 2;/);
+  assert.equal(second.group,null);
+  await env.runner.approve(second.id,'approve');
+  await until(env.runner,s=>s.status==='done');
+  assert.match(env.file('src/a.ts'),/b = 20;/);
+  assert.match(env.file('src/a.ts'),/editor saved/);
+});
+
 test('plain "approve" on a grouped edit only applies that edit; the next one asks again on its own', async () => {
   const env = setup(async (t, i) => (i === 0
     ? `${edit('src/a.ts', 'export const a = 1;', 'export const a = 10;')}\n${edit('src/a.ts', 'export const c = 3;', 'export const c = 30;')}`

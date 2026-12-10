@@ -323,6 +323,9 @@ test('persist + restore: the plan survives an app restart (resume), and the firs
   // resume({continueRun:true}) cũng mang kế hoạch theo
   const C = makeEnv({ base, store, script: async () => call('tool: finish\n---\nxong') });
   C.runner.resume({ continueRun: true });
+  assert.equal(C.runner.snapshot().status, 'done');
+  assert.equal(C.turns.length, 0, 'completed stages never replay on restart');
+  C.runner.reply('Tiếp tục các mục chưa làm trong kế hoạch.');
   await until(C.runner, s => s.status === 'done');
   assert.match(C.turns[0].prompt, /\[~\] Đang làm BETA/);
   assert.equal(C.runner.snapshot().plan.items.length, 3);

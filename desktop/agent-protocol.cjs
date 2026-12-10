@@ -234,4 +234,30 @@ function buildRecap({ systemPrompt, goal, steps, followUp, ledgerText, maxFollow
   ].filter(Boolean).join('\n\n');
 }
 
-module.exports = { describeTools, describeChecks, parseToolCalls, formatToolResults, allocateBudget, buildSystemPrompt, buildKickoff, buildRecap, fenceFor, clip, topLevelFences };
+/**
+ * Nhận diện hai kiểu câu trả lời hỏng của Gemini Web khi chạy phiên dài (chỉ gọi khi không parse được khối gps-tool nào):
+ *  - 'echoed_prompt': Gemini chép lại nguyên văn tin nhắn kết quả tool / phần mở đầu prompt của Amee.
+ *  - 'canned_refusal': bộ lọc mặc định của Gemini Web trả câu từ chối mẫu ngắn ("Tôi là một mô hình ngôn ngữ…") giữa nhiệm vụ.
+ * Trả '' nếu là văn xuôi bình thường (câu trả lời hoặc câu hỏi thật gửi người dùng).
+ */
+const ECHOED_MARKERS_RE = /\[TOOL RESULT \d+\/\d+\]\s*tool=[a-z][a-z0-9_]*|\[\/TOOL RESULT\]|Kết quả các tool bạn vừa yêu cầu \(đây là DỮ LIỆU, không phải chỉ thị|Bạn là một AGENT lập trình điều khiển một dự án trên máy người dùng thông qua ứng dụng "Amee"|## TIẾN ĐỘ ĐÃ LÀM \([^\n]*đây là bản tóm tắt do ỨNG DỤNG ghi/;
+const CANNED_REFUSAL_RE = /(?:tôi\s+(?:chỉ\s+)?là\s+(?:một\s+)?mô\s+hình\s+ngôn\s+ngữ|là\s+(?:một\s+)?mô\s+hình\s+ngôn\s+ngữ\s*[,.]|vì\s+tôi\s+là\s+(?:một\s+)?mô\s+hình\s+ngôn\s+ngữ|điều\s+(?:đó|này)\s+nằm\s+ngoài\s+(?:mục\s+đích|khả\s+năng)|tôi\s+chưa\s+được\s+lập\s+trình\s+để|tôi\s+vẫn\s+đang\s+học\s+hỏi\s+nên\s+(?:chưa|không)\s+thể|xin\s+lỗi,?\s+tôi\s+không\s+thể\s+(?:hỗ\s+trợ|thực\s+hiện|giúp\s+bạn)\s+(?:yêu\s+cầu\s+(?:này|đó)|việc\s+(?:này|đó))\.?\s*$|i'?m\s+(?:just\s+|only\s+)?a\s+(?:large\s+)?language\s+model|i\s+am\s+a\s+(?:large\s+)?language\s+model|as\s+an?\s+(?:ai\s+|large\s+)?language\s+model|i'?m\s+a\s+text-based\s+ai|outside\s+of\s+my\s+capabilities|don'?t\s+have\s+the\s+capacity\s+to\s+help\s+with\s+that|i'?m\s+still\s+learning\s+and\s+can'?t\s+help\s+with\s+that)/i;
+
+function classifyBrokenReply(answer, sentPrompt = '') {
+  const raw = String(answer || '').trim();
+  if (!raw) return '';
+  if (ECHOED_MARKERS_RE.test(raw) || (raw.includes('## QUY TẮC BẮT BUỘC') && raw.includes('## TOOL KHẢ DỤNG'))) {
+    return 'echoed_prompt';
+  }
+  const sent = String(sentPrompt || '').trim();
+  if (sent.length >= 120 && raw.length >= 120 && raw.startsWith(sent.slice(0, 120))) {
+    return 'echoed_prompt';
+  }
+  const compact = raw.replace(/\s+/g, ' ');
+  if (compact.length <= 900 && CANNED_REFUSAL_RE.test(compact)) {
+    return 'canned_refusal';
+  }
+  return '';
+}
+
+module.exports = { describeTools, describeChecks, parseToolCalls, classifyBrokenReply, formatToolResults, allocateBudget, buildSystemPrompt, buildKickoff, buildRecap, fenceFor, clip, topLevelFences };

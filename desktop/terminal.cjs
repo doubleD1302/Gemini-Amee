@@ -13,6 +13,10 @@
  */
 const { spawn, spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 
 const MAX_RUNNING = 4;
 const MAX_COMMAND = 1000;
@@ -43,6 +47,7 @@ class TerminalManager extends EventEmitter {
     super();
     this.spawnFn = opts.spawnFn || spawn;
     this.procs = new Map();
+    this.commandLogs = new Map();
     this._timer = null;
     this._disposed = false;
   }
@@ -108,6 +113,43 @@ class TerminalManager extends EventEmitter {
 
   list() { return [...this.procs.values()].map(p => this._pub(p)); }
 
+  // Full output of verbose foreground commands, paged using UTF-16 offsets.
+  openCommandLog(root) {
+    if (this._disposed) throw new Error('Terminal đã đóng.');
+    const id = 'cmd-' + randomUUID();
+    const file = path.join(os.tmpdir(),'amee-' + id + '.log');
+    const fd = fs.openSync(file,'wx+',0o600);
+    const entry = {id,root,file,fd,length:0,closed:false};
+    this.commandLogs.set(id,entry);
+    return entry;
+  }
+  appendCommandLog(entry,text) {
+    const buffer = Buffer.from(text,'utf16le');
+    for (let offset=0; offset<buffer.length;) offset += fs.writeSync(entry.fd,buffer,offset,buffer.length-offset);
+    entry.length += text.length;
+  }
+  closeCommandLog(entry) {
+    if (!entry.closed) { fs.closeSync(entry.fd); entry.closed = true; }
+    const done = [...this.commandLogs.values()].filter(log => log.closed);
+    for (const old of done.slice(0,Math.max(0,done.length-MAX_KEPT))) this.removeCommandLog(old);
+  }
+  removeCommandLog(entry) {
+    if (!entry.closed) { fs.closeSync(entry.fd); entry.closed = true; }
+    fs.rmSync(entry.file,{force:true});
+    this.commandLogs.delete(entry.id);
+  }
+  readCommandLog(root,id,offset,limit) {
+    const entry = this.commandLogs.get(id);
+    if (!entry || entry.root !== root) throw new Error('Log không còn trong dự án hiện tại.');
+    const start = Math.min(offset,entry.length);
+    const buf = Buffer.alloc(2*Math.min(limit,entry.length-start));
+    const fd = fs.openSync(entry.file,'r');
+    try {
+      const n = fs.readSync(fd,buf,0,buf.length,start*2);
+      return {text:buf.toString('utf16le',0,n),next:start+n/2,total:entry.length};
+    } finally { fs.closeSync(fd); }
+  }
+
   /** Đọc log: `since` = vị trí tuyệt đối (số ký tự đã nhận) để lấy phần mới; không có since → đuôi `tail` ký tự. */
   read(id, { since = null, tail = 4000 } = {}) {
     const p = this._get(id);
@@ -171,6 +213,7 @@ class TerminalManager extends EventEmitter {
     this._disposed = true;
     clearTimeout(this._timer);
     this.stopAll();
+    for (const entry of this.commandLogs.values()) this.removeCommandLog(entry);
   }
 }
 

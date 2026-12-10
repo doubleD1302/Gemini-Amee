@@ -50,3 +50,43 @@ test('checkpoints restore previous content, delete created files, and refuse to 
     assert(!fs.readdirSync(root).some(n=>n.includes('gps')),'project folder must stay clean');
   }finally{fs.rmSync(base,{recursive:true,force:true});}
 });
+
+test('interleaved milestones preserve files and history and support ordered undo and redo', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-interleaved-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new CheckpointStore(path.join(root, 'store'));
+  const files = io(root);
+  const entries = ['A', 'B', 'A'].map((milestoneId, i) =>
+    store.record(root, 'a.txt', String(i), String(i+1), {milestoneId}));
+  files.write('a.txt', '3');
+  const conflict = e => e.code === 'CONFLICT' && e.message.includes('a.txt');
+  for (const force of [false, true]) {
+    assert.throws(() => store.undoMilestone(root, 'A', files, {force}), conflict);
+    assert.equal(files.read('a.txt'), '3');
+    assert.ok(store.list(root).every(e => !e.undone));
+  }
+  for (const entry of entries.slice().reverse()) store.undo(root, entry.id, files);
+  assert.equal(files.read('a.txt'), '0');
+  assert.throws(() => store.redoMilestone(root, 'A', files, {force:true}), conflict);
+  assert.ok(store.list(root).every(e => e.undone));
+  for (const entry of entries) store.redo(root, entry.id, files);
+  assert.equal(files.read('a.txt'), '3');
+});
+
+test('a missing edited file is a conflict for individual and grouped undo before any write', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-missing-'));
+  t.after(() => fs.rmSync(root, {recursive:true, force:true}));
+  const files = io(root);
+  const store = new CheckpointStore(path.join(root, 'store'));
+  const first = store.record(root, 'lost.txt', 'original', 'edited', {milestoneId:'A'});
+  store.record(root, 'other.txt', null, 'new', {milestoneId:'A'});
+  files.write('other.txt', 'new');
+  assert.throws(() => store.undo(root, first.id, files), /lost\.txt đã bị xoá/);
+  assert.throws(() => store.undoMilestone(root, 'A', files), /lost\.txt đã bị xoá/);
+  assert.equal(files.read('other.txt'), 'new');
+  assert.equal(files.read('lost.txt'), null);
+  assert.ok(store.list(root).every(e => !e.undone));
+  store.undoMilestone(root, 'A', files, {force:true});
+  assert.equal(files.read('lost.txt'), 'original');
+  assert.equal(files.read('other.txt'), null);
+});

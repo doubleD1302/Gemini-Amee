@@ -116,6 +116,102 @@ function until(runner, pred, ms = 15000) {
 }
 const edit = (from, to) => call(`tool: edit_file\npath: src/a.ts\n<<<<<<< SEARCH\nexport const a = ${from};\n=======\nexport const a = ${to};\n>>>>>>> REPLACE`);
 
+test('review and resume preserve the exact pending question and cannot consume the queue as an answer', async () => {
+  const base = tmp('gps-question-'), store = new SessionStore(path.join(base, 'sessions'));
+  const question = 'Chọn A hay B?\n' + 'mô tả '.repeat(450) + '\nChờ quyết định.';
+  const first = makeEnv({ base, store, script: () => call('tool: ask_user\n---\n' + question) });
+  first.runner.start('Complete the original milestone');
+  first.runner.enqueuePrompt('Queued milestone');
+  await until(first.runner, s => s.status === 'waiting_user');
+  assert.equal(store.load(first.root).run.question, question);
+  first.runner.dispose();
+  for (const continueRun of [false,true]) {
+    const next = makeEnv({ base, store, script: () => null });
+    assert.equal(next.runner.resume({continueRun}).question, question);
+    assert.throws(() => next.runner.runNextQueued(), /trả lời/);
+    assert.equal(next.turns.length, 0);
+    assert.equal(next.runner.snapshot().queue[0].text, 'Queued milestone');
+    next.runner.dispose();
+  }
+});
+
+test('user pins survive restart, rotation and chat history eviction; edits and removal reach Gemini', async () => {
+  const base = tmp('gps-pins-'), store = new SessionStore(path.join(base, 'sessions'));
+  const script = () => call('tool: finish\n---\nOK');
+  const pin = 'Giữ nguyên schema DemoStable.';
+  const a = makeEnv({base,store,script});
+  a.runner.setRequirements(pin, null);
+  a.runner.dispose();
+  const b = makeEnv({base,store,script});
+  assert.equal(b.runner.resume().requirements,pin);
+  b.runner.start('Build a demo');
+  await until(b.runner, s => s.status === 'done');
+  assert.ok(b.turns[0].prompt.includes(pin));
+  const runId = b.runner.run.id;
+  assert.throws(() => b.runner.setRequirements('Wrong run', 'unknown'), /Phiên đã thay đổi/);
+  for (let i=0; i<5; i++) {
+    b.runner.reply('Next step ' + i);
+    await until(b.runner, s => s.status === 'done');
+  }
+  b.runner.rotateNext();
+  b.runner.reply('Keep working');
+  await until(b.runner, s => s.status === 'done');
+  assert.equal(b.turns.at(-1).newChat,true);
+  assert.ok(b.turns.at(-1).prompt.includes(pin));
+  b.runner.setRequirements('Use SDK 2.',runId);
+  b.runner.reply('Apply the update');
+  await until(b.runner, s => s.status === 'done');
+  assert.match(b.turns.at(-1).prompt,/Use SDK 2/);
+  assert.ok(!b.turns.at(-1).prompt.includes(pin));
+  b.runner.setRequirements('',runId);
+  b.runner.reply('Continue');
+  await until(b.runner, s => s.status === 'done');
+  assert.match(b.turns.at(-1).prompt,/bỏ toàn bộ yêu cầu/);
+  assert.equal(store.load(b.root).requirements,'');
+  b.runner.dispose();
+});
+
+test('disk snapshot resumes stage three with four and five queued; completed actions are never replayed', async () => {
+  const base = tmp('gps-stages-');
+  const store = new SessionStore(path.join(base, 'sessions'));
+  const finish = n => call('tool: finish\n---\nFinished ' + n);
+  const a = makeEnv({ base, store, script: async (_t, i) => i < 2 ? finish(i) : null });
+  a.runner.start('Stage 1');
+  for (let i = 2; i <= 5; i++) a.runner.enqueuePrompt('Stage ' + i);
+  await until(a.runner, s => s.queue.length === 2 && a.turns.length === 3);
+  const saved = store.load(a.root);
+  assert.equal(saved.stageGoal, 'Stage 3');
+  assert.deepEqual(saved.queue.map(q => q.text), ['Stage 4', 'Stage 5']);
+  a.runner.dispose();
+  const b = makeEnv({ base, store, script: async (_t, i) => finish(i + 3) });
+  assert.equal(b.runner.previousSession().queued, 2);
+  b.runner.resume();
+  await until(b.runner, s => s.status === 'done');
+  assert.equal(b.turns.length, 3);
+  assert.match(b.turns[0].prompt, /Chặng hiện tại: Stage 3/);
+  assert.equal(b.runner.snapshot().queue.length, 0);
+  b.runner.dispose();
+});
+
+test('an idle queue survives restart; an interrupted shell command requires inspection', () => {
+  const base = tmp('gps-idle-');
+  const store = new SessionStore(path.join(base, 'sessions'));
+  const a = makeEnv({ base, store, script: async () => null });
+  a.runner.enqueuePrompt('One');
+  a.runner.enqueuePrompt('Two');
+  a.runner.dispose();
+  const b = makeEnv({ base, store, script: async () => null });
+  assert.equal(b.runner.resume({ continueRun: false }).queue.length, 2);
+  b.runner.clearQueue();
+  assert.equal(store.load(b.root), null);
+  store.save(b.root, sample({ steps: [{ id: 'cmd', at: 1, type: 'tool', tool: 'run_command', label: 'npm run migrate', status: 'running' }] }));
+  const restored = b.runner.resume();
+  assert.equal(restored.status, 'waiting_user');
+  assert.match(restored.question, /npm run migrate/);
+  assert.equal(b.turns.length, 0);
+  b.runner.dispose();
+});
+
 test('app closed while an approval is pending: restart restores the timeline, marks the approval EXPIRED and never executes it', async () => {
   const base = tmp('gps-sess-e2e-');
   const store = new SessionStore(path.join(base, 'sessions'));
@@ -177,7 +273,11 @@ test('"Tiếp tục phiên trước" restores the ledger and continues in a new 
   const prev = B.runner.previousSession();
   assert.deepEqual(prev.filesChanged, ['src/a.ts']);
   assert.equal(prev.interrupted, false);
-  B.runner.resume({ continueRun: true });
+  const restored = B.runner.resume({ continueRun: true });
+  assert.equal(restored.status, 'waiting_user');
+  assert.equal(restored.question, 'tiếp theo làm gì?');
+  assert.equal(B.turns.length, 0);
+  B.runner.reply('Chạy test rồi kết thúc.');
   const w = await until(B.runner, s => s.status === 'waiting_approval');
   assert.equal(w.pending[0].kind, 'exec', 'run_command always needs approval, also after a restore');
   assert.equal(w.policy.autoEdits, false);
@@ -187,7 +287,7 @@ test('"Tiếp tục phiên trước" restores the ledger and continues in a new 
   assert.match(first.prompt, /Đổi a thành 2 rồi chạy test/);
   assert.match(first.prompt, /File đã sửa\/tạo[\s\S]*- src\/a\.ts \(edit_file\)/);
   assert.match(first.prompt, /Ghi chú gần nhất[\s\S]*Mình sẽ sửa a rồi chạy test/);
-  assert.match(first.prompt, /Ứng dụng vừa được mở lại/);
+  assert.match(first.prompt, /tiếp theo làm gì\?[\s\S]*Trả lời của người dùng:\nChạy test rồi kết thúc/);
   await B.runner.approve(w.pending[0].id, 'approve');
   await until(B.runner, s => s.status === 'done');
   // Checkpoint của phiên trước vẫn còn (lưu theo project, ngoài project).
@@ -252,4 +352,26 @@ test('a session that already finished is restored as "done" for review, and expi
   assert.equal(snap.status, 'done');
   assert.ok(snap.steps.some(s => /HẾT HẠN/.test(s.text || '') && /write_file src\/new\.ts \(đề xuất từ trang Gemini\)/.test(s.text)));
   A.runner.dispose();
+});
+
+test('recover the dated previous save without replay; keep backups isolated and clearable', () => {
+  const base = tmp('gps-previous-');
+  const store = new SessionStore(path.join(base, 'sessions'));
+  const env = makeEnv({base, store, script: () => null});
+  const root = env.root;
+  store.save(root, sample({savedAt: 1000}));
+  store.save(root, sample({savedAt: 2000}));
+  store.save(root, sample({savedAt: 3000}), 'b');
+  fs.writeFileSync(store._file(root), '{');
+  assert.equal(env.runner.previousSession().recoveredFromBackup, true);
+  assert.equal(env.runner.previousSession().savedAt, 1000);
+  const restored = env.runner.resume();
+  assert.match(restored.steps.map(s => s.text).join(' '), /bản dự phòng lưu lúc/);
+  assert.equal(env.turns.length, 0);
+  env.runner.dispose();
+  fs.rmSync(store._file(root));
+  assert.equal(store.load(root).savedAt, 1000);
+  store.clear(root);
+  assert.equal(store.load(root), null);
+  assert.equal(store.load(root, 'b').savedAt, 3000);
 });

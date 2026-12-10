@@ -2,6 +2,25 @@
 
 Ngày: 2026-12-09 · Nhánh: `feature/cli-backends-full-auto` (có thay đổi chưa commit)
 
+## Kiểm tra bản Windows 0.4.0 và Bridge 0.13.0
+
+- `npm test` đạt 433/433. Có test cho hàng đợi Agent và CLI sau khi mở lại, bản sửa trong worktree, sửa file ngoài Agent sau lần test thành công, và hai hàm TypeScript trùng tên ở hai module.
+- `npm run test:bridge` chạy extension thật với trang mô phỏng Gemini. Trình duyệt gửi 5 prompt, tải lại một tab, mở tab cạnh tranh và đóng băng tab. Bài thử mô phỏng 8 giờ ngủ, xác nhận Bridge nối lại đúng lượt và chỉ nhận một câu trả lời. Chuyển hẳn sang hội thoại khác trả về `send_uncertain`.
+- `node --test tests/browser/packaged.cjs` chạy bản Windows đã đóng gói bằng hồ sơ tạm. Agent tra được định nghĩa ở module khác bằng TypeScript đi kèm, rồi khôi phục đúng mục trong hàng đợi sau khi thoát và mở lại app.
+
+**Benchmark Gemini Web thật, 10/12/2026.** Chạy Chromium với hồ sơ khách và extension trong workspace, trên bản sao của `multi-base`. Bộ chạy chỉ tự duyệt lệnh shell `npm test`. Bộ chấm độc lập nằm ngoài dự án mẫu.
+
+| Mốc đã chấm | Test nền | Test chặng tích lũy |
+| --- | --- | --- |
+| Chặng 1 | 24/24 | 5/5 |
+| Chặng 2 | 24/24 | 11/11 |
+| Kiểm tra lại trên đĩa sau chặng 4, gồm chức năng chặng 3 | 24/24 | 22/22 |
+| Chặng 5 khi chạm giới hạn 25 lượt | 23/24 | 27/28 |
+| Sau phản hồi về nhập CSV | 23/24 | 28/28 |
+| Sau phản hồi về test HTTP dùng nhầm server | 24/24 | 28/28 |
+
+Tiến trình đầu bị gián đoạn trước chặng 5. Chặng này tiếp tục từ cùng thư mục, trong hội thoại mới. Lần sửa cuối mất 4 lượt Gemini sau khi người kiểm tra chỉ ra test tạo dữ liệu và đọc dữ liệu trên hai server khác nhau. Kết quả cuối chứng minh chất lượng của dự án mẫu sau hai lần phản hồi. Mức tự chủ qua một đêm liên tục vẫn cần đo riêng.
+
 ## 1. Cách làm
 
 - **Dự án mẫu** `sample-todo` (Node, nằm ngoài repo, trong thư mục nháp của phiên): `TodoList` với một lỗi cố ý (`pendingCount()` đếm cả việc đã xong), một test đang đỏ, một dev server HTTP, một `.env` chứa "bí mật" giả, và git repo.
@@ -184,10 +203,10 @@ Thời gian của Amee gồm cả các lần kẹt kể ở dưới, khoảng 30
 | # | Chuyện gì xảy ra | Tình trạng |
 |---|---|---|
 | 1–2 | **Lỗi extension: mỗi lần mở chat mới đều kẹt.** Vòng `capture()` chạy mỗi 300 ms ngay khi nhận job, nhưng vẫn dùng mốc "câu trả lời cũ" của job TRƯỚC. Trong lúc extension mở chat mới, nó đọc câu trả lời cuối của lượt trước và báo `streaming`. `claim` sau đó thấy job không còn `dispatched` nên trả `stale`, tab bỏ job mà không gửi prompt. Job treo 2 phút rồi lỗi với chữ cũ. Mọi lần chuyển chat đều dính. Có lẽ đây cũng là nguyên nhân thật của lỗi 4 ở mục 2.5. | **Đã sửa:** extension 0.12.2 chỉ đọc câu trả lời sau khi đã gửi prompt; `ensureNewChat` đòi trang trống *ổn định*; bridge bỏ qua `sent`/`streaming`/`final` đến trước `claim`. Có test hồi quy. |
-| 3 | Gemini trả câu từ chối mặc định "Tôi là một mô hình ngôn ngữ nên điều đó nằm ngoài mục đích…" giữa chừng. Amee coi là câu hỏi cho người dùng và dừng. | Chưa sửa (đề xuất P1). |
-| 4 | Gemini **chép lại nguyên văn** tin nhắn kết quả tool (6 025 ký tự, nằm trong `model-response`), Amee dừng chờ. | Chưa sửa (đề xuất P1). |
-| 5–6 | **Lỗi extension: Gemini trả về khung trống** (suy nghĩ xong, không có chữ). Extension giữ job mãi: tab ngừng hỏi việc, Amee báo mất kết nối, "Thử lại" cũng treo. Lúc 12:40 tab Chrome tưởng như bị đơ cũng là vì lỗi này. Phải mở tab Gemini mới. Lần đầu mở bằng nút trong Amee thì vào trình duyệt mặc định là Edge, khiến chặng 3 (từ lúc đổi tab) và chặng 4 chạy bằng **model Neon**. | **Đã sửa:** extension 0.12.3 báo `empty_response` khi nút Dừng đã tắt 15 s mà không có chữ, và nhả job sau 5 phút không có gì. Agent tự gửi lại lượt đó một lần. Có test. |
-| 7 | Trình duyệt thứ hai (Edge) cũng có extension nên cùng hỏi việc, hai trình duyệt giành job. | Lưu ý vận hành: chỉ mở Gemini ở một trình duyệt. |
+| 3 | Gemini trả câu từ chối mặc định "Tôi là một mô hình ngôn ngữ nên điều đó nằm ngoài mục đích…" giữa chừng. Amee coi là câu hỏi cho người dùng và dừng. | **Đã sửa:** `classifyBrokenReply` (`canned_refusal`) tự nhắc tại chỗ ở lần 1, mở chat mới kèm recap ở lần 2 (hoặc ngay khi chat ≥ 55k ký tự) mà không ghi đè `ledger.lastNote`. Có test. |
+| 4 | Gemini **chép lại nguyên văn** tin nhắn kết quả tool (6 025 ký tự, nằm trong `model-response`), Amee dừng chờ. | **Đã sửa:** `classifyBrokenReply` (`echoed_prompt`) tự nhắc Gemini tiếp tục / mở chat mới kèm recap khi lặp lại. Có test. |
+| 5–6 | **Lỗi extension: Gemini trả về khung trống** (suy nghĩ xong, không có chữ). Extension giữ job mãi: tab ngừng hỏi việc, Amee báo mất kết nối, "Thử lại" cũng treo. Lúc 12:40 tab Chrome tưởng như bị đơ cũng là vì lỗi này. Phải mở tab Gemini mới. Lần đầu mở bằng nút trong Amee thì vào trình duyệt mặc định là Edge, khiến chặng 3 (từ lúc đổi tab) và chặng 4 chạy bằng **model Neon**. | **Đã sửa & gia cố:** extension 0.12.3–0.12.4 báo `empty_response` khi nút Dừng *hoặc* khung suy nghĩ tắt 15 s không chữ, hạ `giveUpNoText` xuống 3 phút (< watchdog 4 phút), bridge trả `stale` nếu job đã chốt lỗi; Agent mở chat mới kèm recap khi `empty_response` xảy ra lúc hội thoại đã dài; nút "Mở tab Gemini" mở đúng trình duyệt đã ghép nối (`lastBrowser`). Có test. |
+| 7 | Trình duyệt thứ hai (Edge) cũng có extension nên cùng hỏi việc, hai trình duyệt giành job. | **Đã sửa:** extension 0.12.4 gửi `clientId` theo từng tab; bridge ghim phiên và đồng bộ model vào tab đang chạy (`clientAffinityMs`), cảnh báo khi có >1 tab/trình duyệt mở extension, và tự chuyển dự phòng khi tab chủ đóng. Có test. |
 
 **Quan sát về ngữ cảnh:**
 - Trong chat mới còn ngắn, mỗi lượt Gemini chỉ mất khoảng 10–20 s. Khi hội thoại dài (60–80k ký tự), mỗi lượt mất 3–5 phút và hay trả lời hỏng hơn (ba lần hỏng đều xảy ra khi hội thoại đã ≥ 60k ký tự).

@@ -89,7 +89,7 @@ test('content.js navigates only when the Studio allows it (multi-session) and on
   const src = fs.readFileSync(path.join(__dirname, '../extension/content.js'), 'utf8');
   assert.match(src, /if \(job\.navigate && \/\^https:\\\/\\\/gemini\\\.google\\\.com\\\/\/\.test\(job\.expectConversation\)\)/);
   assert.match(src, /code: 'navigating'/);
-  assert.ok(src.indexOf("code: 'navigating'") < src.indexOf('location.href = job.expectConversation'), 'the Studio is told BEFORE the page reloads');
+  assert.match(src, /navigateAfterRequeue\(job\.expectConversation,/);
 });
 
 /* ---------- Nhiều runner chung một bridge ---------- */

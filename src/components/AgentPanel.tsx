@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { agentHandoffText } from '../utils/sessionMenu';
 import type { ReactNode } from 'react';
 import {
   Bot, Check, Circle, CircleCheck, ExternalLink, ChevronDown, ChevronRight, ClipboardCopy,
   FilePen, FileSearch, History, GitBranch, Globe, ListChecks, LoaderCircle, MessageSquareWarning,
   Paperclip, ScrollText, Play, RotateCcw, ShieldAlert, ShieldCheck, Square, TerminalSquare, Undo2, X
 } from 'lucide-react';
-import type { AgentAttachment, AgentPending, AgentPlan, AgentPlanStatus, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession } from '../types';
+import type { AgentAttachment, AgentPending, AgentPlan, AgentPlanStatus, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession, WorktreeDiffResult } from '../types';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import { t } from '../i18n';
 import { RulesPanel } from './RulesPanel';
 import { GitPanel } from './GitPanel';
 import { TerminalPanel } from './TerminalPanel';
@@ -16,7 +18,7 @@ import './AgentPanel.css';
 
 const EMPTY: AgentState = {
   id: null, goal: '', status: 'idle', turn: 0, maxTurns: 25, conversationUrl: null, jobId: null,
-  liveText: '', error: '', question: '', plan: null, attachments: [], policy: { autoEdits: false },
+  liveText: '', error: '', question: '', plan: null, attachments: [], queue: [], worktree: null, policy: { autoEdits: false },
   context: { chars: 0, tokens: 0, budgetChars: 240000, budgetTokens: 68572, ratio: 0, chatIndex: 0, rotations: 0, turnsInChat: 0, rotateRequested: false },
   steps: [], pending: []
 };
@@ -181,6 +183,12 @@ function toolIcon(tool?: string) {
 function errText(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
+}
+
+function confirmCheckpointOverwrite(err: unknown): boolean {
+  const message = errText(err);
+  if (!message.startsWith('Xung đột file:')) throw err;
+  return window.confirm(message + '\nTiếp tục ghi đè?');
 }
 
 type DiffMode = 'unified' | 'split';
@@ -420,7 +428,26 @@ function StepRow({ step, onOpenFile, changed }: { step: AgentStep; onOpenFile?: 
  *  - 'transcript': chỉ luồng bước + thẻ duyệt, hiển thị trong khung chat giữa (khung nhập chung của Amee điều khiển Agent).
  *  - 'tools': chỉ tuỳ chọn diff + dock công cụ (Thay đổi/Git/Terminal/Xem trước/Quy tắc) cho khung bên phải.
  */
-export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, layout = 'full', hidePlan = false, dockRequest }: {
+function PinnedRequirements({ value, busy, onSave }: { value: string; busy: boolean; onSave: (text: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  return (
+    <details className="agent-requirements">
+      <summary>Yêu cầu xuyên suốt{value ? ' · đã ghim' : ''}</summary>
+      <div className="agent-rules-body">
+        <textarea aria-label="Yêu cầu xuyên suốt" rows={3} maxLength={12000} value={draft}
+          placeholder="Ví dụ: giữ API v1 tương thích với ứng dụng Android."
+          onChange={e => setDraft(e.target.value)} />
+        <div className="agent-row">
+          <button className="agent-btn" disabled={busy || draft.trim() === value} onClick={() => onSave(draft)}>Lưu yêu cầu</button>
+          {value && <button className="agent-btn ghost" disabled={busy} onClick={() => onSave('')}>Bỏ ghim tất cả</button>}
+        </div>
+      </div>
+    </details>
+  );
+}
+
+export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, onDelegateToCli, layout = 'full', hidePlan = false, dockRequest }: {
   layout?: 'full' | 'transcript' | 'tools';
   /** Ẩn checklist kế hoạch (transcript) khi tab Agent bên phải đang hiện nó. */
   hidePlan?: boolean;
@@ -431,9 +458,11 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
   onToast: (message: string) => void;
   onFilesChanged?: () => void;
   onOpenFileInStudio?: (rel: string, line?: number) => void;
+  onDelegateToCli?: (prompt: string) => void;
 }) {
   const api = useMemo(() => window.studio.agentFor(sessionId), [sessionId]);
   const [state, setState] = useState<AgentState>(EMPTY);
+  const [wtDiff, setWtDiff] = useState<WorktreeDiffResult | null>(null);
   const [goal, setGoal] = useState('');
   const [reply, setReply] = useState('');
   const [manual, setManual] = useState('');
@@ -564,16 +593,68 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     try {
       await api.undo(cp.id);
     } catch (err) {
-      if (/đã thay đổi sau checkpoint/.test(errText(err))) {
-        if (window.confirm(`${cp.path} đã được sửa tiếp sau thay đổi này. Hoàn tác sẽ ghi đè các chỉnh sửa mới hơn. Tiếp tục?`)) {
-          await api.undo(cp.id, true);
-        } else return;
-      } else throw err;
+      if (!confirmCheckpointOverwrite(err)) return;
+      await api.undo(cp.id, true);
     }
     refreshCheckpoints();
     onFilesChanged?.();
     onToast(`Đã hoàn tác ${cp.path}`);
   });
+  const redo = (cp: CheckpointInfo) => run(async () => {
+    if (!api.redo) return;
+    try {
+      await api.redo(cp.id);
+    } catch (err) {
+      if (!confirmCheckpointOverwrite(err)) return;
+      await api.redo(cp.id, true);
+    }
+    refreshCheckpoints();
+    onFilesChanged?.();
+    onToast(`Đã làm lại ${cp.path}`);
+  });
+  const undoMilestone = (milestoneId: string, label: string) => run(async () => {
+    if (!api.undoMilestone) return;
+    try {
+      const res = await api.undoMilestone(milestoneId);
+      refreshCheckpoints();
+      onFilesChanged?.();
+      onToast(`Đã hoàn tác cả mốc "${label || res.milestoneId}" (${res.count} thay đổi).`);
+    } catch (err) {
+      if (!confirmCheckpointOverwrite(err)) return;
+      const res = await api.undoMilestone(milestoneId, true);
+      refreshCheckpoints();
+      onFilesChanged?.();
+      onToast(`Đã hoàn tác cả mốc "${label || res.milestoneId}" (${res.count} thay đổi).`);
+    }
+  });
+  const redoMilestone = (milestoneId: string, label: string) => run(async () => {
+    if (!api.redoMilestone) return;
+    try {
+      const res = await api.redoMilestone(milestoneId);
+      refreshCheckpoints();
+      onFilesChanged?.();
+      onToast(`Đã làm lại mốc "${label || res.milestoneId}" (${res.count} thay đổi).`);
+    } catch (err) {
+      if (!confirmCheckpointOverwrite(err)) return;
+      const res = await api.redoMilestone(milestoneId, true);
+      refreshCheckpoints();
+      onFilesChanged?.();
+      onToast(`Đã làm lại mốc "${label || res.milestoneId}" (${res.count} thay đổi).`);
+    }
+  });
+  const buildCliHandoff = useCallback(() => agentHandoffText(state), [state]);
+
+  const milestones = useMemo(() => {
+    const map = new Map<string, { id: string; label: string; active: number; undone: number; at: number }>();
+    for (const cp of checkpoints) {
+      if (!cp.milestoneId) continue;
+      const cur = map.get(cp.milestoneId) || { id: cp.milestoneId, label: cp.milestoneLabel || cp.milestoneId, active: 0, undone: 0, at: cp.at };
+      if (cp.undone) cur.undone++; else cur.active++;
+      if (cp.at > cur.at) cur.at = cp.at;
+      map.set(cp.milestoneId, cur);
+    }
+    return [...map.values()].sort((a, b) => b.at - a.at).slice(0, 8);
+  }, [checkpoints]);
 
   const { status } = state;
   const working = status === 'running' || status === 'waiting_approval';
@@ -651,6 +732,41 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         </div>
         {prefsBar}
       </div>}
+      {state.worktree && (
+        <div className="agent-note" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          <GitBranch size={13} />
+          <span>Worktree cô lập ({state.worktree.slot || sessionId}{state.worktree.branch ? ` · nhánh gốc ${state.worktree.branch}` : ''}) — không đụng thư mục chính</span>
+          {api.worktreeDiff && (
+            <button type="button" className="agent-btn small" disabled={busy} onClick={() => run(async () => {
+              if (wtDiff) { setWtDiff(null); return; }
+              setWtDiff(await api.worktreeDiff!());
+            })}>
+              {wtDiff ? 'Ẩn diff' : 'Xem diff với dự án chính'}
+            </button>
+          )}
+          {api.worktreeApply && (
+            <button type="button" className="agent-btn small primary" disabled={busy || working} onClick={() => run(async () => {
+              const res = await api.worktreeApply!();
+              setWtDiff(null);
+              refreshCheckpoints();
+              onFilesChanged?.();
+              onToast(`Đã áp dụng ${res.applied} file từ worktree vào dự án chính (có thể hoàn tác 1 chạm ở mục Thay đổi).`);
+            })}>
+              Áp dụng vào dự án chính
+            </button>
+          )}
+        </div>
+      )}
+      {wtDiff && (
+        <div className="agent-step" style={{ margin: '0 12px 8px' }}>
+          <strong>So với thư mục dự án chính ({wtDiff.files.length} file khác biệt):</strong>
+          {wtDiff.files.length === 0 ? (
+            <div className="agent-cp-empty">Chưa có thay đổi nào khác với dự án chính.</div>
+          ) : (
+            <pre className="agent-term-log" style={{ maxHeight: 180, overflow: 'auto', marginTop: 6 }}>{wtDiff.diff}</pre>
+          )}
+        </div>
+      )}
       {hasRun && state.context.chatIndex > 0 && (
         <ContextMeterBar
           context={state.context}
@@ -659,6 +775,9 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         />
       )}
       {hasRun && !hidePlan && state.plan && state.plan.items.length > 0 && <PlanChecklist plan={state.plan} />}
+      {workspaceOpen && !previous && <PinnedRequirements key={sessionId + (state.id || '-idle')}
+        value={state.requirements || ''} busy={busy}
+        onSave={text => { void run(async () => { setState(await api.setRequirements(text, state.id)); }); }} />}
       {state.policy.autoEdits && !isTranscript && (
         <div className="agent-note"><ShieldCheck size={13} /> Sửa file tự áp dụng.{state.policy.autoExec ? ' Lệnh terminal tự chạy; lệnh nguy hiểm vẫn hỏi bạn.' : ' Lệnh terminal vẫn luôn hỏi bạn.'}</div>
       )}
@@ -669,13 +788,16 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
             <div className="agent-resume-head"><History size={14} /> <strong>Phiên trước đã lưu của dự án này</strong></div>
             <div className="agent-resume-goal" title={previous.goal}>{previous.goal}</div>
             <div className="agent-resume-meta">
-              Lưu lúc {previous.savedAt ? new Date(previous.savedAt).toLocaleString('vi-VN') : 'không rõ'} · {previous.stepCount} bước
+              {previous.recoveredFromBackup ? 'Bản dự phòng lưu lúc' : 'Lưu lúc'} {previous.savedAt ? new Date(previous.savedAt).toLocaleString('vi-VN') : 'không rõ'} · {previous.stepCount} bước
+              {!!previous.queued && <> · {previous.queued} {t('chặng đang chờ')}</>}
               {previous.filesChanged.length > 0 && <> · đã sửa {previous.filesChanged.length} file ({previous.filesChanged.slice(0, 3).join(', ')}{previous.filesChanged.length > 3 ? '…' : ''})</>}
             </div>
             {previous.interrupted && <div className="agent-warn">Phiên bị gián đoạn khi ứng dụng đóng.{previous.expiredApprovals > 0 ? ` ${previous.expiredApprovals} yêu cầu duyệt đang chờ đã HẾT HẠN và sẽ không tự chạy.` : ''}</div>}
-            <div className="agent-resume-note">Gemini cũ không còn dùng được: tiếp tục sẽ mở chat Gemini mới kèm bản tóm tắt tiến độ. Các yêu cầu duyệt cũ đã hết hạn và không bao giờ tự chạy; việc tự ghi file theo Cài đặt.</div>
+            <div className="agent-resume-note">{previous.recoveredFromBackup ? 'Bản lưu mới nhất không đọc được. Hãy xem lại tiến độ trước khi gửi yêu cầu tiếp theo.' : previous.status === 'waiting_user'
+              ? 'Amee sẽ mở lại phiên và chờ bạn trả lời. Câu trả lời sẽ được gửi cùng bản tóm tắt tiến độ sang chat Gemini mới.'
+              : 'Khi cần gửi tiếp, Amee mở chat Gemini mới kèm bản tóm tắt tiến độ. Các yêu cầu duyệt cũ đã hết hạn.'}</div>
             <div className="agent-row">
-              <button className="agent-btn primary" disabled={busy || !connected} title={connected ? '' : 'Cần extension kết nối (hoặc bấm Chỉ xem lại rồi gửi thủ công)'} onClick={() => run(async () => { await api.resume({ continueRun: true }); setPrevious(null); })}><Play size={14} /> Tiếp tục phiên trước</button>
+              {!previous.recoveredFromBackup && <button className="agent-btn primary" disabled={busy || (!connected && previous.status !== 'waiting_user' && !(previous.status === 'idle' && !previous.queued))} onClick={() => run(async () => { await api.resume({ continueRun: true }); setPrevious(null); })}><Play size={14} /> Tiếp tục phiên trước</button>}
               <button className="agent-btn" disabled={busy} onClick={() => run(async () => { await api.resume({ continueRun: false }); setPrevious(null); })}>Chỉ xem lại</button>
               <button className="agent-btn ghost" disabled={busy} onClick={() => run(async () => { await api.discardPrevious(); setPrevious(null); })}>Bỏ</button>
             </div>
@@ -752,10 +874,35 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         {status === 'waiting_user' && state.question && <div className="agent-question">{state.question}</div>}
         {status === 'error' && state.error && <div className="agent-step error">{state.error}</div>}
         {error && <div className="agent-step error">{error}</div>}
-        {isTranscript && (status === 'error' || awaitingReply) && (
+        {isTranscript && (status === 'error' || awaitingReply || (hasRun && !!onDelegateToCli)) && (
           <div className="agent-row agent-transcript-actions">
             {status === 'error' && <button className="agent-btn primary" disabled={busy} onClick={() => run(() => api.retry())}><RotateCcw size={14} /> Thử lại lượt vừa lỗi</button>}
-            <button className="agent-btn ghost" disabled={busy} onClick={resetSession} title="Đặt lại để bắt đầu mục tiêu mới">Phiên mới</button>
+            {awaitingReply && !state.question && (state.queue?.length || 0) > 0 && api.runQueued && (
+              <button className="agent-btn primary" disabled={busy} onClick={() => run(() => api.runQueued!())}><Play size={14} /> Chạy mục kế trong hàng đợi ({state.queue!.length})</button>
+            )}
+            {hasRun && onDelegateToCli && (
+              <button className="agent-btn" disabled={busy} onClick={() => onDelegateToCli(buildCliHandoff())} title="Chuyển mục tiêu + kế hoạch + tiến độ hiện tại sang Codex / Antigravity CLI để code nhanh">
+                <TerminalSquare size={14} /> Chuyển sang CLI thực thi
+              </button>
+            )}
+            {(status === 'error' || awaitingReply) && (
+              <button className="agent-btn ghost" disabled={busy} onClick={resetSession} title="Đặt lại để bắt đầu mục tiêu mới">Phiên mới</button>
+            )}
+          </div>
+        )}
+        {(state.queue?.length || 0) > 0 && (
+          <div className="agent-step" style={{ marginTop: 8 }}>
+            <div className="agent-row" style={{ justifyContent: 'space-between' }}>
+              <strong>Hàng đợi nhiệm vụ nối tiếp ({state.queue!.length})</strong>
+              {api.clearQueue && <button type="button" className="agent-btn small ghost" disabled={busy} onClick={() => run(() => api.clearQueue!())}>Xoá hết</button>}
+            </div>
+            {state.queue!.map((q, qi) => (
+              <div key={q.id} className="agent-row" style={{ marginTop: 4, fontSize: 12 }}>
+                <span style={{ opacity: 0.7 }}>#{qi + 1}</span>
+                <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={q.text}>{q.text}</span>
+                {api.unqueue && <button type="button" className="agent-btn small ghost" disabled={busy} onClick={() => run(() => api.unqueue!(q.id))} aria-label="Bỏ khỏi hàng đợi"><X size={11} /></button>}
+              </div>
+            ))}
           </div>
         )}
         {isTranscript && state.attachments.length > 0 && (
@@ -831,6 +978,27 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
           <div className="agent-dock-body">
             {current === 'changes' && (
               <div className="agent-cp-list">
+                {milestones.length > 0 && (
+                  <div className="agent-milestones" style={{ marginBottom: 10, paddingBottom: 8, borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+                    <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.75, marginBottom: 6 }}>Hoàn tác 1 chạm theo mốc yêu cầu</div>
+                    {milestones.map(m => (
+                      <div key={m.id} className="agent-cp" style={{ marginBottom: 4 }}>
+                        <div className="agent-cp-info">
+                          <strong style={{ fontSize: 12 }} title={m.label}>{m.label}</strong>
+                          <span>{m.active > 0 ? `${m.active} thay đổi đang áp dụng` : 'đã hoàn tác'}{m.undone > 0 && m.active > 0 ? ` · ${m.undone} đã hoàn tác` : ''}</span>
+                        </div>
+                        <div className="agent-row" style={{ gap: 4 }}>
+                          {m.active > 0 && api.undoMilestone && (
+                            <button className="agent-btn small" disabled={busy} onClick={() => undoMilestone(m.id, m.label)}><Undo2 size={12} /> Hoàn tác mốc</button>
+                          )}
+                          {m.undone > 0 && api.redoMilestone && (
+                            <button className="agent-btn small ghost" disabled={busy} onClick={() => redoMilestone(m.id, m.label)}><RotateCcw size={12} /> Làm lại</button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {checkpoints.length === 0 && <div className="agent-cp-empty">Chưa có thay đổi nào trong dự án này.</div>}
                 {checkpoints.map(cp => (
                   <div key={cp.id} className={`agent-cp ${cp.undone ? 'undone' : ''}`}>
@@ -842,9 +1010,12 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
                       >
                         {cp.path}
                       </code>
-                      <span>{cp.created ? 'tạo mới' : 'sửa'} · {cp.source} · {new Date(cp.at).toLocaleTimeString('vi-VN')}{cp.undone ? ' · đã hoàn tác' : ''}</span>
+                      <span>{cp.created ? 'tạo mới' : cp.deleted ? 'xoá' : 'sửa'} · {cp.source} · {new Date(cp.at).toLocaleTimeString('vi-VN')}{cp.undone ? ' · đã hoàn tác' : ''}</span>
                     </div>
                     {!cp.undone && <button className="agent-btn small" disabled={busy} onClick={() => undo(cp)}><Undo2 size={12} /> Hoàn tác</button>}
+                    {cp.undone && (cp.hasNext || cp.deleted) && api.redo && (
+                      <button className="agent-btn small ghost" disabled={busy} onClick={() => redo(cp)}><RotateCcw size={12} /> Làm lại</button>
+                    )}
                   </div>
                 ))}
               </div>

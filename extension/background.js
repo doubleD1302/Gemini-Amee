@@ -9,38 +9,56 @@ function checkPairing(pairing) {
   return { base: url.origin, token: pairing.token };
 }
 
-// Ghép nối tự động: chưa có mã → xin Amee ở cổng mặc định; Amee hỏi người dùng (hộp thoại "Cho phép").
-// Chỉ gọi đúng 127.0.0.1; không đọc cookie/dữ liệu Google. Đổi cổng trong Amee thì vẫn dán mã thủ công như cũ.
+// Lần đầu dùng cổng mặc định; khi mã hết hạn chỉ xin lại tại cổng đã ghép.
 const DEFAULT_BRIDGE = 'http://127.0.0.1:47821';
-let pairInFlight = null;
-let pairRetryAt = 0;
-function autoPair() {
-  if (pairInFlight) return pairInFlight;
-  if (Date.now() < pairRetryAt) return Promise.reject(new Error('Chưa ghép nối với Amee · sẽ tự thử lại sau ít giây'));
-  pairInFlight = (async () => {
+const pendingPairs = new Map();
+const retryAfter = new Map();
+let pairingWrites = Promise.resolve();
+let manualAttempt = 0;
+async function savedPairing() {
+  const { pairing } = await chrome.storage.local.get('pairing');
+  return checkPairing(pairing);
+}
+function samePair(a, b) { return a?.base === b?.base && a?.token === b?.token; }
+function commitPair(pair, check) {
+  const write = pairingWrites.then(async () => {
+    const current = await savedPairing();
+    if (!check(current)) return current;
+    await chrome.storage.local.set({ pairing: { url: pair.base, token: pair.token } });
+    return pair;
+  });
+  pairingWrites = write.catch(() => {});
+  return write;
+}
+function autoPair(previous = null) {
+  const base = previous?.base || DEFAULT_BRIDGE;
+  if (pendingPairs.has(base)) return pendingPairs.get(base);
+  const remaining = (retryAfter.get(base) || 0) - Date.now();
+  if (remaining > 0) return Promise.reject(new Error('Chưa ghép nối với Amee · thử lại sau ' + Math.ceil(remaining / 1000) + ' giây.'));
+  const attempt = (async () => {
     let res;
     try {
-      res = await fetch(DEFAULT_BRIDGE + '/v1/pair', {
+      res = await fetch(base + '/v1/pair', {
         method: 'POST',
         headers: { 'X-GPS-Extension-Version': chrome.runtime.getManifest().version },
-        cache: 'no-store',
+        cache: 'no-store', redirect: 'error',
         signal: AbortSignal.timeout(120000)   // chờ người dùng bấm trong Amee
       });
     } catch {
-      pairRetryAt = Date.now() + 8000;
-      throw new Error('Chưa ghép nối: không thấy Amee ở ' + DEFAULT_BRIDGE + ' (hãy mở Amee)');
+      retryAfter.set(base, Date.now() + 8000);
+      throw new Error('Chưa ghép nối: không thấy Amee ở ' + base + '. Hãy mở Amee hoặc dán mã mới nếu đã đổi cổng.');
     }
     const json = await res.json().catch(() => ({}));
     const got = res.ok ? checkPairing(json) : null;
-    if (!got) {
-      pairRetryAt = Date.now() + (res.status === 403 || res.status === 429 ? 60000 : 8000);
+    if (!got || got.base !== base) {
+      retryAfter.set(base, Date.now() + (res.status === 403 || res.status === 429 ? 60000 : 8000));
       throw new Error('Chưa ghép nối: ' + (json.error || ('Amee trả lỗi HTTP ' + res.status)));
     }
-    await chrome.storage.local.set({ pairing: { url: got.base, token: got.token } });
-    pairRetryAt = 0;
-    return got;
-  })().finally(() => { pairInFlight = null; });
-  return pairInFlight;
+    retryAfter.delete(base);
+    return commitPair(got, current => samePair(current, previous));
+  })().finally(() => { pendingPairs.delete(base); });
+  pendingPairs.set(base, attempt);
+  return attempt;
 }
 
 // Tự cập nhật (extension nạp dạng "unpacked"): file trên đĩa đổi phiên bản (Amee vừa được cập nhật) → tự tải lại
@@ -62,35 +80,53 @@ async function checkForUpdate(now = Date.now()) {
 }
 
 async function getPairing() {
-  const { pairing } = await chrome.storage.local.get('pairing');
-  return checkPairing(pairing) || autoPair();
+  return await savedPairing() || autoPair();
 }
 // Số giao thức khớp bridge.cjs (PROTOCOL). Amee dùng để cảnh báo extension cũ ở tab Bridge.
-const GPS_PROTOCOL = 3;
+const GPS_PROTOCOL = 4;
 // Thời gian giữ long-poll tối đa (khớp maxLongPollMs mặc định của bridge).
 const LONG_POLL_MS = 20000;
-async function request(endpoint, method='GET', body, timeoutMs=7000, repaired=false) {
-  const { base, token } = await getPairing();
-  const response = await send(base, token, endpoint, method, body, timeoutMs);
-  // Token cũ (Amee cài lại / đổi máy) → bỏ mã đã lưu và xin ghép nối lại một lần.
-  if (response.status === 401 && !repaired && base === DEFAULT_BRIDGE) {
-    await chrome.storage.local.remove('pairing');
-    return request(endpoint, method, body, timeoutMs, true);
-  }
+async function authenticated(sendRequest) {
+  const original = await getPairing();
+  const response = await sendRequest(original);
+  if (response.status !== 401) return response;
+  const current = await savedPairing();
+  const repaired = samePair(current, original) ? await autoPair(original) : current;
+  if (repaired?.base !== original.base) throw new Error('Đã đổi kết nối Amee. Hãy thử lại trên kết nối mới.');
+  return sendRequest(repaired);
+}
+async function request(endpoint, method='GET', body, timeoutMs=7000) {
+  const response = await authenticated(({ base, token }) => send(base, token, endpoint, method, body, timeoutMs));
   if (!response.ok) {
     const json=await response.json().catch(()=>({}));
-    throw new Error(json.error||`Bridge HTTP ${response.status}`);
+    throw Object.assign(new Error(json.error||`Bridge HTTP ${response.status}`), { status: response.status });
   }
   return response.json();
 }
-function send(base, token, endpoint, method, body, timeoutMs) {
-  return fetch(base+endpoint, {
+async function send(base, token, endpoint, method, body, timeoutMs) {
+  try { return await fetch(base+endpoint, {
     method,
     headers: {'Authorization': `Bearer ${token}`, 'Content-Type':'application/json', 'X-GPS-Extension-Version': chrome.runtime.getManifest().version, 'X-GPS-Protocol': String(GPS_PROTOCOL)},
     ...(body===undefined ? {} : { body: JSON.stringify(body) }),
-    cache:'no-store',
+    cache:'no-store', redirect:'error',
     signal:AbortSignal.timeout(timeoutMs)
-  });
+  }); } catch (error) {
+    if (error.name === 'TimeoutError') throw new Error('Amee chưa trả lời tại ' + base + '. Hãy kiểm tra ứng dụng rồi thử lại.');
+    throw new Error('Không kết nối được với Amee tại ' + base + '. Hãy mở Amee hoặc dán mã mới nếu đã đổi cổng.');
+  }
+}
+async function validateManualPairing(value) {
+  const attempt = ++manualAttempt;
+  const pair = checkPairing(value);
+  if (!pair) throw new Error('Địa chỉ hoặc mã ghép nối không hợp lệ.');
+  const res = await send(pair.base, pair.token, '/v1/health', 'GET', undefined, 7000);
+  if (res.status === 401) throw new Error('Mã kết nối đã hết hiệu lực. Hãy chép mã mới từ Amee.');
+  const health = res.ok && await res.json();
+  if (health?.ok !== true || health.app !== 'Amee' || !Number.isInteger(health.protocol)) throw new Error('Địa chỉ này chưa xác nhận được kết nối với Amee.');
+  const committed = await commitPair(pair, () => attempt === manualAttempt);
+  if (!samePair(committed, pair)) throw new Error('Đã chọn mã ghép nối khác.');
+  retryAfter.delete(pair.base);
+  return health;
 }
 // ---- Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu) → Amee ----
 // Chỉ tải từ máy chủ nội dung của Google (host_permissions); không đọc cookie. Byte thô gửi lên bridge /v1/file (có token),
@@ -125,6 +161,8 @@ async function fetchMedia(raw) {
 }
 /** Mã thuê của lượt giao job (bridge cấp): chỉ chữ số hex, để bridge từ chối kết quả của một lượt giao cũ. */
 function cleanLease(v) { return typeof v === 'string' && /^[0-9a-f]{8,40}$/.test(v) ? v : ''; }
+/** Mã định danh tạm của một tab Gemini để bridge ghim phiên vào đúng tab đang chạy khi có hai trình duyệt cùng mở. */
+function cleanClientId(v) { return typeof v === 'string' && /^[A-Za-z0-9_-]{4,40}$/.test(v) ? v : ''; }
 function base64ToBytes(b64) {
   const bin = atob(String(b64 || ''));
   const bytes = new Uint8Array(bin.length);
@@ -132,34 +170,60 @@ function base64ToBytes(b64) {
   return bytes;
 }
 async function uploadFile(jobId, name, kind, bytes, lease) {
-  const { base, token } = await getPairing();
   const qs = new URLSearchParams({ job: jobId, name: String(name || 'tep').slice(0, 120), kind: String(kind || '').slice(0, 10) });
   if (lease) qs.set('lease', lease);
-  const res = await fetch(base + '/v1/file?' + qs.toString(), {
+  const res = await authenticated(({ base, token }) => fetch(base + '/v1/file?' + qs.toString(), {
     method: 'POST',
     headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'X-GPS-Extension-Version': chrome.runtime.getManifest().version, 'X-GPS-Protocol': String(GPS_PROTOCOL) },
     body: bytes,
-    cache: 'no-store',
+    cache: 'no-store', redirect: 'error',
     signal: AbortSignal.timeout(120000)
-  });
+  }));
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(json.error || `Bridge HTTP ${res.status}`);
   return json;
 }
 
+let browserSession;
+function stableClientId(tab) {
+  browserSession ||= chrome.storage.session.get('ameeInstance').then(async stored => {
+    if (stored.ameeInstance) return stored.ameeInstance;
+    const instance = crypto.randomUUID().slice(0, 8);
+    await chrome.storage.session.set({ ameeInstance: instance });
+    return instance;
+  }).catch(error => { browserSession = null; throw error; });
+  return browserSession.then(instance => 'tab_' + instance + '_' + tab);
+}
 chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
-  if (!message || !['GPS_POLL','GPS_REPORT','GPS_PING','GPS_WRITE_FILE','GPS_GET_WORKSPACE','GPS_MODEL_REPORT','GPS_MODEL_PASSIVE','GPS_FILE','GPS_UI_REPORT','GPS_FOCUS_TAB'].includes(message.type)) return false;
+  if (message?.type === 'GPS_SAVE_PAIRING') {
+    if (sender.url !== chrome.runtime.getURL('popup.html')) return false;
+    validateManualPairing(message.pairing)
+      .then(health => sendResponse({ data: { ...health, extensionVersion: chrome.runtime.getManifest().version, extensionProtocol: GPS_PROTOCOL } }))
+      .catch(error => sendResponse({ error: error.message }));
+    return true;
+  }
+  if (!message || !['GPS_RECOVER','GPS_POLL','GPS_REPORT','GPS_PING','GPS_WRITE_FILE','GPS_GET_WORKSPACE','GPS_MODEL_REPORT','GPS_MODEL_PASSIVE','GPS_FILE','GPS_UI_REPORT','GPS_FOCUS_TAB'].includes(message.type)) return false;
   if (message.type!=='GPS_PING' && (!(sender.url || sender.tab?.url || '').startsWith('https://gemini.google.com/'))) {
     sendResponse({ error:'Only Gemini tabs can relay messages' });
     return false;
   }
   (async()=>{
     try {
+      if (message.type === 'GPS_RECOVER') {
+        const clientId = await stableClientId(sender.tab.id);
+        const data = await request('/v1/recover', 'POST', { clientId }).catch(error => {
+          if (error.status === 404) return {};
+          throw error;
+        });
+        return { data: { clientId, recovery: data.recovery } };
+      }
       if (message.type==='GPS_POLL') {
         if (await checkForUpdate()) return { error: 'Extension đang tự cập nhật lên bản mới…' };
         const qs = new URLSearchParams();
         if (typeof message.currentModel === 'string' && message.currentModel.trim()) qs.set('currentModel', message.currentModel.trim().slice(0, 80));
         if (typeof message.currentThinking === 'string' && message.currentThinking.trim()) qs.set('currentThinking', message.currentThinking.trim().slice(0, 40));
+        const client = cleanClientId(message.clientId);
+        if (client) qs.set('client', client);
         // Long-poll: bridge giữ kết nối tới khi có việc (Amee cũ bỏ qua tham số này và trả ngay).
         const wait = Number.isInteger(message.wait) ? Math.min(Math.max(message.wait, 0), LONG_POLL_MS) : 0;
         if (wait) qs.set('wait', String(wait));
@@ -175,9 +239,11 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
       if (message.type==='GPS_MODEL_PASSIVE') {
         // Chỉ báo model đang hiển thị (người dùng tự đổi trên Gemini). Amee cũ chưa có endpoint này → bỏ qua lỗi 404.
         const current = typeof message.current === 'string' ? message.current.trim().slice(0, 80) : '';
-        const thinking = typeof message.thinking === 'string' ? message.thinking.trim().slice(0, 40) : '';
+        // Không có thinking = nút trên Gemini không hiện cấp độ: để Amee giữ cấp độ đã biết.
+        const thinking = typeof message.thinking === 'string' ? message.thinking.trim().slice(0, 40) : undefined;
+        const clientId = cleanClientId(message.clientId);
         if (!current) return {data:{ok:false}};
-        return {data: await request('/v1/model/passive', 'POST', {current, thinking})};
+        return {data: await request('/v1/model/passive', 'POST', {current, ...(thinking === undefined ? {} : { thinking }), ...(clientId ? { clientId } : {})})};
       }
       if (message.type==='GPS_MODEL_REPORT') {
         const available = Array.isArray(message.available)
@@ -209,6 +275,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
       if (message.type==='GPS_REPORT') {
         if (!['claim','sent','streaming','final','error'].includes(message.status)) throw new Error('Invalid status');
         const lease = cleanLease(message.lease);
+        const clientId = cleanClientId(message.clientId);
         if (typeof message.id!=='string'||typeof message.text!=='string') throw new Error('Invalid job result');
         const fileErrors = Number.isInteger(message.fileErrors) && message.fileErrors > 0 ? Math.min(message.fileErrors, 8) : 0;
         // Tiến trình suy nghĩ + gợi ý bước tiếp theo: chỉ là chữ hiển thị; bridge làm sạch lại.
@@ -218,7 +285,19 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         const suggestions = sg && typeof sg === 'object' && Array.isArray(sg.items)
           ? { title: typeof sg.title === 'string' ? sg.title.slice(0, 300) : '', items: sg.items.filter(t => typeof t === 'string').slice(0, 6).map(t => t.slice(0, 200)) }
           : undefined;
-        return {data:await request('/v1/result','POST',{id:message.id,status:message.status,text:message.text.slice(0,180000),conversationUrl:typeof message.conversationUrl==='string'?message.conversationUrl.slice(0,300):'',code:typeof message.code==='string'?message.code.slice(0,40):'',...(lease?{lease}:{}),...(fileErrors?{fileErrors}:{}),...(thoughts&&thoughts.length?{thoughts}:{}),...(thinkingMs?{thinkingMs}:{}),...(suggestions&&suggestions.items.length?{suggestions}:{})})};
+        const limit = 180_000;
+        const oversized = message.status === 'final' && message.text.length > limit;
+        const data = await request('/v1/result', 'POST', {
+          id: message.id, status: oversized ? 'error' : message.status, queries: message.queries,
+          ...(message.status === 'final' && !oversized ? { originalLength: message.text.length } : {}),
+          text: oversized ? 'Phản hồi vượt giới hạn 180.000 ký tự. Hãy chia thành nhiều lượt ngắn.' : message.text.slice(0, limit),
+          code: oversized ? 'response_too_long' : String(message.code || '').slice(0, 40),
+          conversationUrl: typeof message.conversationUrl === 'string' ? message.conversationUrl.slice(0, 300) : '',
+          ...(lease ? {lease} : {}), ...(clientId ? {clientId} : {}), ...(fileErrors ? {fileErrors} : {}),
+          ...(thoughts?.length ? {thoughts} : {}), ...(thinkingMs ? {thinkingMs} : {}),
+          ...(suggestions?.items.length ? {suggestions} : {})
+        });
+        return { data: oversized ? { ...data, oversized: true } : data };
       }
       if (message.type==='GPS_FILE') {
         if (typeof message.id!=='string'||!message.id) throw new Error('Invalid file payload');

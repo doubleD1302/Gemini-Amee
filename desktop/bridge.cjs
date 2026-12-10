@@ -5,9 +5,9 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 
-const VERSION = '0.3.0';   // phải khớp package.json (có test)
+const VERSION = require('../package.json').version;
 // Số giao thức giữa Amee ↔ extension; tăng khi hợp đồng đổi (2: tệp đính kèm trong job; 3: công cụ menu "+", uiAction, nhận tệp /v1/file). Extension gửi kèm header mỗi lần gọi.
-const PROTOCOL = 3;
+const PROTOCOL = 4;
 const VERSION_RE = /^[0-9A-Za-z.+-]{1,24}$/;
 const DEFAULT_PORT = 47821;
 const TERMINAL = new Set(['final', 'error', 'cancelled']);
@@ -89,29 +89,61 @@ function sanitizeAvailableModels(list, currentLabel = '') {
 // ID extension Chrome/Edge: 32 ký tự a–p. Origin của extension là chrome-extension://<id> (trang web không giả được header này).
 const EXTENSION_ID_RE = /^[a-p]{32}$/;
 const MAX_TRUSTED_EXTENSIONS = 5;
+const MAX_RESULT_LENGTH = 200_000;
+function resultPatch(status, text, code) {
+  if (status === 'final' && text.length > MAX_RESULT_LENGTH) {
+    return { status: 'error', answer: 'Phản hồi vượt giới hạn 200.000 ký tự. Hãy chia thành nhiều lượt ngắn.', code: 'response_too_long' };
+  }
+  return { status, answer: text.slice(0, MAX_RESULT_LENGTH), code };
+}
+const CLIENT_ID_RE = /^[A-Za-z0-9_-]{4,40}$/;
+const CONV_BASE_RE = /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[A-Za-z0-9_-]+/;
 function cleanTrusted(list) {
   if (!Array.isArray(list)) return [];
   return [...new Set(list.filter(id => typeof id === 'string' && EXTENSION_ID_RE.test(id)))].slice(-MAX_TRUSTED_EXTENSIONS);
 }
+function cleanClientId(raw) { return typeof raw === 'string' && CLIENT_ID_RE.test(raw) ? raw : ''; }
+function cleanBrowser(raw) { return raw === 'chrome' || raw === 'edge' ? raw : ''; }
+function detectBrowser(headers = {}) {
+  const ua = String(headers['user-agent'] || '');
+  if (/\bEdg\//i.test(ua)) return 'edge';
+  if (/\bChrome\//i.test(ua)) return 'chrome';
+  return '';
+}
+function convKey(url) {
+  const m = typeof url === 'string' && CONV_BASE_RE.exec(url);
+  return m ? m[0].replace(/\/u\/\d+\//, '/') : '';
+}
 
-/** Token + cổng (+ các extension đã được người dùng cho phép ghép nối) được lưu lại để không phải ghép nối lại mỗi lần mở app. */
+/** Token + cổng (+ các extension đã được người dùng cho phép ghép nối + trình duyệt gần nhất) được lưu lại để không phải ghép nối lại mỗi lần mở app. */
 function loadOrCreateState(file) {
   try {
     const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (/^[0-9a-f]{64}$/i.test(s.token) && Number.isInteger(s.port) && s.port > 1024 && s.port < 65536) return { token: s.token, port: s.port, trustedExtensions: cleanTrusted(s.trustedExtensions) };
+    if (/^[0-9a-f]{64}$/i.test(s.token) && Number.isInteger(s.port) && s.port > 1024 && s.port < 65536) {
+      return { token: s.token, port: s.port, trustedExtensions: cleanTrusted(s.trustedExtensions), lastBrowser: cleanBrowser(s.lastBrowser),
+        ...(Number.isInteger(s.fallbackPort) && s.fallbackPort > 1024 && s.fallbackPort < 65536 ? { fallbackPort: s.fallbackPort } : {}) };
+    }
   } catch { /* tạo mới */ }
-  const state = { token: crypto.randomBytes(32).toString('hex'), port: DEFAULT_PORT, trustedExtensions: [] };
+  const state = { token: crypto.randomBytes(32).toString('hex'), port: DEFAULT_PORT, trustedExtensions: [], lastBrowser: '' };
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
+    saveState(file, state);
   } catch { /* không lưu được thì vẫn chạy, chỉ phải ghép nối lại lần sau */ }
   return state;
 }
 
-/** Ghi lại token + cổng + extension tin cậy (khi đổi cổng trong Cài đặt hoặc khi người dùng cho phép một extension). */
+/** Ghi lại token + cổng + extension tin cậy + trình duyệt đã ghép nối. */
 function saveState(file, state) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify({ token: state.token, port: state.port, trustedExtensions: cleanTrusted(state.trustedExtensions) }), { encoding: 'utf8', mode: 0o600 });
+  const tmp = file + '.' + crypto.randomUUID() + '.tmp';
+  const data = JSON.stringify({
+    token: state.token, port: state.port, trustedExtensions: cleanTrusted(state.trustedExtensions),
+    ...(state.fallbackPort ? { fallbackPort: state.fallbackPort } : {}),
+    ...(cleanBrowser(state.lastBrowser) ? { lastBrowser: cleanBrowser(state.lastBrowser) } : {})
+  });
+  try {
+    fs.writeFileSync(tmp, data, { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } finally { fs.rmSync(tmp, { force: true }); }
 }
 
 class Bridge extends EventEmitter {
@@ -119,6 +151,7 @@ class Bridge extends EventEmitter {
     super();
     this.token = opts.token || crypto.randomBytes(32).toString('hex');
     this.preferredPort = opts.port === undefined ? 0 : opts.port;
+    this.fallbackPort = opts.fallbackPort;
     this.dispatchTimeoutMs = opts.dispatchTimeoutMs ?? 45_000;
     this.waitTimeoutMs = opts.waitTimeoutMs ?? 240_000;     // đã gửi, chưa có chữ nào (Gemini đang suy nghĩ)
     this.streamIdleTimeoutMs = opts.streamIdleTimeoutMs ?? 120_000; // đang stream mà đứng im
@@ -150,14 +183,19 @@ class Bridge extends EventEmitter {
     // Extension đã được cho phép (theo ID) được cấp lại token không cần hỏi (ví dụ sau khi tải lại extension).
     this.onPairRequest = null;
     this.trustedExtensions = new Set(cleanTrusted(opts.trustedExtensions));
-    this.pairPending = null;          // ID extension đang chờ người dùng quyết định (mỗi lúc chỉ một)
+    this.pairPending = null;          // One consent dialog; reconnecting workers with the same ID share its result.
     this.pairDenied = new Map();      // ID → thời điểm hết thời gian chờ sau khi bị từ chối
     this.pairCooldownMs = opts.pairCooldownMs ?? 60_000;
     // Long-poll: extension gọi /v1/next?wait=ms; bridge giữ kết nối tới khi có job/lệnh model hoặc hết giờ.
     // Nhờ vậy job được nhận gần như tức thì thay vì chờ chu kỳ poll (trước đây trung bình ~400ms, tối đa 800ms).
     this.maxLongPollMs = opts.maxLongPollMs ?? 20_000;
     this.connectGraceMs = opts.connectGraceMs ?? 30_000;
-    this.waiters = new Set();   // { resolve, timer } đang chờ việc
+    this.clientAffinityMs = opts.clientAffinityMs ?? 12_000;
+    this.lastBrowser = cleanBrowser(opts.lastBrowser);
+    this.clients = new Map();         // clientId → { seenAt, browser }
+    this.sessionOwners = new Map();   // session → clientId (ghim phiên vào đúng tab đang chạy để trình duyệt thứ hai không giành job)
+    this.convOwners = new Map();      // convKey → clientId
+    this.waiters = new Set();   // { resolve, timer, clientId } đang chờ việc
     // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): extension POST byte thô lên /v1/file; main lưu (onReceiveFile) NGOÀI dự án.
     this.onReceiveFile = null;
     this.maxFileBytes = opts.maxFileBytes ?? 64 * 1024 * 1024;
@@ -168,12 +206,99 @@ class Bridge extends EventEmitter {
     this.uiActionTimeoutMs = opts.uiActionTimeoutMs ?? 15_000;
   }
 
-  /** Lấy việc kế tiếp cho extension (job đang chờ, hoặc lệnh đồng bộ model). null = không có gì. */
-  takeNext() {
-    const job = this.jobs.find(j => j.status === 'queued');
+  /** Ghi nhận tab/trình duyệt vừa gọi tới để ghim phiên và mở đúng trình duyệt khi người dùng bấm "Mở tab Gemini". */
+  noteClient(rawClientId, headers = {}, now = Date.now()) {
+    const b = detectBrowser(headers);
+    if (b && b !== this.lastBrowser) {
+      this.lastBrowser = b;
+      this.emit('browser-detected', b);
+    }
+    for (const [id, info] of this.clients) {
+      if (now - info.seenAt >= this.connectGraceMs) this.clients.delete(id);
+    }
+    const id = cleanClientId(rawClientId);
+    if (id) {
+      const prev = this.clients.get(id);
+      this.clients.set(id, { seenAt: now, browser: b || (prev ? prev.browser : '') });
+      while (this.clients.size > 16) this.clients.delete(this.clients.keys().next().value);
+    }
+    return id;
+  }
+
+  isClientAlive(clientId, now = Date.now()) {
+    const id = cleanClientId(clientId);
+    if (!id) return false;
+    for (const w of this.waiters) if (w.clientId === id) return true;
+    for (const j of this.jobs) if (j.dispatchedTo === id && ['dispatched', 'sent', 'streaming'].includes(j.status)) return true;
+    const rec = this.clients.get(id);
+    return !!(rec && now - rec.seenAt < this.clientAffinityMs);
+  }
+
+  activeClientCount(now = Date.now()) {
+    const alive = new Set();
+    for (const w of this.waiters) if (w.clientId) alive.add(w.clientId);
+    for (const [id, info] of this.clients) if (now - info.seenAt < this.connectGraceMs) alive.add(id);
+    return alive.size;
+  }
+
+  /** Tab chủ đang giữ phiên gần nhất còn sống (để tab thừa ở trình duyệt khác không ghi đè model thụ động). */
+  primaryClientId(now = Date.now()) {
+    const owners = [...this.sessionOwners.values(), ...this.convOwners.values()];
+    for (let i = owners.length - 1; i >= 0; i--) {
+      if (this.isClientAlive(owners[i], now)) return owners[i];
+    }
+    return '';
+  }
+
+  preferredBrowser(now = Date.now()) {
+    const primary = this.primaryClientId(now);
+    if (primary && this.clients.get(primary)?.browser) return this.clients.get(primary).browser;
+    return this.lastBrowser || '';
+  }
+
+  bindJobClient(job, rawClientId, rawConvUrl) {
+    const id = cleanClientId(rawClientId) || cleanClientId(job && job.dispatchedTo);
+    if (!id || !job) return;
+    if (job.session) {
+      this.sessionOwners.delete(job.session);
+      this.sessionOwners.set(job.session, id);
+      while (this.sessionOwners.size > 12) this.sessionOwners.delete(this.sessionOwners.keys().next().value);
+    }
+    const ck = convKey(rawConvUrl || job.conversationUrl || job.expectConversation);
+    if (ck) {
+      this.convOwners.delete(ck);
+      this.convOwners.set(ck, id);
+      while (this.convOwners.size > 24) this.convOwners.delete(this.convOwners.keys().next().value);
+    }
+  }
+
+  ownerForJob(job, now = Date.now()) {
+    if (!job) return '';
+    const ck = convKey(job.expectConversation);
+    if (ck) {
+      const cOwner = this.convOwners.get(ck);
+      if (cOwner && this.isClientAlive(cOwner, now)) return cOwner;
+    }
+    if (job.session) {
+      const sOwner = this.sessionOwners.get(job.session);
+      if (sOwner && this.isClientAlive(sOwner, now)) return sOwner;
+    }
+    return '';
+  }
+
+  /** Lấy việc kế tiếp cho extension (job đang chờ, hoặc lệnh đồng bộ model). null = không có gì cho tab này. */
+  takeNext(rawClientId = '', now = Date.now()) {
+    const clientId = cleanClientId(rawClientId);
+    const job = this.jobs.find(j => {
+      if (j.status !== 'queued') return false;
+      const owner = this.ownerForJob(j, now);
+      if (owner && clientId && owner !== clientId) return false;
+      return true;
+    });
     if (job) {
       job.attempts++;
-      job.dispatchedAt = Date.now();
+      job.dispatchedAt = now;
+      job.dispatchedTo = clientId;
       // Mã thuê của lượt giao này: mọi kết quả phải mang đúng mã, nên một tab cũ nhận job trước khi bị giao lại không ghi đè được.
       this.setJob(job, { status: 'dispatched', lease: crypto.randomBytes(8).toString('hex'), claimed: false });
       return {
@@ -182,6 +307,7 @@ class Bridge extends EventEmitter {
           lease: job.lease,
           prompt: job.prompt,
           newChat: job.newChat,
+          navigations: job.navigations,
           expectConversation: job.expectConversation,
           attachments: job.attachments,
           sessionId: job.session,
@@ -193,23 +319,25 @@ class Bridge extends EventEmitter {
         }
       };
     }
-    if (this.uiAction && !this.uiAction.dispatched) {
+    const primary = this.primaryClientId(now);
+    const blockedSecondary = !!(primary && clientId && primary !== clientId);
+    if (!blockedSecondary && this.uiAction && !this.uiAction.dispatched) {
       this.uiAction.dispatched = true;
       return { job: null, uiAction: { id: this.uiAction.id, type: this.uiAction.type, target: this.uiAction.target } };
     }
-    if (this.model.pendingAction && !this.model.pendingAction.dispatched) {
+    if (!blockedSecondary && this.model.pendingAction && !this.model.pendingAction.dispatched) {
       this.model.pendingAction.dispatched = true;
       return { job: null, modelAction: { id: this.model.pendingAction.id, type: this.model.pendingAction.type, target: this.model.pendingAction.target } };
     }
     return null;
   }
 
-  /** Có việc mới: đánh thức các long-poll đang chờ (mỗi waiter tự gọi takeNext, người đến trước nhận việc). */
+  /** Có việc mới: đánh thức các long-poll đang chờ (ưu tiên đúng tab đang giữ phiên nếu có). */
   wakeWaiters() {
     if (!this.waiters.size) return;
     for (const w of [...this.waiters]) {
-      const next = this.takeNext();
-      if (!next) break;
+      const next = this.takeNext(w.clientId);
+      if (!next) continue;
       this.waiters.delete(w);
       clearTimeout(w.timer);
       w.resolve(next);
@@ -217,9 +345,10 @@ class Bridge extends EventEmitter {
   }
 
   /** Chờ việc tối đa ms; trả về { job: null } khi hết giờ hoặc client ngắt kết nối. */
-  waitForNext(ms, res) {
+  waitForNext(ms, res, rawClientId = '') {
+    const clientId = cleanClientId(rawClientId);
     return new Promise(resolve => {
-      const w = { resolve, timer: null };
+      const w = { resolve, timer: null, clientId };
       const done = value => { if (!this.waiters.has(w)) return; this.waiters.delete(w); clearTimeout(w.timer); resolve(value); };
       w.timer = setTimeout(() => done({ job: null }), ms);
       if (w.timer.unref) w.timer.unref();
@@ -235,15 +364,13 @@ class Bridge extends EventEmitter {
       server.once('error', reject);
       server.listen(port, '127.0.0.1', () => { server.removeListener('error', reject); resolve(server); });
     });
-    try {
-      this.server = await listen(this.preferredPort);
-    } catch (err) {
-      if (err && err.code === 'EADDRINUSE' && this.preferredPort !== 0) {
-        this.portFallback = true; // cổng cố định đang bận → dùng cổng ngẫu nhiên (phải ghép nối lại)
-        this.server = await listen(0);
-      } else throw err;
+    for (const port of new Set([this.fallbackPort, this.preferredPort, 0])) {
+      if (port === undefined) continue;
+      try { this.server = await listen(port); break; }
+      catch (err) { if (err.code !== 'EADDRINUSE' || port === 0) throw err; }
     }
     this.port = this.server.address().port;
+    this.portFallback = this.preferredPort !== 0 && this.port !== this.preferredPort;
     this.timer = setInterval(() => this.sweep(), 5000);
     if (this.timer.unref) this.timer.unref();
   }
@@ -264,8 +391,18 @@ class Bridge extends EventEmitter {
     const v = String(headers['x-gps-extension-version'] || '');
     const p = parseInt(String(headers['x-gps-protocol'] || ''), 10);
     this.extension = { version: VERSION_RE.test(v) ? v : '', protocol: Number.isInteger(p) && p > 0 && p < 1000 ? p : 0, seenAt: Date.now() };
+    this.noteClient('', headers);
   }
-  info() { return { url: `http://127.0.0.1:${this.port}`, connected: this.isConnected(), token: this.token, appVersion: VERSION, protocol: PROTOCOL, extension: this.extensionStatus() }; }
+  info() {
+    const browser = this.preferredBrowser();
+    const competing = this.activeClientCount();
+    return {
+      url: `http://127.0.0.1:${this.port}`, connected: this.isConnected(), token: this.token,
+      appVersion: VERSION, protocol: PROTOCOL, extension: this.extensionStatus(),
+      ...(browser ? { browser } : {}),
+      ...(competing > 1 ? { competingClients: competing } : {})
+    };
+  }
 
   // Một long-poll đang mở nghĩa là tab Gemini đang kết nối, dù lần gọi gần nhất đã lâu hơn 12 giây.
   // Khoảng hở cho phép giữa hai lần poll: tab nền bị Chrome bóp timer có thể trễ vài chục giây, đừng báo mất kết nối ngay.
@@ -299,7 +436,9 @@ class Bridge extends EventEmitter {
     const want = this.model.thinkingDesired;
     if (!want || this.model.pendingAction || !this.isConnected()) return false;
     const cur = this.model.thinkingCurrent;
-    if (!cur || sameText(cur, want)) return false;
+    if (sameText(cur, want)) return false;
+    // Không thấy cấp độ hiện tại lẫn danh sách cấp độ → model có thể không hỗ trợ tư duy.
+    if (!cur && !this.model.thinkingLevels.length) return false;
     // Model hiện tại không có cấp độ này (danh sách đã biết) → không lặp lệnh vô ích.
     if (this.model.thinkingLevels.length && !this.model.thinkingLevels.some(l => sameText(l.label, want))) return false;
     this.queueModelAction('thinking', want);
@@ -378,14 +517,17 @@ class Bridge extends EventEmitter {
   notePassiveModel(rawCurrent, rawThinking) {
     const cm = cleanModelText(rawCurrent, 80);
     if (!cm) return;
-    const th = rawThinking === undefined ? this.model.thinkingCurrent : cleanModelText(rawThinking, 40);
     const prevCurrent = this.model.current;
+    // Không rõ cấp độ: giữ cấp độ cũ nếu vẫn là model đó, đổi model thì cấp độ cũ không còn đúng.
+    const th = rawThinking === undefined ? (prevCurrent && cm !== prevCurrent ? '' : this.model.thinkingCurrent) : cleanModelText(rawThinking, 40);
     const prevThinking = this.model.thinkingCurrent;
     if (cm === prevCurrent && th === prevThinking) return;
 
     this.model.current = cm;
     this.model.thinkingCurrent = th;
     this.model.lastSyncAt = Date.now();
+    // Đổi sang model khác trên Gemini Web (ví dụ chuyển sang Tự động không có cấp độ tư duy) → xoá danh sách cấp độ cũ để tránh chọn nhầm.
+    if (prevCurrent && cm !== prevCurrent) this.model.thinkingLevels = [];
     this.markSelected();
 
     // Không có lệnh đang chờ → đồng bộ 2 chiều:
@@ -413,14 +555,22 @@ class Bridge extends EventEmitter {
     if (cur) this.model.current = cur;
     if (typeof body.thinking === 'string') this.model.thinkingCurrent = cleanModelText(body.thinking, 40);
     if (Array.isArray(body.available) && body.available.length) this.model.available = sanitizeAvailableModels(body.available, this.model.current);
-    if (Array.isArray(body.thinkingLevels)) this.model.thinkingLevels = sanitizeThinkingLevels(body.thinkingLevels, this.model.thinkingCurrent);
+    if (Array.isArray(body.thinkingLevels)) {
+      const sanitized = sanitizeThinkingLevels(body.thinkingLevels, this.model.thinkingCurrent);
+      // Nếu thao tác thất bại tạm thời mà trên Gemini Web vẫn đang hiện cấp độ tư duy, đừng xoá trắng danh sách đã biết.
+      if (sanitized.length || body.ok !== false || !this.model.thinkingCurrent) {
+        this.model.thinkingLevels = sanitized;
+      }
+    }
     this.markSelected();
     this.model.lastSyncAt = Date.now();
     if (body.ok === false) {
       this.model.syncStatus = 'error';
       this.model.syncError = cleanModelText(body.error, 200) || 'Không đổi được model trên Gemini Web.';
-      // Lệnh đổi cấp độ thất bại (model không hỗ trợ) → thôi ép, đi theo trang để không lặp lại.
-      if (finished && finished.type === 'thinking') this.model.thinkingDesired = '';
+      // Lệnh đổi cấp độ thất bại (hoặc model không có cấp độ tư duy) → thôi ép, đi theo trang để không lặp lại.
+      if ((finished && finished.type === 'thinking') || (Array.isArray(body.thinkingLevels) && body.thinkingLevels.length === 0 && !this.model.thinkingCurrent)) {
+        this.model.thinkingDesired = '';
+      }
     } else {
       this.model.syncStatus = 'synced';
       this.model.syncError = '';
@@ -438,7 +588,7 @@ class Bridge extends EventEmitter {
   }
 
   // Không bao giờ phát dữ liệu ảnh (base64) ra ngoài bridge/giao diện: chỉ số lượng.
-  publicJob(job) { return { ...job, prompt: undefined, attachments: undefined, lease: undefined, claimed: undefined, attachmentCount: (job.attachments || []).length }; }
+  publicJob(job) { return { ...job, prompt: undefined, attachments: undefined, lease: undefined, claimed: undefined, dispatchedTo: undefined, attachmentCount: (job.attachments || []).length }; }
 
   enqueue(question, prompt, included, opts = {}) {
     const job = {
@@ -490,7 +640,9 @@ class Bridge extends EventEmitter {
     const job = this.getJob(id);
     if (!job) throw new Error('Conversation not found');
     if (job.status === 'final') return false;
-    this.setJob(job, { status: 'final', answer: String(text).slice(0, 200_000), code: '' });
+    const patch = resultPatch('final', String(text), '');
+    this.setJob(job, patch);
+    if (patch.status === 'error') throw new Error(patch.answer);
     return true;
   }
   /** Mở bộ chọn nguồn tải lên trong tab Gemini (người dùng tự chọn tệp ở đó; tệp đi kèm câu hỏi kế tiếp). */
@@ -502,8 +654,19 @@ class Bridge extends EventEmitter {
     return { ok: true, id: this.uiAction.id };
   }
 
+  suspend() { this.suspended = true; }
+  resume(now = Date.now()) {
+    if (!this.suspended) return;
+    this.suspended = false;
+    for (const job of this.jobs) {
+      if (job.status === 'dispatched') job.dispatchedAt = now;
+      if (job.status === 'sent' || job.status === 'streaming') job.updatedAt = now;
+    }
+    this.wakeWaiters();
+  }
   /** Job kẹt → xếp hàng lại hoặc báo lỗi thay vì treo vĩnh viễn. */
   sweep(now = Date.now()) {
+    if (this.suspended) return;
     if (this.uiAction && now - this.uiAction.at > this.uiActionTimeoutMs) {
       const id = this.uiAction.id;
       this.uiAction = null;
@@ -511,6 +674,17 @@ class Bridge extends EventEmitter {
     }
     for (const job of this.jobs) {
       if (job.status === 'dispatched' && now - job.dispatchedAt > this.dispatchTimeoutMs) {
+        if (job.claimed) {
+          this.setJob(job, { status: 'error', code: 'send_uncertain', answer: 'Tab đã nhận lượt gửi nhưng chưa xác nhận kết quả. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.' });
+          continue;
+        }
+        if (job.dispatchedTo) {
+          if (job.session && this.sessionOwners.get(job.session) === job.dispatchedTo) this.sessionOwners.delete(job.session);
+          const ck = convKey(job.expectConversation);
+          if (ck && this.convOwners.get(ck) === job.dispatchedTo) this.convOwners.delete(ck);
+          this.clients.delete(job.dispatchedTo);
+          job.dispatchedTo = '';
+        }
         if (job.attempts < this.maxAttempts) this.setJob(job, { status: 'queued' });
         else this.setJob(job, { status: 'error', code: 'timeout', answer: 'Extension nhận việc nhưng không phản hồi. Kiểm tra tab Gemini rồi thử lại.' });
       } else if (job.status === 'sent' && now - job.updatedAt > this.waitTimeoutMs) {
@@ -520,6 +694,8 @@ class Bridge extends EventEmitter {
         this.setJob(job, { status: 'error', code: 'timeout', answer: job.answer || 'Phản hồi của Gemini bị đứng giữa chừng.' });
       }
     }
+    // Nếu tab chủ cũ vừa đóng và hết thời gian ghim, đánh thức tab khác đang chờ để tiếp quản job còn trong hàng đợi.
+    if (this.jobs.some(j => j.status === 'queued') && this.waiters.size > 0) this.wakeWaiters();
     if (this.model.pendingAction && now - this.model.pendingAction.at > this.modelActionTimeoutMs) {
       this.model.pendingAction = null;
       this.model.syncStatus = 'error';
@@ -532,11 +708,11 @@ class Bridge extends EventEmitter {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     res.end(JSON.stringify(value));
   }
-  async body(req) {
+  async body(req, maxBytes = 350_000) {
     let parts = [], length = 0;
     for await (const chunk of req) {
       length += chunk.length;
-      if (length > 350_000) throw new Error('Payload too large');
+      if (length > maxBytes) throw new Error('Payload too large');
       parts.push(chunk);
     }
     return JSON.parse(Buffer.concat(parts).toString('utf8'));
@@ -565,22 +741,26 @@ class Bridge extends EventEmitter {
     if (this.trustedExtensions.has(id)) return grant();
     if (typeof this.onPairRequest !== 'function') return this.json(res, 503, { error: 'Amee chưa sẵn sàng ghép nối.' });
     if ((this.pairDenied.get(id) || 0) > Date.now()) return this.json(res, 429, { error: 'Yêu cầu ghép nối vừa bị từ chối. Thử lại sau ít phút.' });
-    if (this.pairPending) return this.json(res, 409, { error: 'Đang có một yêu cầu ghép nối khác chờ bạn duyệt trong Amee.' });
-    this.pairPending = id;
-    const rawVersion = String(req.headers['x-gps-extension-version'] || '');
-    let allowed = false;
-    try { allowed = (await this.onPairRequest({ extensionId: id, version: VERSION_RE.test(rawVersion) ? rawVersion : '' })) === true; }
-    catch { allowed = false; }
-    finally { this.pairPending = null; }
-    if (!allowed) {
-      this.pairDenied.set(id, Date.now() + this.pairCooldownMs);
-      return this.json(res, 403, { error: 'Bạn đã từ chối ghép nối trong Amee.' });
+    if (this.pairPending && this.pairPending.id !== id) return this.json(res, 409, { error: 'Đang có một yêu cầu ghép nối khác chờ bạn duyệt trong Amee.' });
+    if (!this.pairPending) {
+      const raw = String(req.headers['x-gps-extension-version'] || '');
+      const decision = this.confirmPair(id, VERSION_RE.test(raw) ? raw : '').finally(() => { this.pairPending = null; });
+      this.pairPending = { id, decision };
     }
-    this.trustedExtensions.add(id);
-    const list = cleanTrusted([...this.trustedExtensions]);
+    if (await this.pairPending.decision) return grant();
+    return this.json(res, 403, { error: 'Bạn đã từ chối ghép nối trong Amee.' });
+  }
+  async confirmPair(id, version) {
+    let allowed;
+    try { allowed = await this.onPairRequest({ extensionId: id, version }); } catch { allowed = false; }
+    if (allowed !== true) {
+      this.pairDenied.set(id, Date.now() + this.pairCooldownMs);
+      return false;
+    }
+    const list = cleanTrusted([...this.trustedExtensions, id]);
     this.trustedExtensions = new Set(list);
     this.emit('pair-trusted', list);
-    return grant();
+    return true;
   }
 
   async handle(req, res) {
@@ -595,32 +775,55 @@ class Bridge extends EventEmitter {
       // Extension tự khai phiên bản/giao thức; extension cũ không gửi header → protocol 0 → 'outdated'.
       if (route === '/v1/health' || route === '/v1/next' || req.headers['x-gps-extension-version']) this.noteExtension(req.headers);
       // Mọi yêu cầu của extension (kể cả /v1/result khi Gemini đang trả lời lâu và extension tạm ngừng long-poll) chứng tỏ tab còn sống.
-      if (req.headers['x-gps-extension-version']) this.lastSeen = Date.now();
+      if (route !== '/v1/health' && req.headers['x-gps-extension-version']) this.lastSeen = Date.now();
       if (req.method === 'GET' && route === '/v1/health') {
-        this.lastSeen = Date.now();
-        return this.json(res, 200, { ok: true, app: 'Amee', version: VERSION, protocol: PROTOCOL });
+        return this.json(res, 200, { ok: true, app: 'Amee', version: VERSION, protocol: PROTOCOL, tabConnected: this.isConnected() });
       }
       if (req.method === 'GET' && route === '/v1/next') {
+        const wasConnected = this.isConnected();
         this.lastSeen = Date.now();
+        const clientId = this.noteClient(parsedUrl.searchParams.get('client'), req.headers);
+        const primary = this.primaryClientId();
         const passiveModel = parsedUrl.searchParams.get('currentModel');
-        if (passiveModel) this.notePassiveModel(passiveModel, parsedUrl.searchParams.get('currentThinking') || '');
+        if (passiveModel && !(primary && clientId && primary !== clientId)) {
+          // Không có currentThinking = nút trên Gemini không hiện cấp độ (giao diện 2026-12-10): giữ cấp độ đã biết.
+          this.notePassiveModel(passiveModel, parsedUrl.searchParams.has('currentThinking') ? parsedUrl.searchParams.get('currentThinking') : undefined);
+        }
+        // Tab Gemini vừa nối lại sau khi ngắt: nếu người dùng đã chọn trước model/cấp độ khi offline thì đồng bộ ngay.
+        if (!wasConnected && !this.model.pendingAction && !(primary && clientId && primary !== clientId)) {
+          if (this.model.desired && this.model.current && !sameText(this.model.desired, this.model.current)) {
+            this.queueModelAction('switch', this.model.desired);
+            this.emit('model', this.modelState());
+          } else if (this.maybeQueueThinking()) {
+            this.emit('model', this.modelState());
+          }
+        }
         this.sweep();
         this.emit('heartbeat');
-        const ready = this.takeNext();
+        const ready = this.takeNext(clientId);
         if (ready) return this.json(res, 200, ready);
         // Extension mới gửi ?wait=ms (long-poll); extension cũ không gửi → trả ngay như trước.
         const wait = Math.min(Math.max(parseInt(parsedUrl.searchParams.get('wait') || '0', 10) || 0, 0), this.maxLongPollMs);
         if (!wait) return this.json(res, 200, { job: null });
-        const next = await this.waitForNext(wait, res);
+        const next = await this.waitForNext(wait, res, clientId);
         this.lastSeen = Date.now();
+        if (clientId) this.noteClient(clientId, req.headers);
         if (res.writableEnded || res.destroyed) {
           // Client đã ngắt nhưng job lỡ được giao cho waiter này: trả job về hàng đợi để không mất.
-          if (next.job) { const j = this.getJob(next.job.id); if (j && j.status === 'dispatched') { j.attempts = Math.max(0, j.attempts - 1); this.setJob(j, { status: 'queued' }); } }
+          if (next.job) { const j = this.getJob(next.job.id); if (j && j.status === 'dispatched') { j.attempts = Math.max(0, j.attempts - 1); j.dispatchedTo = ''; this.setJob(j, { status: 'queued' }); } }
           else if (next.modelAction && this.model.pendingAction && this.model.pendingAction.id === next.modelAction.id) { this.model.pendingAction.dispatched = false; }
           else if (next.uiAction && this.uiAction && this.uiAction.id === next.uiAction.id) { this.uiAction.dispatched = false; }
           return;
         }
         return this.json(res, 200, next);
+      }
+      if (req.method === 'POST' && route === '/v1/recover') {
+        const body = await this.body(req);
+        const id = this.noteClient(body?.clientId, req.headers);
+        const job = id && this.jobs.find(j => j.dispatchedTo === id && j.claimed && !TERMINAL.has(j.status));
+        const recovery = job ? { id: job.id, lease: job.lease, tool: job.tool || '', url: job.conversationUrl || job.expectConversation || '',
+          queries: job.priorQueries, hasFiles: !!job.files?.length, digest: crypto.createHash('sha256').update(job.prompt.replace(/\s+/g, ' ').trim()).digest('hex') } : null;
+        return this.json(res, 200, { ok: true, recovery });
       }
       if (req.method === 'GET' && route === '/v1/model') {
         return this.json(res, 200, { ok: true, model: this.modelState() });
@@ -635,11 +838,17 @@ class Bridge extends EventEmitter {
         // Model hiển thị trên Gemini Web (người dùng tự đổi) trong lúc long-poll đang chờ.
         this.lastSeen = Date.now();
         const body = await this.body(req);
-        this.notePassiveModel(body && body.current, body && typeof body.thinking === 'string' ? body.thinking : undefined);
+        const clientId = this.noteClient(body && body.clientId, req.headers);
+        const primary = this.primaryClientId();
+        if (!(primary && clientId && primary !== clientId)) {
+          this.notePassiveModel(body && body.current, body && typeof body.thinking === 'string' ? body.thinking : undefined);
+        }
         return this.json(res, 200, { ok: true, model: this.modelState() });
       }
       if (req.method === 'POST' && route === '/v1/result') {
-        const body = await this.body(req);
+        // A JSON-escaped UTF-16 code unit can occupy six bytes on the wire.
+        const body = await this.body(req, MAX_RESULT_LENGTH * 6 + 200_000);
+        const reportClientId = this.noteClient(body && body.clientId, req.headers);
         const job = this.getJob(body.id);
         if (!job) return this.json(res, 404, { error: 'Job not found' });
         if (!['claim', 'sent', 'streaming', 'final', 'error'].includes(body.status)) return this.json(res, 400, { error: 'Bad status' });
@@ -652,10 +861,13 @@ class Bridge extends EventEmitter {
           if (job.status !== 'dispatched') return this.json(res, 200, { ok: true, stale: true });
           job.dispatchedAt = Date.now();
           job.claimed = true;
+          job.priorQueries = Number.isSafeInteger(body.queries) ? body.queries : null;
+          if (convKey(body.conversationUrl)) job.conversationUrl = body.conversationUrl.slice(0, 300);
+          this.bindJobClient(job, reportClientId, body.conversationUrl);
           return this.json(res, 200, { ok: true });
         }
         // Extension phải chuyển sang đúng cuộc trò chuyện của phiên này (nhiều phiên song song): xếp hàng lại, tối đa 3 lần.
-        if (body.status === 'error' && body.code === 'navigating' && job.status !== 'cancelled' && job.navigations < 3) {
+        if (body.status === 'error' && body.code === 'navigating' && job.status === 'dispatched' && !job.claimed && job.navigations < 3) {
           this.setJob(job, { status: 'queued', navigations: job.navigations + 1, attempts: 0, code: '' });
           return this.json(res, 200, { ok: true, requeued: true });
         }
@@ -663,16 +875,26 @@ class Bridge extends EventEmitter {
         if (job.status === 'cancelled') return this.json(res, 200, { ok: true, cancelled: true });
         // Cập nhật muộn/trùng không được ghi đè câu trả lời đã hoàn tất.
         if (job.status === 'final') return this.json(res, 200, { ok: true, duplicate: true });
+        // Job đã chốt lỗi (ví dụ watchdog hết giờ): không để tín hiệu muộn làm sống lại job cũ và bảo tab nhả job ngay.
+        if (job.status === 'error') return this.json(res, 200, { ok: true, stale: true });
         // Tab có mã thuê luôn "claim" trước khi điền prompt, nên chữ/trạng thái gửi tới TRƯỚC claim chắc chắn là câu trả lời
         // cũ còn trên trang (ví dụ lúc đang mở chat mới): bỏ qua, không để nó biến job thành "streaming" rồi treo.
         if (typeof body.lease === 'string' && body.lease && !job.claimed && ['sent', 'streaming', 'final'].includes(body.status)) return this.json(res, 200, { ok: true, early: true });
-        const patch = { status: body.status, answer: body.text.slice(0, 200_000), code: typeof body.code === 'string' ? body.code.slice(0, 40) : '' };
+        const patch = resultPatch(body.status, body.text, typeof body.code === 'string' ? body.code.slice(0, 40) : '');
+        if (body.status === 'final') {
+          // Older extension workers clipped at exactly 180000 without sending the original length.
+          const legacyBoundary = body.originalLength === undefined && body.text.length === 180_000 && req.headers['x-gps-extension-version'];
+          if (legacyBoundary || (body.originalLength !== undefined && body.originalLength !== body.text.length)) {
+            Object.assign(patch, { status: 'error', code: 'response_too_long', answer: 'Amee chưa nhận đủ phản hồi. Hãy gửi lại thành nhiều lượt ngắn.' });
+          }
+        }
         if (Number.isInteger(body.fileErrors) && body.fileErrors > 0) patch.fileErrors = Math.min(body.fileErrors, this.maxFilesPerJob);
         const thoughts = cleanThoughts(body.thoughts);
         if (thoughts && thoughts.length) patch.thoughts = thoughts;
         if (Number.isFinite(body.thinkingMs) && body.thinkingMs > 0) patch.thinkingMs = Math.min(Math.round(body.thinkingMs), 3_600_000);
         if (body.status === 'final') { const sug = cleanSuggestions(body.suggestions); if (sug) patch.suggestions = sug; }
         if (typeof body.conversationUrl === 'string' && /^https:\/\/gemini\.google\.com\//.test(body.conversationUrl)) patch.conversationUrl = body.conversationUrl.slice(0, 300);
+        if (['sent', 'streaming', 'final'].includes(body.status)) this.bindJobClient(job, reportClientId, patch.conversationUrl);
         this.setJob(job, patch);
         return this.json(res, 200, { ok: true });
       }

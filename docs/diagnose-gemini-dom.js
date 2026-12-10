@@ -128,7 +128,13 @@
     // Menu chế độ gốc (đã xác nhận 2026-12-09): <gem-menu data-test-id="gem-mode-menu" role="menu">, mục <gem-menu-item role="menuitemradio">
     // có ".label" (tên hiển thị) và ".sublabel" (tên model, ví dụ "4 Carbon"). Mục "Cấp độ tư duy" là role="menuitem" aria-haspopup="true",
     // mở một <gem-menu> con (Thấp / Trung bình / Cao).
-    modeMenuRoot: ['gem-menu[data-test-id="gem-mode-menu"]', '[data-test-id="bard-mode-desktop-gem-menu"] gem-menu', '[data-test-id*="mode-menu"][role="menu"]'],
+    modeMenuRoot: [
+      'gem-menu[data-test-id="gem-mode-menu"]',
+      '[data-test-id="bard-mode-desktop-gem-menu"] > gem-menu',
+      '[data-test-id="bard-mode-desktop-gem-menu"] gem-menu',
+      '[data-test-id*="bard-mode"][data-test-id*="menu"] gem-menu',
+      '[data-test-id*="mode-menu"][role="menu"]'
+    ],
     gemMenu: ['gem-menu', '[role="menu"]'],
     gemMenuItem: ['gem-menu-item', '[role="menuitemradio"]', '[role="menuitem"]'],
     // Các mục trong menu chọn model khi popup đang mở (Angular Material CDK overlay / menuitemradio / option).
@@ -199,7 +205,16 @@
   function defaultVisible(el) {
     if (!el || typeof el.getBoundingClientRect !== 'function') return false;
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    if (r.width > 0 && r.height > 0) return true;
+    try {
+      if (typeof getComputedStyle === 'function' && getComputedStyle(el).display === 'contents') {
+        return Array.from(el.children || []).some(c => {
+          const cr = typeof c.getBoundingClientRect === 'function' ? c.getBoundingClientRect() : null;
+          return !!(cr && cr.width > 0 && cr.height > 0);
+        });
+      }
+    } catch (_) {}
+    return false;
   }
 
   // querySelectorAll không ném lỗi ra ngoài: selector sai cú pháp được ghi nhận.
@@ -380,35 +395,108 @@
     if (!hit || !hit.el) return null;
     const g = n => (hit.el.getAttribute && hit.el.getAttribute(n)) || '';
     const primary = firstText(hit.el, SELECTORS.pickerPrimary, 60);
-    const secondary = firstText(hit.el, SELECTORS.pickerSecondary, 40);
-    if (primary) return { el: hit.el, selector: hit.selector, index: hit.index, label: primary, thinking: secondary };
+    let secondary = firstText(hit.el, SELECTORS.pickerSecondary, 40);
     const aria = [g('aria-label'), g('title'), g('mattooltip')].filter(Boolean).join(' · ');
+    // Giao diện 2026-12-10: dòng chính là thương hiệu "Gemini", tên model nằm ở dòng phụ ("Carbon") và nút
+    // không còn hiện cấp độ tư duy (thinkingShown = false: cấp độ chỉ đọc được trong menu chế độ).
+    if (primary && isBrandLabel(primary)) {
+      let name = secondary;
+      if (!name && aria) {
+        const full = extractModelNameFromLabel(aria, '');
+        name = cleanModelLabel(full.replace(/^\s*(?:google\s+)?gemini\b\s*/i, ''), 60);
+      }
+      if (!name) return { el: hit.el, selector: hit.selector, index: hit.index, label: primary, thinking: '', thinkingShown: false };
+      const split = splitThinkingTail(name);
+      return { el: hit.el, selector: hit.selector, index: hit.index, label: split.label, thinking: split.thinking, thinkingShown: Boolean(split.thinking) };
+    }
+    if (primary) {
+      if (!secondary && aria) {
+        const full = extractModelNameFromLabel(aria, '');
+        const fFull = normalizeFold(full);
+        const fPrimary = normalizeFold(primary);
+        if (fFull && fPrimary && fFull.startsWith(fPrimary + ' ')) {
+          const tail = full.slice(primary.length).trim();
+          if (tail && isKnownThinkingLabel(tail)) secondary = cleanModelLabel(tail, 40);
+        }
+      }
+      return { el: hit.el, selector: hit.selector, index: hit.index, label: primary, thinking: secondary, thinkingShown: true };
+    }
     const text = (hit.el.innerText !== undefined ? hit.el.innerText : hit.el.textContent) || '';
     const label = extractModelNameFromLabel(aria, text);
-    return { el: hit.el, selector: hit.selector, index: hit.index, label, thinking: '' };
+    return { el: hit.el, selector: hit.selector, index: hit.index, label, thinking: '', thinkingShown: true };
+  }
+
+  function isBrandLabel(text) {
+    return /^(?:google )?gemini$/.test(normalizeFold(text));
+  }
+
+  /** "Carbon Cao" -> { label: "Carbon", thinking: "Cao" }; "Carbon" -> { label: "Carbon", thinking: "" }. */
+  function splitThinkingTail(text) {
+    const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+    for (const n of [2, 1]) {
+      if (words.length <= n) continue;
+      const tail = words.slice(-n).join(' ');
+      if (isKnownThinkingLabel(tail)) return { label: cleanModelLabel(words.slice(0, -n).join(' '), 60), thinking: cleanModelLabel(tail, 40) };
+    }
+    return { label: cleanModelLabel(text, 60), thinking: '' };
   }
 
   // ---- Menu chế độ dạng <gem-menu> (giao diện Gemini 2026-12) ----
-  const THINKING_TRIGGER_RE = /^(?:cap do tu duy|muc do tu duy|muc do suy nghi|do sau suy nghi|thinking level|thinking|reasoning level|reasoning effort)\b/;
+  const THINKING_TRIGGER_RE = /^(?:cap do tu duy|muc do tu duy|muc tu duy|do sau tu duy|tu duy|muc do suy nghi|muc suy nghi|do sau suy nghi|suy nghi|thinking level|thinking depth|thinking effort|thinking|reasoning level|reasoning effort|reasoning)\b/;
 
   function ownerMenu(el) {
     try { return el && typeof el.closest === 'function' ? el.closest('gem-menu, [role="menu"]') : null; } catch (_) { return null; }
   }
 
+  function belongsToMenu(item, menu) {
+    const nearest = ownerMenu(item);
+    if (nearest === menu) return true;
+    // Hỗ trợ cấu trúc bọc <gem-menu><div role="menu"><gem-menu-item> mà không nhận nhầm mục của menu con.
+    if (nearest && menu) {
+      let cur = nearest;
+      while (cur && cur !== menu) {
+        const tag = String(cur.tagName || '').toLowerCase();
+        const role = (cur.getAttribute && cur.getAttribute('role')) || '';
+        if (tag === 'gem-menu-item' || role === 'menuitem' || role === 'menuitemradio' || role === 'menuitemcheckbox') return false;
+        cur = cur.parentElement;
+      }
+      if (cur === menu) return true;
+    }
+    return false;
+  }
+
   function findModeMenuRoot(doc, opts = {}) {
     const isVisible = opts.isVisible || defaultVisible;
-    const hit = findFirst(doc, SELECTORS.modeMenuRoot, { isVisible });
-    return hit ? hit.el : null;
+    const notSubmenu = el => {
+      try {
+        if (el.closest && el.closest('.submenu-container')) return false;
+        if (el.parentElement && el.parentElement.closest && el.parentElement.closest('gem-menu, [role="menu"]')) return false;
+      } catch (_) {}
+      return true;
+    };
+    const hit = findFirst(doc, SELECTORS.modeMenuRoot, { isVisible, accept: notSubmenu });
+    if (hit) return hit.el;
+    // Dự phòng nếu Gemini bỏ data-test-id="gem-mode-menu" nhưng vẫn giữ các mục bard-mode-option-*.
+    for (const opt of safeAll(doc, '[data-test-id^="bard-mode-option-"]').list) {
+      if (isOwnUi(opt) || !isVisible(opt)) continue;
+      const menu = ownerMenu(opt);
+      if (menu && !isOwnUi(menu) && isVisible(menu) && notSubmenu(menu)) return menu;
+    }
+    return null;
   }
 
   /** Các mục THUỘC TRỰC TIẾP một menu (bỏ mục của menu con lồng bên trong). */
   function directMenuItems(menu, isVisible) {
     if (!menu) return [];
-    for (const sel of SELECTORS.gemMenuItem) {
-      const list = safeAll(menu, sel).list.filter(i => ownerMenu(i) === menu).filter(isVisible);
-      if (list.length) return list;
-    }
-    return [];
+    const raw = safeAll(menu, SELECTORS.gemMenuItem.join(', ')).list.filter(i => belongsToMenu(i, menu)).filter(isVisible);
+    if (!raw.length) return [];
+    const seen = new Set(raw);
+    return raw.filter(item => {
+      for (let p = item.parentElement; p && p !== menu; p = p.parentElement) {
+        if (seen.has(p)) return false;
+      }
+      return true;
+    });
   }
 
   function itemTexts(item) {
@@ -427,8 +515,12 @@
 
   function isThinkingTrigger(item) {
     const g = n => (item.getAttribute && item.getAttribute(n)) || '';
+    const role = g('role');
+    if (role === 'menuitemradio') return false;
     const { label } = itemTexts(item);
-    return THINKING_TRIGGER_RE.test(normalizeFold(label)) || (g('aria-haspopup') === 'true' && g('role') === 'menuitem');
+    const hp = g('aria-haspopup');
+    return THINKING_TRIGGER_RE.test(normalizeFold(label)) ||
+      ((hp === 'true' || hp === 'menu' || hp === 'listbox') && (role === 'menuitem' || !role));
   }
 
   /** "4 Carbon" -> "Carbon"; "Gemini 3 Pro" -> giữ nguyên; rỗng -> ''. Dùng làm id ổn định khớp với chữ trên nút chọn. */
@@ -440,7 +532,7 @@
   /** Mục chọn model trong menu gem-menu gốc (không gồm "Cấp độ tư duy"). [] nếu menu kiểu mới chưa mở. */
   function findGemModeItems(doc, opts = {}) {
     const isVisible = opts.isVisible || defaultVisible;
-    const root = findModeMenuRoot(doc, { isVisible });
+    const root = opts.root || findModeMenuRoot(doc, { isVisible });
     if (!root) return [];
     const out = [];
     for (const item of directMenuItems(root, isVisible)) {
@@ -459,32 +551,178 @@
   /** Mục "Cấp độ tư duy" trong menu chế độ đang mở (null nếu model hiện tại không có cấp độ tư duy). */
   function findThinkingTrigger(doc, opts = {}) {
     const isVisible = opts.isVisible || defaultVisible;
-    const root = findModeMenuRoot(doc, { isVisible });
+    const root = opts.root !== undefined ? opts.root : findModeMenuRoot(doc, { isVisible });
     if (!root) return null;
     return directMenuItems(root, isVisible).find(isThinkingTrigger) || null;
+  }
+
+  const THINKING_KNOWN_LABELS = new Set([
+    'thap', 'low', 'toi thieu', 'minimal',
+    'trung binh', 'medium', 'vua', 'balanced', 'can bang',
+    'cao', 'high', 'rat cao', 'extra high', 'xhigh', 'toi da', 'max', 'ky luong', 'deep'
+  ]);
+
+  function isKnownThinkingLabel(label) {
+    const f = normalizeFold(label);
+    return Boolean(f && THINKING_KNOWN_LABELS.has(f));
+  }
+
+  function isToolsLikeMenu(menu, items) {
+    if (!menu) return false;
+    const g = n => (menu.getAttribute && menu.getAttribute(n)) || '';
+    const aria = normalizeFold(g('aria-label'));
+    if (aria && /^(?:tuy chon trinh don|menu options|tools|upload)/.test(aria)) return true;
+    if (safeAll(menu, 'personalization-toggle').list.length) return true;
+    for (const item of items) {
+      const role = (item.getAttribute && item.getAttribute('role')) || '';
+      if (role === 'menuitemcheckbox') return true;
+      const { label } = itemTexts(item);
+      const fold = normalizeFold(label);
+      if (MORE_TOOLS_RE.test(fold) || MORE_UPLOADS_RE.test(fold)) return true;
+      if (Object.values(TOOL_DEFS).some(d => d.menu.includes(fold))) return true;
+      if (Object.values(UPLOAD_DEFS).some(keys => keys.includes(fold))) return true;
+    }
+    return false;
+  }
+
+  function extractThinkingItems(menu, isVisible) {
+    const items = directMenuItems(menu, isVisible).filter(i => !isThinkingTrigger(i));
+    if (!items.length || isToolsLikeMenu(menu, items)) return [];
+    const out = items.map(item => {
+      const { label, sub } = itemTexts(item);
+      return { el: item, id: label, label, description: sub, selected: isSelectedItem(item) };
+    }).filter(x => x.label);
+    return out.slice(0, 8);
   }
 
   /** Các cấp độ tư duy trong menu con đang mở: [{ el, id, label, description, selected }]. */
   function findThinkingMenuItems(doc, opts = {}) {
     const isVisible = opts.isVisible || defaultVisible;
     const root = findModeMenuRoot(doc, { isVisible });
-    const menus = safeAll(doc, 'gem-menu').list.concat(safeAll(doc, '[role="menu"]').list)
-      .filter((m, i, a) => a.indexOf(m) === i && m !== root && !isOwnUi(m) && isVisible(m));
-    for (const menu of menus) {
-      const items = directMenuItems(menu, isVisible).filter(i => ((i.getAttribute && i.getAttribute('role')) || '') !== 'menuitem' || !isThinkingTrigger(i));
+    const trigger = findThinkingTrigger(doc, { isVisible, root });
+
+    const seen = new Set();
+    const directMenus = [];
+    const addMenu = m => {
+      if (!m || m === root || isOwnUi(m) || seen.has(m)) return;
+      seen.add(m);
+      directMenus.push(m);
+    };
+    const addContainerMenus = container => {
+      if (!container) return;
+      const tag = String(container.tagName || '').toLowerCase();
+      const role = (container.getAttribute && container.getAttribute('role')) || '';
+      if (tag === 'gem-menu' || role === 'menu' || role === 'listbox') addMenu(container);
+      for (const m of safeAll(container, 'gem-menu, [role="menu"], [role="listbox"]').list) addMenu(m);
+    };
+
+    if (trigger) {
+      // 0. Mục mở rộng tại chỗ (ảnh chụp Gemini Web 2026-12-10): gem-menu-item.expandable[aria-expanded] chứa các mức
+      //    ngay trong div.expand-content của chính nó, không có gem-menu con.
+      const inline = safeAll(trigger, SELECTORS.gemMenuItem.join(', ')).list
+        .filter(i => i !== trigger && !isOwnUi(i) && !isThinkingTrigger(i) && isVisible(i));
+      if (inline.length) {
+        const out = inline.map(item => {
+          const { label, sub } = itemTexts(item);
+          return { el: item, id: label, label, description: sub, selected: isSelectedItem(item) };
+        }).filter(x => x.label);
+        if (out.length) return out.slice(0, 8);
+      }
+      // 1. Menu con lồng trực tiếp trong mục "Cấp độ tư duy" (ảnh chụp Gemini Web 2026-12-09).
+      for (const m of safeAll(trigger, 'gem-menu, [role="menu"], [role="listbox"]').list) addMenu(m);
+      // 2. Menu con liên kết qua aria-controls / aria-owns (có thể là chính menu hoặc div bọc ngoài trong overlay).
+      const idSources = [trigger].concat(safeAll(trigger, '[aria-controls], [aria-owns]').list);
+      for (const src of idSources) {
+        for (const attr of ['aria-controls', 'aria-owns']) {
+          const raw = src.getAttribute && src.getAttribute(attr);
+          if (!raw) continue;
+          for (const id of String(raw).split(/\s+/).filter(Boolean)) {
+            const el = (typeof doc.getElementById === 'function' ? doc.getElementById(id) : null) ||
+              safeAll(doc, `[id="${id.replace(/["\\]/g, '\\$&')}"]`).list[0];
+            if (el) addContainerMenus(el);
+          }
+        }
+      }
+      // 3. Khối .submenu-container nằm cạnh mục trigger hoặc cạnh gem-mode-menu trong cùng popover.
+      const scopes = [trigger.parentElement, root && root.parentElement].filter(Boolean);
+      for (const sc of scopes) {
+        for (const box of safeAll(sc, '.submenu-container, [class*="submenu"]').list) addContainerMenus(box);
+      }
+      for (const menu of directMenus) {
+        if (!isVisible(menu)) continue;
+        const out = extractThinkingItems(menu, isVisible);
+        if (out.length) return out;
+      }
+    }
+
+    // 4. Menu con nằm trong CDK overlay riêng (ví dụ gem-menu.submenu-gem-menu không có aria-controls).
+    //    Loại tuyệt đối menu công cụ ("+") và chỉ nhận menu radio / nhãn cấp độ tư duy.
+    if (trigger || opts.allowStandalone) {
+      const overlayMenus = safeAll(doc, 'gem-menu, [role="menu"], [role="listbox"]').list
+        .filter(m => m !== root && !isOwnUi(m) && !seen.has(m) && isVisible(m));
+      const triggerOpen = Boolean(trigger && (
+        (trigger.getAttribute && trigger.getAttribute('aria-expanded') === 'true') ||
+        String((trigger.getAttribute && trigger.getAttribute('class')) || '').toLowerCase().includes('active')
+      ));
+      for (const menu of overlayMenus) {
+        const rawItems = directMenuItems(menu, isVisible).filter(i => !isThinkingTrigger(i));
+        if (!rawItems.length || isToolsLikeMenu(menu, rawItems)) continue;
+        const out = rawItems.map(item => {
+          const { label, sub } = itemTexts(item);
+          return { el: item, id: label, label, description: sub, selected: isSelectedItem(item) };
+        }).filter(x => x.label);
+        if (!out.length) continue;
+        const cls = String((menu.getAttribute && menu.getAttribute('class')) || '').toLowerCase();
+        const allRadio = rawItems.every(i => {
+          const r = (i.getAttribute && i.getAttribute('role')) || '';
+          return r === 'menuitemradio' || r === 'option' || r === 'radio';
+        });
+        const thinkingHits = out.filter(x => isKnownThinkingLabel(x.label)).length;
+        if (
+          thinkingHits >= 2 ||
+          (thinkingHits >= 1 && allRadio) ||
+          (triggerOpen && allRadio && (cls.includes('submenu') || !out.some(x => /^\s*\d+(?:\.\d+)?\s+/.test(x.description))))
+        ) {
+          return out.slice(0, 8);
+        }
+      }
+    }
+
+    // 5. Bộ chọn cấp độ tư duy hiển thị trực tiếp bên trong menu chế độ (radiogroup / nút chuyển chế độ).
+    const inlineScope = root || (opts.allowStandalone ? doc : null);
+    if (inlineScope) {
+      const candidates = safeAll(inlineScope, '[role="radio"], [role="tab"], mat-button-toggle button, button').list
+        .filter(e => !isOwnUi(e) && !(e.closest && e.closest('[data-test-id="bard-mode-menu-button"]')) && isVisible(e));
+      const matched = [];
+      const seenLabels = new Set();
+      for (const el of candidates) {
+        const { label, sub } = itemTexts(el);
+        const fold = normalizeFold(label);
+        if (!fold || seenLabels.has(fold) || !isKnownThinkingLabel(label)) continue;
+        seenLabels.add(fold);
+        const pressed = el.getAttribute && el.getAttribute('aria-pressed') === 'true';
+        matched.push({ el, id: label, label, description: sub, selected: isSelectedItem(el) || pressed });
+      }
+      if (matched.length >= 2) return matched.slice(0, 8);
+    }
+
+    // 6. Chế độ drill-down: bấm "Cấp độ tư duy" thay thế trực tiếp các mục bên trong menu chế độ.
+    if (opts.allowStandalone && root) {
+      const items = directMenuItems(root, isVisible).filter(i => !isThinkingTrigger(i));
       const out = items.map(item => {
         const { label, sub } = itemTexts(item);
         return { el: item, id: label, label, description: sub, selected: isSelectedItem(item) };
-      }).filter(x => x.label);
-      if (out.length) return out.slice(0, 8);
+      }).filter(x => x.label && isKnownThinkingLabel(x.label));
+      if (out.length >= 2) return out.slice(0, 8);
     }
+
     return [];
   }
 
   const THINKING_ALIASES = [
-    ['thap', 'low', 'nhanh', 'fast', 'minimal'],
+    ['thap', 'low', 'nhanh', 'fast', 'minimal', 'toi thieu'],
     ['trung binh', 'medium', 'vua', 'balanced', 'can bang'],
-    ['cao', 'high', 'ky luong', 'max', 'deep']
+    ['cao', 'high', 'ky luong', 'max', 'deep', 'rat cao', 'extra high', 'xhigh', 'toi da']
   ];
   /** Khớp cấp độ tư duy theo tên (không dấu, không phân biệt hoa/thường) hoặc từ đồng nghĩa Anh/Việt. */
   function matchThinkingOption(options, target) {
@@ -514,11 +752,13 @@
    */
   function findModelMenuItems(doc, opts = {}) {
     const isVisible = opts.isVisible || defaultVisible;
-    const gem = findGemModeItems(doc, { isVisible });
-    if (gem.length) return gem;
+    const root = findModeMenuRoot(doc, { isVisible });
+    if (root) return findGemModeItems(doc, { root, isVisible });
     let rawEls = [];
     for (const sel of SELECTORS.modelMenuItem) {
-      const list = safeAll(doc, sel).list.filter(e => !isOwnUi(e)).filter(isVisible);
+      // Legacy overlays have no gem-menu. A modern tools or thinking menu can
+      // remain visible while the mode picker closes and must never supply models.
+      const list = safeAll(doc, sel).list.filter(e => !isOwnUi(e) && !e.closest?.('gem-menu')).filter(isVisible);
       if (list.length) { rawEls = list; break; }
     }
     if (!rawEls.length) return [];
@@ -745,6 +985,7 @@
       path: sanitizePath(opts.pathname),
       results,
       currentModel: curModel ? curModel.label : '',
+      currentThinking: curModel ? curModel.thinking : '',
       // Mục cốt lõi để gửi tự động chạy được: ô nhập + nút Gửi (hoặc dự phòng Enter) + khối trả lời.
       coreOk: results.composer.ok
     };

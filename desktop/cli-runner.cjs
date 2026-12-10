@@ -21,6 +21,12 @@ const MAX_ITEMS = 400;
 const MAX_TEXT = 60_000;
 const MAX_TOOL_OUT = 4000;
 const MAX_PROMPT = 100_000;
+const MAX_QUEUE = 20;
+const QUOTA_ERR_RE = /\b(usage[_ ]limit|rate[_ ]limit|quota[_ ]exceeded|exceeded your current quota|insufficient_quota|too many requests|http 429|\b429\b|limit reached|out of credits|try again in \d+|exhausted.*quota|quota.*exhausted|hết hạn mức)\b/i;
+
+function isQuotaError(text) {
+  return QUOTA_ERR_RE.test(String(text || ''));
+}
 
 function relInside(root, p) {
   const raw = String(p || '');
@@ -270,6 +276,9 @@ function agyEventOps(ev) {
 }
 
 /* ---------- phiên chạy ---------- */
+function cliHistoryId(saved, slot) {
+  return saved.historyId || require('node:crypto').createHash('sha256').update(JSON.stringify([saved.root, slot, saved.thread, saved.goal])).digest('hex');
+}
 class CliSession extends EventEmitter {
   /**
    * @param {{id:string, profiles: import('./cli-profiles.cjs').CliProfileStore, getRoot: () => string|null, spawnImpl?: Function, env?: object}} deps
@@ -282,18 +291,60 @@ class CliSession extends EventEmitter {
     this.spawnImpl = deps.spawnImpl || spawn;
     this.baseEnv = deps.env || process.env;
     this.attachDir = deps.attachDir || '';   // thư mục tạm cho tệp đính kèm (NGOÀI project), xoá sau mỗi lượt
+    this.onSave = deps.onSave;
     this._turnDir = '';
     this.child = null;
     this._emitTimer = null;
     this._keys = new Map();
     this.state = this._fresh();
+    const root = this.getRoot();
+    if (deps.sessionDir && root) {
+      const key = require('node:crypto').createHash('sha256').update(root).digest('hex');
+      this._queueFile = path.join(deps.sessionDir, key, this.id + '.json');
+      this._restoreQueue(root);
+    }
+  }
+  _restoreQueue(root) {
+    if (!fs.existsSync(this._queueFile)) return;
+    if (fs.statSync(this._queueFile).size > 128 * 1024 * 1024) throw new Error('Phiên CLI quá lớn để khôi phục.');
+    const saved = JSON.parse(fs.readFileSync(this._queueFile, 'utf8'));
+    this.restoreSaved(root, saved);
+  }
+  restoreSaved(root, saved) {
+    if (saved.root !== root || !Array.isArray(saved.queue)) throw new Error('Không đọc được hàng đợi CLI của dự án.');
+    this.state = this._fresh();
+    this.state.historyId = cliHistoryId(saved, this.id);
+    this.state.title = saved.title || saved.goal || '';
+    this.state.queue = saved.queue.filter(q => q && typeof q.id === 'string' && typeof q.text === 'string' && q.text.length <= MAX_PROMPT && q.opts && typeof q.opts.profileId === 'string').slice(0, MAX_QUEUE)
+      .map(q => ({ id: q.id, text: q.text, createdAt: Number(q.createdAt) || 0, opts: { profileId: q.opts.profileId, model: q.opts.model, effort: q.opts.effort, speed: q.opts.speed === true } }));
+    Object.assign(this.state, { root, thread: THREAD_RE.test(saved.thread) ? saved.thread : '', profileId: String(saved.profileId || ''), kind: ['codex','agy'].includes(saved.kind) ? saved.kind : '', status: saved.running ? 'cancelled' : 'idle' });
+    if (Array.isArray(saved.items)) this.state.items = saved.items.slice(-MAX_ITEMS).filter(item => item && typeof item.id === 'string' && typeof item.role === 'string');
+    else if (saved.goal) this._push({ role: 'user', text: String(saved.goal).slice(0, MAX_PROMPT), status: 'done' });
+    if (!saved.running && ['done','error','cancelled'].includes(saved.status)) this.state.status = saved.status;
+    for (const field of ['error','model','effort']) if (typeof saved[field] === 'string') this.state[field] = saved[field];
+    this.state.speed = saved.speed === true;
+    this.state.startedAt = Number(saved.startedAt) || 0;
+    this.state.finishedAt = Number(saved.finishedAt) || 0;
+    if (saved.running) this._push({ role: 'info', text: 'Phiên CLI đã bị gián đoạn. Kiểm tra các file trước khi tiếp tục chặng này.', status: 'done' });
+  }
+  _saveQueue() {
+    if (!this._queueFile || this._disposed) return;
+    const st = this.state;
+    const goal = st.items.findLast(i => i.role === 'user')?.text;
+    if (!goal && !st.queue.length) { fs.rmSync(this._queueFile, { force: true }); return; }
+    fs.mkdirSync(path.dirname(this._queueFile), { recursive: true });
+    if (!st.title) st.title = st.items.find(i => i.role === 'user')?.text?.slice(0, 160) || goal;
+    const saved = { ...st, root: this.getRoot(), goal, savedAt: Date.now(), running: st.status === 'running' };
+    fs.writeFileSync(this._queueFile + '.tmp', JSON.stringify(saved));
+    fs.renameSync(this._queueFile + '.tmp', this._queueFile);
+    this.onSave?.(saved.root, this.id, saved);
   }
   _fresh() {
-    return { id: this.id, status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '' };
+    return { id: this.id, historyId: require('node:crypto').randomUUID(), title: '', status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], queue: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '' };
   }
-  snapshot() { return { ...this.state, items: this.state.items.map(i => ({ ...i })) }; }
+  snapshot() { return { ...this.state, items: this.state.items.map(i => ({ ...i })), queue: (this.state.queue || []).map(q => ({ id: q.id, text: q.text, createdAt: q.createdAt })) }; }
   _emit(now = false) {
-    if (now) { clearTimeout(this._emitTimer); this._emitTimer = null; this.emit('state', this.snapshot()); return; }
+    if (now) { this._saveQueue(); clearTimeout(this._emitTimer); this._emitTimer = null; this.emit('state', this.snapshot()); return; }
     if (this._emitTimer) return;
     this._emitTimer = setTimeout(() => { this._emitTimer = null; this.emit('state', this.snapshot()); }, 120);
   }
@@ -305,7 +356,7 @@ class CliSession extends EventEmitter {
   }
   apply(op) {
     const st = this.state;
-    if (op.op === 'thread') { if (THREAD_RE.test(op.id)) st.thread = op.id; return; }
+    if (op.op === 'thread') { if (THREAD_RE.test(op.id) && op.id !== st.thread) { st.thread = op.id; this._saveQueue(); } return; }
     if (op.op === 'usage') { st.usage = op.usage && typeof op.usage === 'object' ? op.usage : null; return; }
     if (op.op === 'error') { st.error = op.message; this._push({ role: 'error', text: op.message, status: 'done' }); return; }
     if (op.op === 'done') { this._sawDone = true; return; }
@@ -348,6 +399,13 @@ class CliSession extends EventEmitter {
     const effort = opts.effort && EFFORT_RE.test(String(opts.effort)) ? String(opts.effort) : '';
     const speed = opts.speed === true;
     const st = this.state;
+    this._activeRequest = opts._failoverState || {
+      text,
+      autoFailover: opts.autoFailover !== false,
+      tried: new Set(),
+      opts: { model, effort, speed }
+    };
+    this._activeRequest.tried.add(profile.id);
     // Đổi profile/loại CLI hoặc project ⇒ không thể nối tiếp hội thoại cũ.
     if (st.profileId !== profile.id || st.root !== root) st.thread = '';
     const resume = st.thread && opts.newThread !== true ? st.thread : '';
@@ -379,7 +437,9 @@ class CliSession extends EventEmitter {
     Object.assign(st, { status: 'running', profileId: profile.id, kind: profile.kind, model, effort, speed: profile.kind === 'codex' && speed, error: '', usage: null, startedAt: Date.now(), finishedAt: 0, root });
     this._keys = new Map();
     this._sawDone = false;
-    this._push({ role: 'user', text: clip(text, MAX_TEXT), status: 'done', ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}), meta: `${profile.kind === 'codex' ? 'Codex' : 'Antigravity'} · ${profile.name}${model ? ' · ' + model : ''}${effort ? ' · ' + effort : ''}${st.speed ? ' · Fast' : ''}${resume ? ' · tiếp tục' : ''}` });
+    if (!opts._failoverState) {
+      this._push({ role: 'user', text: clip(text, MAX_TEXT), status: 'done', ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}), meta: `${profile.kind === 'codex' ? 'Codex' : 'Antigravity'} · ${profile.name}${model ? ' · ' + model : ''}${effort ? ' · ' + effort : ''}${st.speed ? ' · Fast' : ''}${resume ? ' · tiếp tục' : ''}` });
+    }
     this._emit(true);
 
     let child;
@@ -436,14 +496,104 @@ class CliSession extends EventEmitter {
     this._turnDir = '';
     if (dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* bị khoá tạm thời: bỏ qua */ } }
   }
+  /** Xếp hàng yêu cầu nối tiếp cho phiên CLI (đang rảnh và không đặt queueOnly thì chạy ngay). */
+  enqueue(prompt, opts = {}) {
+    const text = String(prompt == null ? '' : prompt).trim();
+    if (!text) throw new Error('Nội dung hàng đợi trống.');
+    if (text.length > MAX_PROMPT) throw new Error('Yêu cầu quá dài.');
+    if (!this.getRoot()) throw new Error('Chưa mở thư mục project.');
+    if (!this.child && opts.queueOnly !== true && (!this.state.queue || this.state.queue.length === 0)) {
+      return this.send(text, opts);
+    }
+    if (!Array.isArray(this.state.queue)) this.state.queue = [];
+    if (this.state.queue.length >= MAX_QUEUE) throw new Error(`Hàng đợi tối đa ${MAX_QUEUE} nhiệm vụ.`);
+    this.state.queue.push({
+      id: `cq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      text,
+      createdAt: Date.now(),
+      opts: {
+        profileId: String(opts.profileId || this.state.profileId || ''),
+        model: String(opts.model || this.state.model || ''),
+        effort: String(opts.effort || this.state.effort || ''),
+        speed: opts.speed === true
+      }
+    });
+    this._emit(true);
+    return { ok: true, queued: true };
+  }
+  removeQueued(id) {
+    if (Array.isArray(this.state.queue)) {
+      this.state.queue = this.state.queue.filter(q => q.id !== String(id || ''));
+      this._emit(true);
+    }
+    return this.snapshot();
+  }
+  clearQueue() {
+    if (Array.isArray(this.state.queue) && this.state.queue.length) {
+      this.state.queue = [];
+      this._emit(true);
+    }
+    return this.snapshot();
+  }
+
+  _buildFailoverPrompt(originalText) {
+    const history = this.state.items
+      .filter(it => (it.role === 'user' || it.role === 'assistant') && (it.text || '').trim())
+      .slice(-8)
+      .map(it => `[${it.role === 'user' ? 'Người dùng' : 'Trợ lý trước'}]: ${clip(it.text.trim(), 1200)}`);
+    if (history.length <= 1) return originalText;
+    const prior = history.slice(0, -1).join('\n---\n');
+    const safeFence = '`'.repeat(4);
+    return `Tiếp tục phiên làm việc sau khi profile CLI trước chạm hạn mức. Tóm tắt hội thoại gần nhất (dữ liệu tham khảo, hãy kiểm tra trạng thái file thực tế trên đĩa trước khi sửa):\n${safeFence}text\n${prior}\n${safeFence}\n\nYêu cầu hiện tại cần hoàn thành:\n${originalText}`;
+  }
+
   _finish(status, message) {
     this.child = null;
     this._cleanupTurn();
     for (const it of this.state.items) if (it.status === 'running') it.status = status === 'done' ? 'done' : 'stopped';
+    const combinedErr = `${this.state.error || ''}\n${message || ''}`.trim();
+    // Tự xoay sang profile CLI kế tiếp đã đăng nhập nếu lượt chạy dừng do chạm hạn mức quota/rate-limit.
+    if (status === 'error' && !this._cancelled && this._activeRequest && this._activeRequest.autoFailover && isQuotaError(combinedErr)) {
+      const nextProf = this.profiles.list().find(p => p.kind === this.state.kind && p.loggedIn && !this._activeRequest.tried.has(p.id));
+      if (nextProf) {
+        const oldId = this.state.profileId;
+        this.state.error = '';
+        this._push({ role: 'info', text: `⚡ Profile "${oldId}" chạm hạn mức → tự động chuyển sang profile "${nextProf.name}" (${nextProf.id}) và tiếp tục.`, status: 'done' });
+        this.emit('finished', { status: 'failover', sessionId: this.id, profileId: oldId, kind: this.state.kind });
+        const req = this._activeRequest;
+        const prompt = this._buildFailoverPrompt(req.text);
+        try {
+          this.send(prompt, { ...req.opts, profileId: nextProf.id, newThread: true, _failoverState: req });
+          return;
+        } catch (err) {
+          message = `Không chuyển tiếp được sang profile "${nextProf.name}": ${err.message}`;
+        }
+      }
+    }
+    this._activeRequest = null;
     if (message) { this.state.error = message; this._push({ role: 'error', text: clip(message, 2000), status: 'done' }); }
     Object.assign(this.state, { status, finishedAt: Date.now() });
     this._emit(true);
     this.emit('finished', { status, sessionId: this.id, profileId: this.state.profileId, kind: this.state.kind });
+    // Hàng đợi nhiệm vụ nối tiếp: chặng trước xong sạch (status === 'done') ⇒ tự chạy chặng tiếp theo trong cùng phiên CLI.
+    if (status === 'done' && !this._cancelled && Array.isArray(this.state.queue) && this.state.queue.length > 0) {
+      this._push({ role: 'info', text: `Đã hoàn tất chặng hiện tại → tự chạy tiếp nhiệm vụ trong hàng đợi${this.state.queue.length ? ` (còn ${this.state.queue.length} mục chờ)` : ''}.`, status: 'done' });
+      this._emit(true);
+      setImmediate(() => {
+        if (this.child || this._cancelled || this._disposed || !this.state.queue.length) return;
+        try {
+          this.runNextQueued();
+        } catch (err) {
+          this._finish('error', err.message || String(err));
+        }
+      });
+    }
+  }
+  runNextQueued() {
+    if (this.child || !this.state.queue.length) throw new Error('Chưa thể chạy chặng kế tiếp.');
+    const next = this.state.queue.shift();
+    try { return this.send(next.text, { ...next.opts, profileId: this.state.profileId || next.opts.profileId }); }
+    catch (error) { this.state.queue.unshift(next); this._saveQueue(); throw error; }
   }
   cancel() {
     if (!this.child) return { ok: false };
@@ -459,14 +609,16 @@ class CliSession extends EventEmitter {
     this._emit(true);
     return this.snapshot();
   }
-  dispose() { this.cancel(); this._cleanupTurn(); clearTimeout(this._emitTimer); this.removeAllListeners(); }
+  dispose() { this._saveQueue(); this._disposed = true; this.cancel(); this._cleanupTurn(); clearTimeout(this._emitTimer); this.removeAllListeners(); }
 }
 
 /* ---------- dịch vụ: model, hạn mức, đăng nhập ---------- */
 class CliService {
-  constructor({ profiles, getRoot, env = process.env, spawnImpl, runCaptureImpl, attachDir = '' }) {
+  constructor({ profiles, getRoot, env = process.env, spawnImpl, runCaptureImpl, attachDir = '', sessionDir = '', onSave }) {
+    this.onSave = onSave;
     this.profiles = profiles;
     this.attachDir = attachDir;
+    this.sessionDir = sessionDir;
     this.getRoot = getRoot;
     this.env = env;
     this.spawnImpl = spawnImpl || spawn;
@@ -480,7 +632,7 @@ class CliService {
     let s = this.sessions.get(sid);
     if (!s) {
       if (this.sessions.size >= 8) throw new Error('Tối đa 8 phiên CLI.');
-      s = new CliSession({ id: sid, profiles: this.profiles, getRoot: this.getRoot, spawnImpl: this.spawnImpl, env: this.env, attachDir: this.attachDir });
+      s = new CliSession({ id: sid, profiles: this.profiles, getRoot: this.getRoot, spawnImpl: this.spawnImpl, env: this.env, attachDir: this.attachDir, sessionDir: this.sessionDir, onSave: this.onSave });
       this.sessions.set(sid, s);
       this.emitNew && this.emitNew(s);
     }
@@ -490,6 +642,7 @@ class CliService {
     const s = this.sessions.get(String(id));
     if (!s) return { ok: true };
     s.dispose();
+    if (s._queueFile) fs.rmSync(s._queueFile, { force: true });
     this.sessions.delete(String(id));
     return { ok: true };
   }
@@ -559,6 +712,7 @@ class CliService {
 }
 
 module.exports = {
+  cliHistoryId,
   CliSession, CliService, codexEventOps, agyEventOps, parseCodexModels, parseAgyModels, parseAgyUsage, parseCodexRateLimits,
-  lastRateLimits, newestRollout, resolveCodex, resolveAgy, windowLabel, AGY_EFFORTS
+  lastRateLimits, newestRollout, resolveCodex, resolveAgy, windowLabel, AGY_EFFORTS, isQuotaError
 };

@@ -7,7 +7,7 @@ import {
   FolderOpen, Globe2, HelpCircle, History, KeyRound, Layers3,
   Lightbulb, LoaderCircle, LockKeyhole, MessageSquare, PanelLeft, PanelRight, Pin, PlugZap, Plus, RefreshCw, Save, Search,
   Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Square, TerminalSquare, Undo, WandSparkles, Wrench, X, Zap,
-  AtSign, Pencil, RotateCcw, Timer
+  AtSign, GitBranch, ListPlus, MoreHorizontal, Pencil, RotateCcw, Timer
 } from 'lucide-react';
 import type {
   AgentState,
@@ -15,7 +15,7 @@ import type {
   BridgeConnection, ChatMessage, ChatSession, GeminiModelState,
   GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
-import type { LocalProject, ProjectLibrary } from './types';
+import type { LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { OnboardingModal, type ModelOption, type ModeOption, type TabType } from './components/OnboardingModal';
 import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
@@ -28,10 +28,12 @@ import { ContextIndicator } from './components/ContextUsage';
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { CliWorkspace } from './components/CliWorkspace';
+import { SessionMenu } from './components/SessionMenu';
+import { agentHandoffText, agentMenuItems, chatHandoffText, chatMenuItems, cliMenuItems, forkChatSession, workMenuItems, type SessionMenuAction } from './utils/sessionMenu';
 import { GeminiToolsMenu, GeminiToolChip, MEDIA_TOOLS, GEMINI_TOOLS } from './components/GeminiTools';
 import { ReceivedFiles } from './components/ReceivedFiles';
 import { SettingsPanel } from './components/SettingsPanel';
-import { ProjectManager, ProjectSidebar } from './components/ProjectsPanel';
+import { ProjectManager, ProjectSidebar, type ProjectRowTarget } from './components/ProjectsPanel';
 import { preferredProjectChat, projectContains, rememberProjectChat, sameProjectFolder, sessionForFolder } from './utils/projects';
 import { ShortcutDialog } from './components/ShortcutSettings';
 import { getUiLanguage, setUiLanguage, t, type UiLanguage } from './i18n';
@@ -52,6 +54,18 @@ import { applyMention, extractMentions, findMentionAt, rankMentionFiles, removeM
 type Message = ChatMessage;
 type InspectorTab = 'preview' | 'agent' | 'bridge' | 'settings';
 type FileFilter = 'all' | 'code' | 'docs' | 'config';
+
+function readSavedModel(): ModelOption {
+  try {
+    const saved = window.localStorage.getItem('gps.selectedModel') || 'auto';
+    // Older scans could save a thinking submenu item as the model preference.
+    if (/^(gemini-(pro|flash|thinking)|thấp|trung bình|cao|low|medium|high)$/i.test(saved.trim())) {
+      window.localStorage.removeItem('gps.selectedModel');
+      return 'auto';
+    }
+    return saved;
+  } catch { return 'auto'; }
+}
 
 const INITIAL_MODEL_STATE: GeminiModelState = {
   desired: '',
@@ -189,15 +203,29 @@ function MainApp() {
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [projectLibrary, setProjectLibrary] = useState<ProjectLibrary>({ projects: [], active: null });
+  const [workHistory, setWorkHistory] = useState<ProjectHistoryRow[]>([]);
+  const [historyPreview, setHistoryPreview] = useState<{ title: string; text: string } | null>(null);
+  useEffect(() => {
+    const api = window.studio.projects;
+    if (!api?.history) return;
+    let alive = true;
+    const changes = new Map<string, ProjectHistoryRow>();
+    const off = api.onHistory?.(row => {
+      changes.set(row.id, row);
+      setWorkHistory(prev => [row, ...prev.filter(item => item.id !== row.id)]);
+    });
+    api.history().then(rows => {
+      if (alive) setWorkHistory([...changes.values(), ...rows.filter(row => !changes.has(row.id))]);
+    }).catch(err => { if (alive) setError(normalizedError(err)); });
+    return () => { alive = false; off?.(); };
+  }, [projectLibrary.projects]);
   const [projectManager, setProjectManager] = useState<{ id?: string } | null>(null);
   const [projectDock, setProjectDock] = useState<{ tab: 'rules' | 'terminal'; revision: number } | null>(null);
   const projectTransition = useRef(false);
   const workspaceRootRef = useRef<string | undefined>(undefined);
   const [connection, setConnection] = useState<BridgeConnection>({ url: 'http://127.0.0.1:47821', connected: false });
   const [modelState, setModelState] = useState<GeminiModelState>(INITIAL_MODEL_STATE);
-  const [selectedModel, setSelectedModelState] = useState<ModelOption>(() => {
-    try { return (window.localStorage.getItem('gps.selectedModel') as ModelOption) || 'auto'; } catch { return 'auto'; }
-  });
+  const [selectedModel, setSelectedModelState] = useState<ModelOption>(readSavedModel);
   const [activeFile, setActiveFile] = useState('');
   const [fileContent, setFileContent] = useState('');
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
@@ -205,6 +233,11 @@ function MainApp() {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+  // Menu "⋯" của một phiên ở thanh trái + ô đổi tên tại chỗ.
+  // kind 'work' = phiên Agent/CLI trong lịch sử dự án (tab Dự án).
+  const [sessionMenu, setSessionMenu] = useState<{ kind: 'chat' | 'agent' | 'cli' | 'work'; id: string; anchor: DOMRect; work?: { project: LocalProject; row: ProjectHistoryRow } } | null>(null);
+  const pendingSelectRef = useRef<string | null>(null);
+  const [renamingChat, setRenamingChat] = useState<{ id: string; draft: string } | null>(null);
   const [isEditingHeaderTitle, setIsEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
   const [prepared, setPrepared] = useState<Prepared | null>(null);
@@ -254,7 +287,7 @@ function MainApp() {
   const [sidebarView, setSidebarViewState] = useState<'sessions' | 'files' | 'projects'>(() => {
     try {
       const value = window.localStorage.getItem('gps.sidebarView');
-      return value === 'files' || value === 'projects' ? value : 'sessions';
+      return value === 'files' || value === 'sessions' ? value : window.studio.projects ? 'projects' : 'sessions';
     } catch { return 'sessions'; }
   });
   const setSidebarView = useCallback((v: 'sessions' | 'files' | 'projects') => {
@@ -309,6 +342,13 @@ function MainApp() {
     setCliModeState(on);
     try { window.localStorage.setItem('gps.cliMode', on ? '1' : '0'); } catch {}
   }, []);
+  const [cliHandoff, setCliHandoff] = useState<{ id: string; text: string } | null>(null);
+  const delegateToCli = useCallback((promptText: string) => {
+    const clean = String(promptText || '').trim();
+    if (!clean) return;
+    setCliHandoff({ id: `ho_${Date.now()}`, text: clean });
+    setCliMode(true);
+  }, [setCliMode]);
   const setAgentMode = useCallback((on: boolean) => {
     setAgentModeState(on);
     setCliMode(false);
@@ -347,16 +387,10 @@ function MainApp() {
   }, []);
 
   // Đồng bộ Model 2 chiều với Bridge <-> Gemini Web
+  const lastModelSyncErrorRef = useRef('');
   useEffect(() => {
     let alive = true;
-    const savedPref = (() => {
-      try {
-        const v = window.localStorage.getItem('gps.selectedModel') || 'auto';
-        // Preset cũ (gemini-pro/flash/thinking) không còn khớp menu thật của Gemini Web → quay về "theo Gemini Web".
-        if (/^gemini-(pro|flash|thinking)$/.test(v)) { window.localStorage.setItem('gps.selectedModel', 'auto'); return 'auto'; }
-        return v;
-      } catch { return 'auto'; }
-    })();
+    const savedPref = readSavedModel();
 
     if (window.studio?.model) {
       window.studio.model.get().then(st => {
@@ -376,11 +410,19 @@ function MainApp() {
           setSelectedModelState(st.desired);
           try { window.localStorage.setItem('gps.selectedModel', st.desired); } catch {}
         }
+        if (st.syncStatus === 'error' && st.syncError) {
+          if (st.syncError !== lastModelSyncErrorRef.current) {
+            lastModelSyncErrorRef.current = st.syncError;
+            inform(st.syncError);
+          }
+        } else {
+          lastModelSyncErrorRef.current = '';
+        }
       });
       return () => { alive = false; offModel(); };
     }
     return () => { alive = false; };
-  }, []);
+  }, [inform]);
 
   const handleSelectModel = useCallback((target: ModelOption) => {
     const cleanTarget = target || 'auto';
@@ -546,7 +588,8 @@ function MainApp() {
   }, [showModeMenu]);
 
   useEffect(() => {
-    const loaded = loadChatSessions();
+    let loaded: ChatSession[];
+    try { loaded = loadChatSessions(); } catch (error) { setError(normalizedError(error)); return; }
     const savedActiveId = loadActiveSessionId();
     if (loaded.length > 0) {
       setSessions(loaded);
@@ -850,7 +893,7 @@ function MainApp() {
     }
   }, [activeFile, confirmDiscardUnsaved, openInspectorTab]);
 
-  const openRegisteredProject = useCallback(async (id: string, root?: string, fresh = false, file?: Pick<SearchMatch, 'path' | 'line'>, chatId?: string) => {
+  const openRegisteredProject = useCallback(async (id: string, root?: string, fresh = false, file?: Pick<SearchMatch, 'path' | 'line'>, chatId?: string, work?: ProjectHistoryRow) => {
     const api = window.studio.projects;
     const project = projectLibrary.projects.find(item => item.id === id);
     if (!api || !project) throw new Error(t('Dự án không còn trong danh sách.'));
@@ -860,7 +903,22 @@ function MainApp() {
       const result = await api.open(id, root);
       setProjectLibrary(result.projects);
       adoptWorkspace(result.workspace);
-      if (fresh) {
+      if (work && api.openHistory) {
+        const opened = await api.openHistory(id, result.workspace.root, work.id);
+        if (opened.transcript !== undefined) setHistoryPreview({ title: work.title, text: opened.transcript });
+        else if (opened.slot && work.kind === 'agent') {
+          setAgentSessions(await window.studio.sessions.list());
+          setActiveAgentId(opened.slot);
+          setAgentMode(true);
+        } else if (opened.slot) {
+          const sid = opened.slot;
+          setCliIds(prev => prev.includes(sid) ? prev : [...prev, sid]);
+          setActiveCliId(sid);
+          const state = await window.studio.cli.state(sid);
+          setCliStates(prev => ({ ...prev, [sid]: state }));
+          setCliMode(true);
+        }
+      } else if (fresh) {
         await window.studio.resetChat();
         const session = createNewSession(result.workspace.root, result.workspace.name, selectedModel, analysisMode);
         setSessions(prev => {
@@ -880,7 +938,7 @@ function MainApp() {
       if (file) await openFileAtLine(file.path, file.line, true);
       return true;
     }, changing);
-  }, [projectLibrary.projects, activeFile, confirmDiscardUnsaved, runProjectTransition, adoptWorkspace, selectedModel, analysisMode, setAgentMode, openFileAtLine]);
+  }, [projectLibrary.projects, activeFile, confirmDiscardUnsaved, runProjectTransition, adoptWorkspace, selectedModel, analysisMode, setAgentMode, setCliMode, openFileAtLine]);
 
   const removeProject = useCallback(async (id: string) => {
     const project = projectLibrary.projects.find(item => item.id === id);
@@ -1081,7 +1139,15 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         const ag = window.studio.agentFor(activeAgentId);
         const st = await ag.state();
         const busyAgent = !(!st.id || st.status === 'idle' || st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error');
-        if (busyAgent) throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
+        if (busyAgent) {
+          if (files.length) throw new Error('Tệp đính kèm chỉ gửi được khi Agent đang rảnh. Bỏ tệp đính kèm để xếp yêu cầu chữ vào hàng đợi nối tiếp.');
+          if (!ag.queue) throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
+          await ag.queue(rawText);
+          setQuestion('');
+          setMention(null);
+          inform('Đã xếp vào hàng đợi Agent — sẽ tự chạy tiếp khi chặng hiện tại hoàn tất.');
+          return;
+        }
         // Đưa tệp vào hàng đính kèm của phiên Agent; lỗi giữa chừng thì gỡ những tệp đã thêm.
         const addedIds: string[] = [];
         try {
@@ -1435,6 +1501,161 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     });
   }, [activeSessionId, workspace, selectedModel, analysisMode]);
 
+  const chatBusy = useCallback((chat: ChatSession) => chat.messages.some(message => message.jobId && isInFlightStatus(message.status)), []);
+  const chatMoveTargets = useCallback((chat: ChatSession) => projectLibrary.projects
+    .filter(project => project.folders.length > 0 && !projectContains(project, chat.workspaceRoot))
+    .map(project => ({ id: project.id, name: project.name })), [projectLibrary.projects]);
+
+  const closeAgentSession = useCallback((id: string, busy: boolean) => {
+    if (busy && !window.confirm(t('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?'))) return;
+    window.studio.sessions.close(id).then(setAgentSessions).catch(err => setError(normalizedError(err)));
+  }, []);
+
+  const handleSessionMenuAction = useCallback((action: SessionMenuAction) => {
+    const menu = sessionMenu;
+    setSessionMenu(null);
+    if (!menu) return;
+    if (menu.kind === 'chat') {
+      const chat = sessions.find(item => item.id === menu.id);
+      if (!chat) return;
+      if (action === 'pin') {
+        changeChatFlags([chat.id], { pinned: !chat.pinned });
+        inform(chat.pinned ? t('Đã bỏ ghim') : t('Đã ghim lên đầu danh sách'));
+      } else if (action === 'rename') {
+        setRenamingChat({ id: chat.id, draft: chat.title });
+      } else if (action === 'fork') {
+        if (chatBusy(chat)) return;
+        const now = Date.now();
+        const copy = forkChatSession(chat, `sess_${now}_${Math.random().toString(36).slice(2, 7)}`, now, t(' (bản sao)'));
+        setSessions(prev => { const next = [copy, ...prev]; saveChatSessions(next); return next; });
+        pendingSelectRef.current = copy.id;   // mở sau khi danh sách đã có bản sao (kể cả chat của dự án khác)
+        inform(t('Đã nhân bản — lượt hỏi tiếp theo sẽ mở chat Gemini mới kèm lịch sử'));
+      } else if (action === 'cli') {
+        delegateToCli(chatHandoffText(chat));
+        inform(t('Đã đưa cuộc trò chuyện sang khung CLI — kiểm tra rồi bấm Gửi để chạy.'));
+      } else if (action === 'archive') {
+        changeChatFlags([chat.id], { archived: true });
+        inform(t('Đã lưu trữ — xem lại trong Toàn bộ lịch sử'));
+      } else if (action === 'delete') {
+        if (chatBusy(chat)) return;
+        if (!window.confirm(t('Xoá vĩnh viễn cuộc trò chuyện "{title}"? Không thể hoàn tác.', { title: chat.title }))) return;
+        handleDeleteSession(chat.id);
+        inform(t('Đã xoá cuộc trò chuyện'));
+      }
+      return;
+    }
+    if (menu.kind === 'agent') {
+      const agent = agentSessions.find(item => item.id === menu.id);
+      if (!agent) return;
+      if (action === 'cli') {
+        window.studio.agentFor(agent.id).state()
+          .then(state => { delegateToCli(agentHandoffText(state)); inform(t('Đã chuyển mục tiêu + kế hoạch sang khung CLI — bấm Gửi để thực thi.')); })
+          .catch(err => setError(normalizedError(err)));
+      } else if (action === 'close') {
+        closeAgentSession(agent.id, agent.status === 'running' || agent.status === 'waiting_approval');
+      }
+      return;
+    }
+    if (menu.kind === 'work' && menu.work) {
+      const { project, row } = menu.work;
+      if (action === 'open') void openRegisteredProject(project.id, row.root, false, undefined, undefined, row).catch(err => setError(normalizedError(err)));
+      else if (action === 'reveal') void window.studio.projects?.reveal(project.id, row.root).catch(err => setError(normalizedError(err)));
+      return;
+    }
+    if (menu.kind === 'cli' && action === 'close') {
+      const busy = cliStates[menu.id]?.status === 'running';
+      if (busy && !window.confirm(t('Phiên CLI này đang chạy. Đóng sẽ dừng tiến trình. Tiếp tục?'))) return;
+      closeCliSession(menu.id);
+    }
+  }, [sessionMenu, sessions, agentSessions, cliStates, changeChatFlags, chatBusy, openRegisteredProject, delegateToCli, handleDeleteSession, closeAgentSession, closeCliSession, inform]);
+
+  useEffect(() => {
+    const id = pendingSelectRef.current;
+    if (!id || !sessions.some(chat => chat.id === id)) return;
+    pendingSelectRef.current = null;
+    void handleSelectSession(id);
+  }, [sessions, handleSelectSession]);
+
+  const commitRenameChat = useCallback(() => {
+    if (!renamingChat) return;
+    const title = renamingChat.draft.trim().slice(0, 120);
+    if (title) handleRenameSession(renamingChat.id, title);
+    setRenamingChat(null);
+  }, [renamingChat, handleRenameSession]);
+
+  const openSessionMenu = (e: MouseEvent<HTMLButtonElement>, kind: 'chat' | 'agent' | 'cli', id: string) => {
+    e.stopPropagation();
+    const anchor = e.currentTarget.getBoundingClientRect();
+    setSessionMenu(prev => (prev && prev.kind === kind && prev.id === id ? null : { kind, id, anchor }));
+  };
+  const openProjectRowMenu = (e: MouseEvent<HTMLButtonElement>, target: ProjectRowTarget) => {
+    e.stopPropagation();
+    const anchor = e.currentTarget.getBoundingClientRect();
+    setSessionMenu(prev => (prev && prev.kind === target.kind && prev.id === target.id ? null
+      : target.kind === 'chat' ? { kind: 'chat', id: target.id, anchor } : { kind: 'work', id: target.id, anchor, work: { project: target.project, row: target.row } }));
+  };
+
+  // Ô đổi tên tại chỗ dùng chung cho tab Phiên và tab Dự án.
+  const renderRenameField = (chatId: string) => renamingChat?.id !== chatId ? null : (
+    <input
+      className="session-item-rename"
+      autoFocus
+      value={renamingChat.draft}
+      maxLength={120}
+      aria-label={t('Tên cuộc trò chuyện')}
+      onChange={e => setRenamingChat({ id: chatId, draft: e.target.value })}
+      onFocus={e => e.currentTarget.select()}
+      onBlur={commitRenameChat}
+      onKeyDown={e => {
+        if (e.key === 'Enter') { e.preventDefault(); commitRenameChat(); }
+        else if (e.key === 'Escape') { e.preventDefault(); setRenamingChat(null); }
+      }}
+    />
+  );
+
+  const renderSessionMenu = () => {
+    if (!sessionMenu) return null;
+    const close = () => setSessionMenu(null);
+    if (sessionMenu.kind === 'chat') {
+      const chat = sessions.find(item => item.id === sessionMenu.id);
+      if (!chat) return null;
+      const targets = chatMoveTargets(chat);
+      return (
+        <SessionMenu
+          anchor={sessionMenu.anchor}
+          label={t('Tuỳ chọn cho "{title}"', { title: chat.title })}
+          items={chatMenuItems({ pinned: !!chat.pinned, busy: chatBusy(chat), hasMessages: chat.messages.length > 0, hasWorkspace: !!workspace && sameProjectFolder(chat.workspaceRoot, workspace.root), moveTargets: targets.length })}
+          moveTargets={targets}
+          onAction={handleSessionMenuAction}
+          onMove={projectId => {
+            close();
+            const project = projectLibrary.projects.find(item => item.id === projectId);
+            if (project) moveProjectChat(chat.id, project);
+          }}
+          onClose={close}
+        />
+      );
+    }
+    if (sessionMenu.kind === 'work') {
+      if (!sessionMenu.work) return null;
+      return <SessionMenu anchor={sessionMenu.anchor} label={t('Tuỳ chọn cho "{title}"', { title: sessionMenu.work.row.title })} items={workMenuItems()} onAction={handleSessionMenuAction} onClose={close} />;
+    }
+    if (sessionMenu.kind === 'agent') {
+      const agent = agentSessions.find(item => item.id === sessionMenu.id);
+      if (!agent) return null;
+      return (
+        <SessionMenu
+          anchor={sessionMenu.anchor}
+          label={t('Tuỳ chọn phiên Agent')}
+          items={agentMenuItems({ isMain: agent.id === 'main', hasGoal: !!agent.goal, busy: agent.status === 'running' || agent.status === 'waiting_approval' })}
+          onAction={handleSessionMenuAction}
+          onClose={close}
+        />
+      );
+    }
+    return <SessionMenu anchor={sessionMenu.anchor} label={t('Tuỳ chọn phiên CLI')} items={cliMenuItems({ closable: cliIds.length > 1 })} onAction={handleSessionMenuAction} onClose={close} />;
+  };
+
   const handleClearAllSessions = useCallback(() => {
     void window.studio.resetChat?.();
     const fresh = createNewSession(workspace?.root, workspace?.name, selectedModel, analysisMode);
@@ -1707,14 +1928,24 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </button>
             </div>
 
-            {sidebarView === 'projects' && window.studio.projects ? (
+            {sidebarView === 'projects' && window.studio.projects ? (<>
               <ProjectSidebar
                 library={projectLibrary}
+                chats={sessions}
+                history={workHistory}
+                activeId={cliMode ? cliStates[activeCliId]?.historyId : agentMode ? activeAgent?.runId : activeSession?.id}
+                onChat={id => void handleSelectSession(id)}
+                onHistory={(project, row) => void openRegisteredProject(project.id, row.root, false, undefined, undefined, row).catch(err => setError(normalizedError(err)))}
+                onNew={project => void openRegisteredProject(project.id, project.id === projectLibrary.active?.projectId ? workspace?.root : undefined, true).catch(err => setError(normalizedError(err)))}
                 onAdd={chooseWorkspace}
                 onDetails={id => setProjectManager({ id })}
                 onOpen={id => void openRegisteredProject(id).catch(error => setError(normalizedError(error)))}
+                onRowMenu={openProjectRowMenu}
+                menuKey={sessionMenu && (sessionMenu.kind === 'chat' || sessionMenu.kind === 'work') ? `${sessionMenu.kind}:${sessionMenu.id}` : null}
+                renameField={renderRenameField}
               />
-            ) : sidebarView !== 'files' ? (
+              {renderSessionMenu()}
+            </>) : sidebarView !== 'files' ? (
               <div className="session-nav">
                 <button type="button" className="session-new" onClick={() => { setAgentMode(false); handleNewChat(); }} title={`${t('Cuộc trò chuyện mới')} (${shortcutHint('newChat')})`}>
                   <Plus size={15} /> <span>{t("Cuộc trò chuyện mới")}</span>
@@ -1741,19 +1972,34 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 <div className="session-group-label">
                   <span>Agent</span>
                   {workspace && agentSessions.length > 0 && agentSessions.length < 3 && (
-                    <button
-                      type="button"
-                      className="session-group-add"
-                      title={t("Mở thêm một phiên Agent song song (cuộc trò chuyện Gemini riêng)")}
-                      onClick={() => {
-                        window.studio.sessions.create()
-                          .then(id => { setActiveAgentId(id); setAgentMode(true); return window.studio.sessions.list(); })
-                          .then(setAgentSessions)
-                          .catch(err => setError(normalizedError(err)));
-                      }}
-                    >
-                      <Plus size={12} />
-                    </button>
+                    <span style={{ display: 'inline-flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="session-group-add"
+                        title={t("Mở thêm một phiên Agent song song trong Git Worktree cô lập (không đụng thư mục chính)")}
+                        onClick={() => {
+                          window.studio.sessions.create({ worktree: true })
+                            .then(id => { setActiveAgentId(id); setAgentMode(true); return window.studio.sessions.list(); })
+                            .then(setAgentSessions)
+                            .catch(err => setError(normalizedError(err)));
+                        }}
+                      >
+                        <GitBranch size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="session-group-add"
+                        title={t("Mở thêm một phiên Agent song song (cuộc trò chuyện Gemini riêng)")}
+                        onClick={() => {
+                          window.studio.sessions.create()
+                            .then(id => { setActiveAgentId(id); setAgentMode(true); return window.studio.sessions.list(); })
+                            .then(setAgentSessions)
+                            .catch(err => setError(normalizedError(err)));
+                        }}
+                      >
+                        <Plus size={12} />
+                      </button>
+                    </span>
                   )}
                 </div>
                 {!workspace && <div className="session-empty">{t("Mở một dự án để dùng Agent.")}</div>}
@@ -1763,23 +2009,22 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   return (
                     <div key={a.id} className={`session-item agent ${on ? 'on' : ''} ${a.status}`}>
                       <button type="button" className="session-item-main" onClick={() => { setActiveAgentId(a.id); setAgentMode(true); }} title={a.goal || t("Phiên Agent chưa có mục tiêu")}>
-                        <span className={`session-dot ${a.status}`}>{busyA ? <LoaderCircle size={11} className="spin" /> : <Bot size={12} />}</span>
+                        <span className={`session-dot ${a.status}`}>{busyA ? <LoaderCircle size={11} className="spin" /> : a.worktree ? <GitBranch size={12} /> : <Bot size={12} />}</span>
                         <span className="session-item-title">{a.goal || t('Phiên Agent {number}', { number: i + 1 })}</span>
+                        {a.worktree && <span className="session-item-time" title={a.worktree.path}>wt</span>}
+                        {(a.queued || 0) > 0 && <span className="session-item-time" title={t('{count} nhiệm vụ chờ trong hàng đợi', { count: a.queued || 0 })}>+{a.queued}</span>}
                         {a.pending > 0 && <span className="session-item-badge" title={t('{count} thao tác chờ duyệt', { count: a.pending })}>{a.pending}</span>}
                       </button>
-                      {a.id !== 'main' && (
-                        <button
-                          type="button"
-                          className="session-item-close"
-                          aria-label={t('Đóng phiên Agent {number}', { number: i + 1 })}
-                          onClick={() => {
-                            if (busyA && !window.confirm('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?')) return;
-                            window.studio.sessions.close(a.id).then(setAgentSessions).catch(err => setError(normalizedError(err)));
-                          }}
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className={`session-item-more ${sessionMenu?.kind === 'agent' && sessionMenu.id === a.id ? 'open' : ''}`}
+                        aria-label={t('Tuỳ chọn phiên Agent {number}', { number: i + 1 })}
+                        aria-haspopup="menu"
+                        aria-expanded={sessionMenu?.kind === 'agent' && sessionMenu.id === a.id}
+                        onClick={e => openSessionMenu(e, 'agent', a.id)}
+                      >
+                        <MoreHorizontal size={14} />
+                      </button>
                     </div>
                   );
                 })}
@@ -1807,14 +2052,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       {cliIds.length > 1 && (
                         <button
                           type="button"
-                          className="session-item-close"
-                          aria-label={t('Đóng phiên CLI {number}', { number: i + 1 })}
-                          onClick={() => {
-                            if (busyC && !window.confirm('Phiên CLI này đang chạy. Đóng sẽ dừng tiến trình. Tiếp tục?')) return;
-                            closeCliSession(id);
-                          }}
+                          className={`session-item-more ${sessionMenu?.kind === 'cli' && sessionMenu.id === id ? 'open' : ''}`}
+                          aria-label={t('Tuỳ chọn phiên CLI {number}', { number: i + 1 })}
+                          aria-haspopup="menu"
+                          aria-expanded={sessionMenu?.kind === 'cli' && sessionMenu.id === id}
+                          onClick={e => openSessionMenu(e, 'cli', id)}
                         >
-                          <X size={11} />
+                          <MoreHorizontal size={14} />
                         </button>
                       )}
                     </div>
@@ -1834,11 +2078,25 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     const on = !cliMode && !agentMode && se.id === activeSession?.id;
                     return (
                       <div key={se.id} className={`session-item ${on ? 'on' : ''}`}>
-                        <button type="button" className="session-item-main" onClick={() => void handleSelectSession(se.id)} title={se.title}>
-                          {se.pinned && <Pin size={12} />}
-                          <span className="session-item-title">{se.title}</span>
-                          <span className="session-item-time">{formatRelativeTime(se.updatedAt)}</span>
-                        </button>
+                        {renderRenameField(se.id) || (
+                          <button type="button" className="session-item-main" onClick={() => void handleSelectSession(se.id)} title={se.title}>
+                            {se.pinned && <Pin size={12} />}
+                            <span className="session-item-title">{se.title}</span>
+                            <span className="session-item-time">{formatRelativeTime(se.updatedAt)}</span>
+                          </button>
+                        )}
+                        {renamingChat?.id !== se.id && (
+                          <button
+                            type="button"
+                            className={`session-item-more ${sessionMenu?.kind === 'chat' && sessionMenu.id === se.id ? 'open' : ''}`}
+                            aria-label={t('Tuỳ chọn cho "{title}"', { title: se.title })}
+                            aria-haspopup="menu"
+                            aria-expanded={sessionMenu?.kind === 'chat' && sessionMenu.id === se.id}
+                            onClick={e => openSessionMenu(e, 'chat', se.id)}
+                          >
+                            <MoreHorizontal size={14} />
+                          </button>
+                        )}
                       </div>
                     );
                   })}
@@ -1847,6 +2105,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <History size={12} /> {t("Toàn bộ lịch sử…")}
                   </button>
                 )}
+                {renderSessionMenu()}
               </div>
             ) : (<>
             <div className="sidebar-search">
@@ -1961,6 +2220,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               sessionId={activeCliId}
               state={cliStates[activeCliId]}
               workspaceOpen={!!workspace}
+              handoffPrompt={cliHandoff}
+              onConsumeHandoff={() => setCliHandoff(null)}
               onToast={inform}
               onFilesChanged={refreshWorkspace}
             />
@@ -2054,6 +2315,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   onToast={inform}
                   onFilesChanged={refreshWorkspace}
                   onOpenFileInStudio={(rel: string, line?: number) => void openFileAtLine(rel, line)}
+                  onDelegateToCli={p => { delegateToCli(p); inform(t("Đã chuyển kế hoạch sang khung CLI — bấm Gửi để thực thi.")); }}
                 />
               </div>
             ) : messages.length === 0 ? (
@@ -2181,6 +2443,25 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             title={t("Sửa câu hỏi này rồi gửi lại (các tin nhắn sau nó sẽ được thay thế)")}
                           >
                             <Pencil size={11} /> {t("Sửa")}
+                          </button>
+                        )}
+                        {msg.role === 'assistant' && !isInFlightStatus(msg.status) && msg.text && workspace && (
+                          <button
+                            type="button"
+                            className="msg-action-btn"
+                            onClick={() => {
+                              const idx = messages.findIndex(m => m.id === msg.id);
+                              const prevUser = idx > 0 ? messages.slice(0, idx).reverse().find(m => m.role === 'user') : undefined;
+                              const spec = [
+                                prevUser ? `Yêu cầu gốc của người dùng:\n${prevUser.text}` : '',
+                                `Thiết kế / hướng dẫn từ Gemini Web (tham khảo và triển khai vào mã nguồn dự án, sau đó chạy kiểm tra/test cho tới khi qua hết):\n${msg.text}`
+                              ].filter(Boolean).join('\n\n');
+                              delegateToCli(spec);
+                              inform(t("Đã chuyển bản thiết kế sang khung CLI — bấm Gửi để thực thi."));
+                            }}
+                            title={t("Đẩy thiết kế/kế hoạch này sang Codex hoặc Antigravity CLI để code tự động")}
+                          >
+                            <TerminalSquare size={11} /> {t("Thực thi bằng CLI")}
                           </button>
                         )}
                         {msg.role === 'assistant' && msg.jobId && !isInFlightStatus(msg.status) && msg.status !== 'manual' && !inFlightChatMsg && (
@@ -2571,7 +2852,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     </button>
                   )}
 
-                  {agentMode && activeAgentWorking && (
+                   {agentMode && activeAgentWorking && (
                     <button
                       type="button"
                       className="toolbar-action danger"
@@ -2582,16 +2863,34 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       <span>{t("Dừng")}</span>
                     </button>
                   )}
+                  {agentMode && !activeAgentWorking && window.studio.agentFor(activeAgentId).queue && (
+                    <button
+                      type="button"
+                      className="toolbar-action subtle"
+                      disabled={!workspace || !question.trim() || busy}
+                      onClick={() => {
+                        const q = question.trim();
+                        if (!q) return;
+                        void window.studio.agentFor(activeAgentId).queue!(q)
+                          .then(() => { setQuestion(''); setMention(null); inform(t("Đã thêm nhiệm vụ vào hàng đợi nối tiếp.")); })
+                          .catch(err => setError(normalizedError(err)));
+                      }}
+                      title={t("Thêm vào hàng đợi để xếp sẵn nhiều chặng nối tiếp")}
+                    >
+                      <ListPlus size={13} />
+                      <span>{t("Hàng đợi")}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`send-button-pill ${agentMode ? 'agent' : ''}`}
                     onClick={() => void sendMessage()}
                     disabled={!workspace || !question.trim() || busy}
-                    aria-label={agentMode ? t("Giao việc cho Agent") : t("Gửi câu hỏi")}
-                    title={agentMode ? t("Giao việc cho Agent (Enter)") : t("Gửi câu hỏi (Enter)")}
+                    aria-label={agentMode ? (activeAgentWorking ? t("Xếp vào hàng đợi Agent") : t("Giao việc cho Agent")) : t("Gửi câu hỏi")}
+                    title={agentMode ? (activeAgentWorking ? t("Xếp vào hàng đợi nối tiếp (Enter)") : t("Giao việc cho Agent (Enter)")) : t("Gửi câu hỏi (Enter)")}
                   >
-                    {busy ? <LoaderCircle size={15} className="spin" /> : <ArrowUp size={15} />}
-                    <span>{agentMode ? t("Giao Agent") : t("Gửi")}</span>
+                    {busy ? <LoaderCircle size={15} className="spin" /> : (agentMode && activeAgentWorking) ? <ListPlus size={15} /> : <ArrowUp size={15} />}
+                    <span>{agentMode ? (activeAgentWorking ? t("Xếp hàng") : t("Giao Agent")) : t("Gửi")}</span>
                   </button>
                 </div>
               </div>
@@ -2813,6 +3112,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 onToast={inform}
                 onFilesChanged={refreshWorkspace}
                 onOpenFileInStudio={(rel: string, line?: number) => void openFileAtLine(rel, line)}
+                onDelegateToCli={p => { delegateToCli(p); inform(t("Đã chuyển kế hoạch sang khung CLI — bấm Gửi để thực thi.")); }}
               />
             ) : inspectorTab === 'bridge' ? (
               <div className="bridge-pane">
@@ -2827,6 +3127,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       {connection.extension.status === 'ok' && `Extension khớp phiên bản (v${connection.extension.version}, giao thức ${connection.extension.protocol}) ✓`}
                       {connection.extension.status === 'outdated' && `Extension CŨ${connection.extension.version ? ` (v${connection.extension.version})` : ''}: chạy cap-nhat-extension.bat rồi bấm Reload ở trang extensions của trình duyệt.`}
                       {connection.extension.status === 'newer' && `Extension mới hơn Amee (v${connection.extension.version}): hãy cập nhật ứng dụng Amee.`}
+                    </small>
+                  )}
+                  {(connection.competingClients || 0) > 1 && (
+                    <small className="bridge-compat outdated" role="status">
+                      {t("Đang có {count} tab/trình duyệt Gemini cùng mở extension. Amee đã ghim phiên vào tab đang chạy, nhưng nên đóng bớt tab thừa.", { count: connection.competingClients || 2 })}
                     </small>
                   )}
                 </div>
@@ -2965,7 +3270,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         onToast={inform}
       />
 
+      {historyPreview && <div className="modal-backdrop" onClick={() => setHistoryPreview(null)}>
+        <section className="modal" role="dialog" aria-label={historyPreview.title} aria-modal="true" onClick={e => e.stopPropagation()}>
+          <h3>{historyPreview.title}</h3><p>{t('Bản ghi của phiên worktree đã đóng.')}</p>
+          <pre style={{overflow: 'auto', whiteSpace: 'pre-wrap', maxHeight: '60vh'}}>{historyPreview.text}</pre>
+          <button autoFocus onClick={() => setHistoryPreview(null)}>{t('Đóng')}</button>
+        </section>
+      </div>}
       {window.studio.projects && <ProjectManager
+        history={workHistory}
+        onOpenWork={(project, row) => openRegisteredProject(project.id, row.root, false, undefined, undefined, row)}
         open={projectManager !== null}
         selectedId={projectManager?.id}
         library={projectLibrary}

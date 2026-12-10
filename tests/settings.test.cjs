@@ -213,6 +213,29 @@ test('packaging config: only app code is bundled, nothing is auto-published, nam
   assert.match(main, /require\('\.\.\/package\.json'\)\.version/);
 });
 
+test('installer: full NSIS setup with a shortcut page (Desktop / Start menu) that the user chooses', () => {
+  const nsis = JSON.parse(read('package.json')).build.nsis;
+  assert.equal(nsis.oneClick, false, 'assisted installer with pages, not one-click');
+  assert.equal(nsis.allowToChangeInstallationDirectory, true);
+  assert.equal(nsis.createDesktopShortcut, false, 'shortcuts come from the custom page, not electron-builder');
+  assert.equal(nsis.createStartMenuShortcut, false);
+  assert.equal(nsis.shortcutName, 'Amee');
+  assert.equal(nsis.include, 'build/installer.nsh');
+  const raw = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsh'));
+  assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM so NSIS reads the Vietnamese text as Unicode');
+  const nsh = raw.toString('utf8');
+  for (const macro of ['customInit', 'customPageAfterChangeDir', 'customInstall', 'customUnInstall']) assert.match(nsh, new RegExp('!macro ' + macro + '\\b'));
+  assert.match(nsh, /NSD_CreateCheckbox[^\n]*Desktop/);
+  assert.match(nsh, /NSD_CreateCheckbox[^\n]*menu Start/);
+  // Shortcuts carry the app id so Windows notifications show Amee's name and icon.
+  assert.equal((nsh.match(/WinShell::SetLnkAUMI/g) || []).length, 2);
+  // An update keeps the shortcuts; only a real uninstall removes them.
+  assert.match(nsh, /customUnInstall[\s\S]*\$\{IfNot\} \$\{isUpdated\}/);
+  // Page functions live inside the page macro: the include is read before MUI2 is loaded.
+  const page = nsh.slice(nsh.indexOf('!macro customPageAfterChangeDir'), nsh.indexOf('!macroend', nsh.indexOf('!macro customPageAfterChangeDir')));
+  assert.match(page, /Function AmeeShortcutPage\b[\s\S]*MUI_HEADER_TEXT/);
+});
+
 test('context budget is set in TOKENS; an old character-based value is migrated and the meter gets tokens × 3.5 characters', () => {
   const { budgetCharsFromSettings } = require('../desktop/settings.cjs');
   assert.equal(DEFAULTS.contextBudgetTokens, 70000);

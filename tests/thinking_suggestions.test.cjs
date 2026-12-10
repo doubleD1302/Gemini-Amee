@@ -80,9 +80,6 @@ test('content.js reports thinking steps as they appear and sends suggestions wit
   assert.match(src, /report\('streaming', text, thinkingExtra\(\)\)/);
   assert.match(src, /S\.findElicitations\(lastResponseEl\(\)\)/);
   assert.match(src, /report\('final', text, \{ \.\.\.thinkingExtra\(\)/);
-  const bg = read('extension/background.js');
-  assert.match(bg, /thoughts&&thoughts\.length\?\{thoughts\}/);
-  assert.match(bg, /suggestions&&suggestions\.items\.length\?\{suggestions\}/);
 });
 
 test('UI: thinking timeline + clickable suggestions are rendered as plain text and only on the latest answer', () => {

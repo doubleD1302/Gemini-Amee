@@ -14,7 +14,13 @@ export interface LocalProject {
 export interface ProjectLibrary { projects: LocalProject[]; active: { projectId: string; root: string } | null; }
 export interface ProjectPatch { name?: string; pinned?: boolean; section?: string; primary?: string; actions?: ProjectAction[]; }
 export interface ProjectSearchResult { hits: (SearchMatch & { root: string })[]; unavailable: string[]; }
+export interface ProjectHistoryRow {
+  id: string; nativeId: string; kind: 'agent' | 'cli'; root: string; title: string; updatedAt: number; slot: string;
+}
 export interface ProjectsApi {
+  history?(): Promise<ProjectHistoryRow[]>;
+  openHistory?(project: string, root: string, id: string): Promise<{ slot?: string; transcript?: string }>;
+  onHistory?(callback: (row: ProjectHistoryRow) => void): () => void;
   list(): Promise<ProjectLibrary>;
   open(id: string, root?: string): Promise<{ workspace: WorkspaceInfo; projects: ProjectLibrary }>;
   addFolders(id: string): Promise<ProjectLibrary>;
@@ -27,7 +33,7 @@ export interface ProjectsApi {
   runAction(id: string, index: number): Promise<unknown>;
 }
 export interface ExtensionCompat { status:'unknown'|'ok'|'outdated'|'newer'; version:string; protocol:number; }
-export interface BridgeConnection { url:string; connected:boolean; appVersion?:string; protocol?:number; extension?:ExtensionCompat; }
+export interface BridgeConnection { url:string; connected:boolean; appVersion?:string; protocol?:number; extension?:ExtensionCompat; browser?:'chrome'|'edge'|''; competingClients?:number; }
 export interface Prepared { prompt:string; included:string[]; pinned?:string[]; totalFiles:number; truncated:boolean; characters:number; }
 export interface SearchMatch { path:string; line:number; snippet:string; }
 export type JobStatus = 'queued'|'dispatched'|'sent'|'streaming'|'final'|'error'|'cancelled';
@@ -103,7 +109,8 @@ export interface AgentStep {
 }
 export interface AgentPending { id: string; tool: string; label: string; summary: string; diff: string; view?: DiffHunkView[]; line?: number; group?: EditGroup|null; kind: 'edit'|'exec'; source: 'agent'|'vibe'; createdAt: number; }
 export interface PreviousSession {
-  id: string; goal: string; savedAt: number; status: string; turn: number; stepCount: number;
+  queued?: number;
+  id: string; goal: string; recoveredFromBackup?: boolean; savedAt: number; status: string; turn: number; stepCount: number;
   filesChanged: string[]; interrupted: boolean; expiredApprovals: number; chatIndex: number;
 }
 export type AgentContextPart = 'system' | 'toolDefs' | 'tree' | 'rules' | 'user' | 'attachments' | 'tools' | 'recap' | 'assistant' | 'other';
@@ -120,10 +127,14 @@ export interface AgentPlanItem { text: string; status: AgentPlanStatus; }
 export interface AgentPlan { items: AgentPlanItem[]; updatedAt: number; }
 /** Tệp đính kèm chờ gửi ở tin nhắn kế tiếp (chỉ thông tin, không có dữ liệu). */
 export interface AgentAttachment { id: string; name: string; kind: 'image'|'text'; size: number; }
-export interface SessionInfo { id: string; goal: string; status: AgentStatus; turn: number; pending: number; }
+export interface AgentQueuedPrompt { id: string; text: string; createdAt: number; }
+export interface AgentWorktreeInfo { path: string; branch: string; slot?: string; }
+export interface WorktreeDiffFile { path: string; status: 'added'|'modified'|'deleted'; added: number; removed: number; diff: string; }
+export interface WorktreeDiffResult { files: WorktreeDiffFile[]; diff: string; }
+export interface SessionInfo { id: string; runId?: string | null; goal: string; status: AgentStatus; turn: number; pending: number; queued?: number; worktree?: AgentWorktreeInfo; }
 export interface SessionsApi {
   list(): Promise<SessionInfo[]>;
-  create(): Promise<string>;
+  create(opts?: { worktree?: boolean }): Promise<string>;
   close(id: string): Promise<SessionInfo[]>;
   onChange(fn: (list: SessionInfo[]) => void): () => void;
 }
@@ -132,16 +143,28 @@ export interface AgentState {
   id: string|null; goal: string; status: AgentStatus; turn: number; maxTurns: number;
   conversationUrl: string|null; jobId: string|null; liveText: string; error: string; question: string;
   plan: AgentPlan|null;
+  requirements?: string;
   attachments: AgentAttachment[];
+  queue?: AgentQueuedPrompt[];
+  worktree?: AgentWorktreeInfo|null;
   policy: { autoEdits: boolean; autoExec?: boolean };
   context: AgentContext;
   steps: AgentStep[]; pending: AgentPending[];
 }
-export interface CheckpointInfo { id: string; path: string; created: boolean; at: number; source: string; note: string; undone: boolean; }
+export interface CheckpointInfo {
+  id: string; path: string; created: boolean; deleted?: boolean; hasNext?: boolean;
+  at: number; source: string; note: string; milestoneId?: string; milestoneLabel?: string; undone: boolean;
+}
+export interface MilestoneUndoResult { milestoneId: string; label: string; count: number; paths: string[]; }
 export interface AgentApi {
+  setRequirements(text: string, runId: string|null): Promise<AgentState>;
   state(): Promise<AgentState>;
   start(goal: string): Promise<AgentState>;
   reply(text: string): Promise<AgentState>;
+  queue?(text: string, opts?: { startIfIdle?: boolean }): Promise<AgentState>;
+  unqueue?(id: string): Promise<AgentState>;
+  clearQueue?(): Promise<AgentState>;
+  runQueued?(): Promise<AgentState>;
   retry(): Promise<AgentState>;
   rotateNext(): Promise<AgentState>;
   previous(): Promise<PreviousSession|null>;
@@ -158,6 +181,11 @@ export interface AgentApi {
   jobPrompt(id: string): Promise<string|null>;
   checkpoints(): Promise<CheckpointInfo[]>;
   undo(id: string, force?: boolean): Promise<CheckpointInfo>;
+  redo?(id: string, force?: boolean): Promise<CheckpointInfo>;
+  undoMilestone?(milestoneId: string, force?: boolean): Promise<MilestoneUndoResult>;
+  redoMilestone?(milestoneId: string, force?: boolean): Promise<MilestoneUndoResult>;
+  worktreeDiff?(): Promise<WorktreeDiffResult>;
+  worktreeApply?(): Promise<{ applied: number; paths: string[]; milestoneId: string }>;
   onState(fn: (state: AgentState) => void): () => void;
 }
 export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; }
@@ -176,8 +204,12 @@ export interface SettingsApi {
   openRelease(url: string): Promise<string>;
 }
 export interface PreviewStatus { open: boolean; url: string; }
+export interface PreviewLogEntry { at: number; level: 'error'|'warning'|'info'; message: string; source: string; line: number; }
+export interface PreviewLogsInfo { open: boolean; url: string; total: number; errorCount: number; entries: PreviewLogEntry[]; }
 export interface PreviewApi {
   status(): Promise<PreviewStatus>;
+  logs?(opts?: { errorsOnly?: boolean; limit?: number }): Promise<PreviewLogsInfo>;
+  clearLogs?(): Promise<PreviewLogsInfo>;
   open(url: string): Promise<PreviewStatus>;
   close(): Promise<PreviewStatus>;
   captureAttach(sessionId?: string): Promise<AgentAttachment & { width: number; height: number; url: string }>;
@@ -260,8 +292,9 @@ export interface CliModels { models: CliModel[]; efforts: string[]; note?: strin
 export interface CliQuotaWindow { label: string; usedPercent: number; resetsAt: number | null; group?: string; }
 export interface CliQuota { windows: CliQuotaWindow[]; at: number | null; note?: string; source?: string; }
 export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: { path: string; kind: string }[]; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean }[]; }
-export interface CliSessionState { id: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string; }
-export interface CliSendOptions { profileId: string; model?: string; effort?: string; speed?: boolean; newThread?: boolean; attachments?: { name: string; base64: string }[]; }
+export interface CliQueuedPrompt { id: string; text: string; createdAt: number; }
+export interface CliSessionState { id: string; historyId?: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; queue?: CliQueuedPrompt[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string; }
+export interface CliSendOptions { profileId: string; model?: string; effort?: string; speed?: boolean; newThread?: boolean; queueOnly?: boolean; attachments?: { name: string; base64: string }[]; }
 export interface CliApi {
   profiles(): Promise<CliProfile[]>;
   addProfile(kind: CliKind, name: string): Promise<CliProfile>;
@@ -271,6 +304,10 @@ export interface CliApi {
   quota(id: string, refresh?: boolean): Promise<CliQuota>;
   state(sid: string): Promise<CliSessionState>;
   send(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean }>;
+  queue?(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean; queued?: boolean }>;
+  unqueue?(sid: string, qid: string): Promise<CliSessionState>;
+  clearQueue?(sid: string): Promise<CliSessionState>;
+  runNext?(sid: string): Promise<{ ok: boolean }>;
   cancel(sid: string): Promise<{ ok: boolean }>;
   reset(sid: string): Promise<CliSessionState>;
   close(sid: string): Promise<{ ok: boolean }>;
@@ -284,6 +321,7 @@ export interface StudioApi {
   cli: CliApi;
   remote: RemoteApi;
   projects?: ProjectsApi;
+  chatHistory?: { load(): { data?: unknown; error?: string }; save(ids: string[], changed: ChatSession[]): { ok?: boolean; error?: string } };
   init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;restoreWarning?:string}>;
   chooseFolder():Promise<WorkspaceInfo|null>;
   readFile(path:string):Promise<{path:string;content:string;size:number}>;

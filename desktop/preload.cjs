@@ -6,8 +6,13 @@ const invoke = (channel,...args) => ipcRenderer.invoke(channel,...args);
 function agentApi(sid) {
   return {
     state: () => invoke('agent:state', sid),
+    setRequirements: (text, runId) => invoke('agent:set-requirements', text, runId, sid),
     start: goal => invoke('agent:start', goal, sid),
     reply: text => invoke('agent:reply', text, sid),
+    queue: (text, opts) => invoke('agent:queue', text, opts, sid),
+    unqueue: id => invoke('agent:unqueue', id, sid),
+    clearQueue: () => invoke('agent:clear-queue', sid),
+    runQueued: () => invoke('agent:run-queued', sid),
     retry: () => invoke('agent:retry', sid),
     rotateNext: () => invoke('agent:rotate-next', sid),
     previous: () => invoke('agent:previous', sid),
@@ -22,8 +27,13 @@ function agentApi(sid) {
     approve: (id, decision, reason) => invoke('agent:approve', id, decision, reason, sid),
     setPolicy: policy => invoke('agent:set-policy', policy, sid),
     jobPrompt: id => invoke('agent:job-prompt', id),
-    checkpoints: () => invoke('agent:checkpoints'),
+    checkpoints: () => invoke('agent:checkpoints', sid),
     undo: (id, force) => invoke('agent:undo', id, force, sid),
+    redo: (id, force) => invoke('agent:redo', id, force, sid),
+    undoMilestone: (milestoneId, force) => invoke('agent:undo-milestone', milestoneId, force, sid),
+    redoMilestone: (milestoneId, force) => invoke('agent:redo-milestone', milestoneId, force, sid),
+    worktreeDiff: () => invoke('agent:worktree-diff', sid),
+    worktreeApply: () => invoke('agent:worktree-apply', sid),
     onState: callback => {
       const listener = (_event, snapshot) => { if ((snapshot && snapshot.sessionId) === sid) callback(snapshot); };
       ipcRenderer.on('studio:agent', listener);
@@ -33,9 +43,20 @@ function agentApi(sid) {
 }
 
 contextBridge.exposeInMainWorld('studio', {
+  chatHistory: {
+    load: () => ipcRenderer.sendSync('history:chats'),
+    save: (ids, changed) => ipcRenderer.sendSync('history:save-chats', ids, changed)
+  },
   init: () => invoke('studio:init'),
   chooseFolder: () => invoke('studio:choose-folder'),
   projects: {
+    history: () => invoke('projects:history'),
+    openHistory: (project, root, id) => invoke('projects:open-history', project, root, id),
+    onHistory: callback => {
+      const listener = (_event, row) => callback(row);
+      ipcRenderer.on('studio:work-history', listener);
+      return () => ipcRenderer.removeListener('studio:work-history', listener);
+    },
     list: () => invoke('projects:list'),
     open: (id, root) => invoke('projects:open', id, root),
     addFolders: id => invoke('projects:add-folders', id),
@@ -107,6 +128,8 @@ contextBridge.exposeInMainWorld('studio', {
   },
   preview: {
     status: () => invoke('preview:status'),
+    logs: opts => invoke('preview:logs', opts),
+    clearLogs: () => invoke('preview:clear-logs'),
     open: url => invoke('preview:open', url),
     close: () => invoke('preview:close'),
     captureAttach: sid => invoke('preview:capture-attach', sid),
@@ -147,7 +170,7 @@ contextBridge.exposeInMainWorld('studio', {
   agentFor: sid => agentApi(String(sid || 'main')),
   sessions: {
     list: () => invoke('agent:sessions'),
-    create: () => invoke('agent:new-session'),
+    create: opts => invoke('agent:new-session', opts),
     close: sid => invoke('agent:close-session', sid),
     onChange: callback => {
       const listener = (_event, list) => callback(list);
@@ -165,6 +188,10 @@ contextBridge.exposeInMainWorld('studio', {
     quota: (id, refresh) => invoke('cli:quota', id, refresh === true),
     state: sid => invoke('cli:state', sid),
     send: (sid, prompt, opts) => invoke('cli:send', sid, prompt, opts),
+    queue: (sid, prompt, opts) => invoke('cli:queue', sid, prompt, opts),
+    unqueue: (sid, qid) => invoke('cli:unqueue', sid, qid),
+    clearQueue: sid => invoke('cli:clear-queue', sid),
+    runNext: sid => invoke('cli:run-next', sid),
     cancel: sid => invoke('cli:cancel', sid),
     reset: sid => invoke('cli:reset', sid),
     close: sid => invoke('cli:close', sid),

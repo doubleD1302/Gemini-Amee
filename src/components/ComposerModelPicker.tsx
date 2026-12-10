@@ -22,16 +22,25 @@ export function ComposerModelPicker({ connected, modelState, onSelectModel, onSe
   const models = modelState.available || [];
   const levels = modelState.thinkingLevels || [];
   const syncing = modelState.syncStatus === 'syncing';
+  const hasError = modelState.syncStatus === 'error' && Boolean(modelState.syncError);
   const current = modelState.current || modelState.desired || '';
-  const thinking = modelState.thinkingCurrent || '';
+  const thinking = modelState.thinkingCurrent || modelState.thinkingDesired || '';
+  const isAutoMode = /^(?:tự động|auto)$/i.test(current.trim());
+
+  // Khi đổi model khác → cho phép tự quét lại danh sách cấp độ tư duy khi mở menu.
+  useEffect(() => {
+    scannedRef.current = false;
+  }, [current]);
 
   // Lần đầu mở menu khi chưa có danh sách → tự quét từ Gemini Web.
   useEffect(() => {
-    if (open && connected && !models.length && !syncing && !scannedRef.current) {
+    if (!open) scannedRef.current = false;
+    const needsScan = open === 'thinking' ? !levels.length : !models.length;
+    if (open && connected && needsScan && !syncing && !scannedRef.current) {
       scannedRef.current = true;
       onScan();
     }
-  }, [open, connected, models.length, syncing, onScan]);
+  }, [open, connected, models.length, levels.length, syncing, onScan]);
 
   useEffect(() => {
     if (!open) return;
@@ -62,16 +71,16 @@ export function ComposerModelPicker({ connected, modelState, onSelectModel, onSe
         <ChevronDown size={12} />
       </button>
 
-      {(levels.length > 0 || thinking) && (
+      {(connected || levels.length > 0 || thinking) && (
         <button
           type="button"
           className={`cmp-btn thinking ${open === 'thinking' ? 'on' : ''}`}
           onClick={() => setOpen(o => (o === 'thinking' ? null : 'thinking'))}
-          title={t('Cấp độ tư duy trên Gemini Web')}
+          title={hasError ? modelState.syncError : t('Cấp độ tư duy trên Gemini Web')}
           aria-haspopup="menu"
           aria-expanded={open === 'thinking'}
         >
-          <Brain size={12} />
+          {syncing && open === 'thinking' ? <LoaderCircle size={12} className="spin" /> : <Brain size={12} />}
           <span className="cmp-btn-label">{thinking || t('Tư duy')}</span>
           <ChevronDown size={12} />
         </button>
@@ -133,8 +142,25 @@ export function ComposerModelPicker({ connected, modelState, onSelectModel, onSe
 
       {open === 'thinking' && (
         <div className="cmp-menu narrow" role="menu" aria-label={t('Cấp độ tư duy')}>
-          <div className="cmp-menu-head"><span>{t('Cấp độ tư duy')}</span></div>
-          {levels.length === 0 && <div className="cmp-empty">{t('Bấm ↻ trong menu model để tải các cấp độ.')}</div>}
+          <div className="cmp-menu-head">
+            <span>{t('Cấp độ tư duy')}</span>
+            <button type="button" className="cmp-icon-btn" onClick={onScan} disabled={!connected || syncing} title={t('Tải lại danh sách từ Gemini Web')}>
+              <RefreshCw size={12} className={syncing ? 'spin' : ''} />
+            </button>
+          </div>
+          {hasError ? (
+            <div className="cmp-error"><TriangleAlert size={12} /> {modelState.syncError}</div>
+          ) : levels.length === 0 && (
+            <div className="cmp-empty">
+              {!connected
+                ? t('Kết nối extension để tải cấp độ tư duy.')
+                : syncing
+                ? t('Đang đọc cấp độ tư duy trên Gemini Web…')
+                : isAutoMode
+                ? t('Chế độ Tự động không chỉnh riêng cấp độ tư duy. Hãy chọn model cụ thể trước.')
+                : t('Gemini chưa hiển thị cấp độ cho model này.')}
+            </div>
+          )}
           {levels.map(l => (
             <button
               key={l.label}

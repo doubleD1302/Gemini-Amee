@@ -117,3 +117,22 @@ test('write_file and finish bodies after --- preserve literal SEARCH/REPLACE mar
   assert.equal(fin.calls[0].args.body,docBody);
   assert.equal(fin.calls[0].args.edits,undefined);
 });
+
+test('classifyBrokenReply detects canned refusals and echoed tool results without false positives on real prose',()=>{
+  const {classifyBrokenReply}=require('../desktop/agent-protocol.cjs');
+  // câu từ chối mặc định (tiếng Việt & tiếng Anh) gặp trong phiên 5 chặng
+  assert.equal(classifyBrokenReply('Tôi là một mô hình ngôn ngữ nên điều đó nằm ngoài mục đích của tôi.'),'canned_refusal');
+  assert.equal(classifyBrokenReply('Tôi chỉ là một mô hình ngôn ngữ, tôi chưa được lập trình để hỗ trợ việc đó.'),'canned_refusal');
+  assert.equal(classifyBrokenReply("I'm a language model and don't have the capacity to help with that."),'canned_refusal');
+  assert.equal(classifyBrokenReply("As an AI language model, that is outside of my capabilities."),'canned_refusal');
+  // chép lại nguyên văn tin nhắn kết quả tool / prompt của Amee
+  const toolEcho=formatToolResults([{tool:'read_file',status:'ok',label:'src/a.ts',output:'export const a = 1;'}]);
+  assert.equal(classifyBrokenReply(toolEcho),'echoed_prompt');
+  assert.equal(classifyBrokenReply('[TOOL RESULT 1/3] tool=read_file status=ok target=SPEC.md\n```text\nabc\n```'),'echoed_prompt');
+  const sent='Tin nhắn mới từ người dùng:\n' + 'Thực hiện toàn bộ yêu cầu trong specs/stage-3.md và chạy npm test cho tới khi qua hết không được bỏ sót chi tiết nào.';
+  assert.equal(classifyBrokenReply(sent,sent),'echoed_prompt');
+  // văn xuôi thật (hỏi người dùng hoặc phân tích dài) không bao giờ bị bắt nhầm
+  assert.equal(classifyBrokenReply('Bạn muốn mình dùng CSV dấu phẩy hay chấm phẩy cho bản xuất?'),'');
+  assert.equal(classifyBrokenReply('Mình đã xem qua cấu trúc dự án, có 2 hướng thiết kế cần bạn xác nhận trước khi sửa.'),'');
+  assert.equal(classifyBrokenReply('Tôi là một mô hình ngôn ngữ. '.repeat(40)),'','long analytical prose is not treated as a short canned refusal');
+});

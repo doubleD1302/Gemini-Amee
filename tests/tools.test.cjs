@@ -3,6 +3,7 @@ const {test, afterEach} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const {TOOLS} = require('../desktop/tools.cjs');
+const {TerminalManager} = require('../desktop/terminal.cjs');
 const {CheckpointStore} = require('../desktop/checkpoints.cjs');
 
 let cleanup=[];afterEach(()=>{for(const p of cleanup)fs.rmSync(p,{recursive:true,force:true});cleanup=[];});
@@ -33,6 +34,70 @@ test('read_file paginates long files',async()=>{
   const r=await run('read_file',ctx,{path:'src/long.ts'});
   assert.match(r.output,/dòng 1-400 \/ 1000/);assert.match(r.output,/start_line/);
   const r2=await run('read_file',ctx,{path:'src/long.ts',start_line:'401'});assert.match(r2.output,/dòng 401-800/);
+});
+
+test('file pages resume mid-line and read a requested range in a large UTF-8 file', async()=>{
+  const {root,ctx}=setup();
+  const rows=['ế'.repeat(70000),'','last marker'];
+  fs.writeFileSync(path.join(root,'big.txt'),rows.join('\r\n'));
+  const last=await run('read_file',ctx,{path:'big.txt',start_line:3});
+  assert.match(last.output,/dòng 3-3 \/ 3\n3 \| last marker/);
+  let start_line=1,start_column=1,merged='';
+  do {
+    const {output}=await run('read_file',ctx,{path:'big.txt',start_line,start_column});
+    merged+=(output.match(/\n1 \| (ế+)/)||['',''])[1];
+    const next=output.match(/start_line: (\d+), start_column: (\d+)/);
+    if(!next) {assert.match(output,/2 \| \n3 \| last marker/);break;}
+    assert.equal(Number(next[1]),1);
+    assert.equal(Number(next[2]),merged.length+1);
+    start_line=Number(next[1]);start_column=Number(next[2]);
+  } while(merged.length<70000);
+  assert.equal(merged,rows[0]);
+  fs.appendFileSync(path.join(root,'big.txt'),'\0');
+  await assert.rejects(run('read_file',ctx,{path:'big.txt',end_line:1}),/Binary/);
+});
+
+test('listing and grep can resume beyond the context index and scope directly to later folders',async()=>{
+  const {root,ctx}=setup();
+  fs.mkdirSync(path.join(root,'aa'));fs.mkdirSync(path.join(root,'zz'));
+  for(let i=0;i<2500;i++) fs.writeFileSync(path.join(root,'aa',i+'.ts'),'');
+  fs.writeFileSync(path.join(root,'zz','end.ts'),'needle\nneedle');
+  let list=await run('list_dir',ctx,{path:'aa'});
+  assert.match(list.output,/offset: 300/);
+  const nextList=await run('list_dir',ctx,{path:'aa',offset:300});
+  assert.match(nextList.output,/offset: 600/);
+  assert.match((await run('list_dir',ctx,{path:'zz'})).output,/end\.ts/);
+  const first=await run('grep',ctx,{pattern:'needle'});
+  assert.match(first.output,/cursor: 2500:0/);
+  const next=await run('grep',ctx,{pattern:'needle',cursor:'2500:0'});
+  assert.match(next.output,/zz\/end.ts:2/);
+  const scoped=await run('grep',ctx,{path:'zz',pattern:'needle',max:1});
+  assert.match(scoped.output,/cursor: 0:2/);
+  assert.match((await run('grep',ctx,{path:'zz',pattern:'needle',cursor:'0:2'})).output,/zz\/end.ts:2/);
+  fs.writeFileSync(path.join(root,'zz','large.ts'),'// filler\n'.repeat(22000)+'lateMarker');
+  assert.match((await run('grep',ctx,{path:'zz',pattern:'lateMarker'})).output,/large.ts:22001/);
+  fs.writeFileSync(path.join(root,'.gitignore'),'zz/\n');
+  assert.doesNotMatch((await run('grep',ctx,{path:'zz',pattern:'needle'})).output,/end\.ts/);
+});
+
+test('command exit, head and tail, and paged middle log match the real child',async()=>{
+  const {ctx}=setup();
+  ctx.terminal=new TerminalManager();
+  try {
+    const early=await run('process_start',ctx,{command:'node -e "process.exit(7)"',wait_sec:3});
+    assert.equal(early.ok,false);assert.equal(early.exitCode,7);
+    const result=await run('run_command',ctx,{command:`node -e "console.log('HEAD'+'x'.repeat(45000)+'MIDDLE'+'z'.repeat(45000)+'TAIL');process.exitCode=7"`});
+    assert.equal(result.exitCode,7);assert.match(result.output,/HEAD/);assert.match(result.output,/TAIL/);
+    assert.doesNotMatch(result.output,/MIDDLE/);
+    const id=result.output.match(/id: (cmd-[\da-f-]+)/)[1];
+    const middle=await run('process_logs',ctx,{id,since:45004,tail:100});
+    assert.match(middle.output,/since=45104\nMIDDLE/);
+    await assert.rejects(run('process_logs',{...ctx,root:path.dirname(ctx.root)},{id}),/Log không còn/);
+    const zero=await run('process_start',ctx,{command:'node -e "process.exit(0)"',wait_sec:3});
+    assert.equal(zero.ok,true);assert.equal(zero.exitCode,0);
+    const live=await run('process_start',ctx,{command:'node -e "setTimeout(()=>{},2000)"',wait_sec:0});
+    assert.equal(live.ok,true);assert.equal(live.exitCode,null);
+  } finally {ctx.terminal.dispose();}
 });
 test('list_dir and grep work and respect exclusions',async()=>{
   const {ctx}=setup();
@@ -108,5 +173,5 @@ test('run_command captures output/exit code, times out, and can be aborted',asyn
 });
 test('tool kinds: only reads auto-run; edits and commands require approval (only shell tools may opt into full-auto)',()=>{
   assert.deepEqual(Object.values(TOOLS).filter(t=>t.autoExec===true).map(t=>t.name).sort(),['process_send','process_start','run_command']);
-  assert.deepEqual(Object.fromEntries(Object.values(TOOLS).map(t=>[t.name,t.kind])),{read_file:'read',list_dir:'read',grep:'read',search_code:'read',write_file:'edit',edit_file:'edit',delete_file:'edit',run_command:'exec',process_start:'exec',process_logs:'read',process_send:'exec',process_stop:'read',preview_open:'exec',preview_screenshot:'exec',git_status:'read',git_diff:'read',git_commit:'exec',plan:'control',finish:'control',ask_user:'control'});
+  assert.deepEqual(Object.fromEntries(Object.values(TOOLS).map(t=>[t.name,t.kind])),{read_file:'read',list_dir:'read',grep:'read',search_code:'read',find_definition:'read',find_references:'read',write_file:'edit',edit_file:'edit',delete_file:'edit',run_command:'exec',process_start:'exec',process_logs:'read',process_send:'exec',process_stop:'read',preview_open:'exec',preview_screenshot:'exec',preview_logs:'read',git_status:'read',git_diff:'read',git_commit:'exec',plan:'control',finish:'control',ask_user:'control'});
 });

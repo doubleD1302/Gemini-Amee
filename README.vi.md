@@ -22,6 +22,8 @@ Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc ch�
 | **Agent** | Giao việc nhiều bước cho Gemini. Amee hiện kế hoạch và diff, tạo điểm hoàn tác và hỗ trợ tối đa ba phiên Agent song song. |
 | **CLI** | Chạy Codex CLI hoặc Antigravity CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. |
 
+Khi mở lại dự án, chọn **Tiếp tục phiên trước** để xem chặng đang làm và các chặng còn chờ. Worktree riêng giữ bản sửa qua lần đóng app. Trong CLI, dùng **Chạy chặng kế tiếp** để tiếp tục hàng đợi. Khi Agent hoàn thành chặng có sửa mã, thẻ kết quả liệt kê các lệnh kiểm tra đã đạt. Với JavaScript và TypeScript, Agent có thể tìm định nghĩa và các nơi sử dụng ký hiệu theo vị trí dòng, cột.
+
 Chọn **Tiếng Việt hoặc English** cho giao diện desktop chính và đặt ngôn ngữ Gemini trả lời riêng trong **Cài đặt → Ngôn ngữ**. Một số nhãn trong bảng Agent, Git, Terminal, CLI, Hướng dẫn và giao diện điện thoại vẫn dùng tiếng Việt.
 
 Vào **Cài đặt → Lối tắt** để gán lại phím hoặc bấm **Ctrl+/** để xem các phím đang dùng. Mặc định **Ctrl+K** tìm file, **Ctrl+N** mở chat mới và **Ctrl+Shift+A** chuyển giữa Chat và Agent.

@@ -16,7 +16,7 @@ test('content.js drives long-polling with a self-chaining loop, not setInterval(
   assert.match(loop, /outcome === 'stale'\) \{ await refreshWhenIdle\(\); return; \}/, 'a stale script (extension reloaded) stops instead of spinning');
   // tự F5 chỉ khi rảnh: không có job, Gemini không đang trả lời, ô nhập trống
   const refresh = src.slice(src.indexOf('async function refreshWhenIdle()'), src.indexOf('async function pollLoop()'));
-  assert.match(refresh, /!active && !busyGenerating\(\) && !typed/);
+  assert.match(refresh, /!active && !busyGenerating\(\) && !hasDraft\(\)/);
   assert.match(refresh, /location\.reload\(\)/);
 });
 

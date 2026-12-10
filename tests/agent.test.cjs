@@ -18,7 +18,7 @@ function setup(script, opts={}){
   const root=path.join(base,'proj');fs.mkdirSync(path.join(root,'src'),{recursive:true});
   fs.writeFileSync(path.join(root,'src','a.ts'),'export const a = 1;\n');
   const bridge=new Bridge();
-  const runner=new AgentRunner({bridge,workspace,tools,checkpoints:new CheckpointStore(path.join(base,'cp')),getRoot:()=>root,maxTurns:opts.maxTurns});
+  const runner=new AgentRunner({bridge,workspace,tools,checkpoints:new CheckpointStore(path.join(base,'cp')),getRoot:()=>root,maxTurns:opts.maxTurns,contextBudgetChars:opts.contextBudgetChars});
   const turns=[];let convCounter=0;
   bridge.on('job',pub=>{
     if(pub.status!=='queued'||pub.kind!=='agent')return;
@@ -120,9 +120,9 @@ test('a failing step halts later mutations in the same message but still runs re
   assert.match(p,/tool=edit_file status=error/);assert.match(p,/tool=write_file status=skipped/);assert.match(p,/tool=read_file status=ok/);
 });
 
-test('unknown tools, truncated blocks and paths outside the project never execute',async()=>{
+test('unknown tools and paths outside the project never execute',async()=>{
   const env=setup(async(t,i)=>{
-    if(i===0)return [call('tool: delete_everything\npath: .'),call('tool: read_file\npath: ../../etc/passwd'),`${F}gps-tool\ntool: write_file\npath: src/c.ts\n---\ncut off`].join('\n');
+    if(i===0)return [call('tool: delete_everything\npath: .'),call('tool: read_file\npath: ../../etc/passwd')].join('\n');
     return call('tool: finish\n---\nok');
   });
   env.runner.setPolicy({autoEdits:true});
@@ -130,8 +130,86 @@ test('unknown tools, truncated blocks and paths outside the project never execut
   assert(!fs.existsSync(path.join(env.root,'src','c.ts')));
   assert.match(env.turns[1].prompt,/Tool "delete_everything" không tồn tại/);
   assert.match(env.turns[1].prompt,/outside project/);
-  assert.match(env.turns[1].prompt,/bị cắt giữa chừng/);
 });
+
+test('a truncated second block holds the entire reply until Gemini resends it',async()=>{
+  const first=call('tool: write_file\npath: first.txt\n---\none');
+  const env=setup((t,i)=>{
+    if(i===0)return first+'\n'+F+'gps-tool\ntool: write_file\npath: second.txt\n---\ntwo';
+    if(i===1){
+      assert.match(t.prompt,/bị cắt giữa chừng/);
+      assert.equal(fs.existsSync(path.join(env.root,'first.txt')),false);
+      assert.equal(env.runner.listCheckpoints().length,0);
+      return first+'\n'+call('tool: write_file\npath: second.txt\n---\ntwo');
+    }
+    return call('tool: finish\n---\nok');
+  });
+  env.runner.setPolicy({autoEdits:true});
+  env.runner.start('write two files');
+  await until(env.runner,s=>s.status==='done');
+  assert.equal(env.file('first.txt'),'one\n');
+  assert.equal(env.file('second.txt'),'two\n');
+  assert.equal(env.runner.listCheckpoints().length,2);
+});
+
+for(const tool of ['write_file','delete_file','edit_file']){
+  test(tool+' requests a fresh approval when the preview becomes stale',async()=>{
+    const change=tool==='edit_file'?'\n<<<<<<< SEARCH\na = 1\n=======\na = 2\n>>>>>>> REPLACE':tool==='write_file'?'\n---\nreplacement':'';
+    const env=setup((t,i)=>i===0?call('tool: '+tool+'\npath: src/a.ts'+change):call('tool: finish\n---\nok'));
+    env.runner.start('update file');
+    const pending=(await until(env.runner,s=>s.pending.length===1)).pending[0];
+    const current='// editor saved\n'+env.file('src/a.ts');
+    fs.writeFileSync(path.join(env.root,'src/a.ts'),current);
+    await env.runner.approve(pending.id,'approve_all_edits');
+    const fresh=(await until(env.runner,s=>s.pending.length===1&&s.pending[0].id!==pending.id)).pending[0];
+    assert.equal(env.file('src/a.ts'),current);
+    assert.equal(env.runner.listCheckpoints().length,0);
+    assert.match(fresh.diff,/editor saved/);
+    await env.runner.approve(fresh.id,'approve');
+    await until(env.runner,s=>s.status==='done');
+    assert.equal(env.runner.listCheckpoints().length,1);
+  });
+}
+
+test('a file created while an external Vibe proposal waits gets its own preview',async()=>{
+  const env=setup(()=>null);
+  const p=await env.runner.proposeExternalWrite('new.txt','from Gemini');
+  fs.writeFileSync(path.join(env.root,'new.txt'),'from editor');
+  await env.runner.approve(p.id);
+  const [fresh]=env.runner.snapshot().pending;
+  assert.notEqual(fresh.id,p.id);
+  assert.match(fresh.diff,/-from editor/);
+  assert.equal(env.file('new.txt'),'from editor');
+  await env.runner.approve(fresh.id);
+  assert.equal(env.file('new.txt'),'from Gemini');
+});
+
+test('oversized answers request smaller turns, execute only the corrected answer',async()=>{
+  const env=setup((t,i)=>i===0?{status:'error',code:'response_too_long',answer:'too long'}:
+    i===1?call('tool: write_file\npath: small.txt\n---\nok'):call('tool: finish\n---\ndone'));
+  env.runner.setPolicy({autoEdits:true});
+  env.runner.start('update');
+  await until(env.runner,s=>s.status==='done');
+  assert.match(env.turns[1].prompt,/chia công việc/);
+  assert.equal(env.turns[1].newChat,false);
+  assert.equal(env.file('small.txt'),'ok\n');
+  assert.equal(env.runner.listCheckpoints().length,1);
+});
+
+for (const failure of ['truncated','oversized']) {
+  test(failure+' stops after two unsuccessful correction attempts without writing',async()=>{
+    const prefix=call('tool: write_file\npath: first.txt\n---\none');
+    const env=setup(()=>failure==='oversized'
+      ? {status:'error',code:'response_too_long',answer:'Response exceeded the limit'}
+      : prefix+'\n'+F+'gps-tool\ntool: edit_file');
+    env.runner.setPolicy({autoEdits:true});
+    env.runner.start('write file');
+    await until(env.runner,s=>s.status==='error');
+    assert.equal(env.turns.length,3);
+    assert.equal(fs.existsSync(path.join(env.root,'first.txt')),false);
+    assert.equal(env.runner.listCheckpoints().length,0);
+  });
+}
 
 test('cancel while waiting for approval rejects pending actions and stops cleanly',async()=>{
   const env=setup(async()=>call('tool: write_file\npath: src/n.ts\n---\nx'));
@@ -332,4 +410,93 @@ test('REGRESSION: an answer identical to the previous one (stale capture) is nev
   assert.equal(err.status, 'error');
   assert.equal(env2.runner.listCheckpoints().length, 1);
   assert(err.steps.some(s => s.type === 'error' && /dừng để tránh chạy lặp/.test(s.text)));
+});
+
+test('REGRESSION: canned refusal and echoed tool results auto-nudge, rotate to a fresh chat on second failure, and preserve ledger notes', async () => {
+  // 1) Câu từ chối mặc định lặp 2 lần trong chat đang chạy: lần 1 nhắc tại chỗ, lần 2 tự mở chat mới kèm bản tóm tắt + kết quả tool gốc
+  const refusal = 'Tôi là một mô hình ngôn ngữ nên điều đó nằm ngoài mục đích của tôi.';
+  const env1 = setup(async (t, i) => {
+    if (i === 0) return `Kế hoạch ban đầu rất quan trọng.\n${call('tool: read_file\npath: src/a.ts')}`;
+    if (i === 1) return refusal;
+    if (i === 2) return refusal;   // lặp đúng câu từ chối cũ: phải sang brokenRetries=2 (mở chat mới), không bị kẹt ở duplicateRetries
+    return call('tool: finish\n---\nHoàn tất sau khi tự phục hồi.');
+  });
+  env1.runner.start('Sửa dự án');
+  const done1 = await until(env1.runner, s => s.status === 'done' || s.status === 'waiting_user' || s.status === 'error');
+  assert.equal(done1.status, 'done');
+  assert.equal(env1.turns.length, 4);
+  assert.equal(env1.turns[2].newChat, false, 'first broken reply nudges in the same chat');
+  assert.match(env1.turns[2].prompt, /phiên hỗ trợ lập trình cục bộ hợp lệ/);
+  assert.equal(env1.turns[3].newChat, true, 'second consecutive broken reply rotates to a fresh chat with recap');
+  assert.match(env1.turns[3].prompt, /TIẾN ĐỘ ĐÃ LÀM/);
+  assert.match(env1.turns[3].prompt, /\[TOOL RESULT 1\/1\] tool=read_file/, 'recap keeps the original tool result payload');
+  assert.match(env1.turns[3].prompt, /Kế hoạch ban đầu rất quan trọng/, 'broken refusal did not overwrite ledger.lastNote');
+
+  // 2) Chép lại nguyên văn kết quả tool: tự nhắc một lần rồi chạy tiếp
+  const env2 = setup(async (t, i) => {
+    if (i === 0) return call('tool: read_file\npath: src/a.ts');
+    if (i === 1) return t.prompt;   // chép lại nguyên văn tin nhắn kết quả tool của Amee
+    return call('tool: finish\n---\nXong.');
+  });
+  env2.runner.start('Đọc và hoàn tất');
+  const done2 = await until(env2.runner, s => s.status === 'done' || s.status === 'waiting_user');
+  assert.equal(done2.status, 'done');
+  assert.equal(env2.turns.length, 3);
+  assert.match(env2.turns[2].prompt, /chỉ chép lại dữ liệu/);
+
+  // 3) Trả lời hỏng liên tục ≥3 lần → dừng chờ người dùng (không lặp vô hạn)
+  const env3 = setup(async () => refusal);
+  env3.runner.start('Luôn từ chối');
+  const stopped = await until(env3.runner, s => s.status === 'waiting_user');
+  assert.equal(stopped.status, 'waiting_user');
+  assert.equal(env3.turns.length, 3);
+});
+
+test('REGRESSION: empty_response near the configured context budget rotates directly to a fresh chat with recap', async () => {
+  const longProse = 'Phân tích chi tiết. '.repeat(2600);
+  const env = setup(async (t, i) => {
+    if (i === 0) return `${longProse}\n${call('tool: read_file\npath: src/a.ts')}`;
+    if (i === 1) return { answer: 'Gemini trả về câu trả lời trống', status: 'error', code: 'empty_response' };
+    return call('tool: finish\n---\nĐã xong trên chat mới.');
+  }, { contextBudgetChars: 60000 });
+  env.runner.start('Xử lý hội thoại dài');
+  const done = await until(env.runner, s => s.status === 'done' || s.status === 'error');
+  assert.equal(done.status, 'done');
+  assert.equal(env.turns.length, 3);
+  assert.equal(env.turns[2].newChat, true, 'rotates instead of resending into a chat already near budget');
+  assert.match(env.turns[2].prompt, /TIẾN ĐỘ ĐÃ LÀM/);
+});
+
+test('late process_start from a cancelled run cannot send a turn or finish the next run', {timeout: 20000}, async t => {
+  const { TerminalManager } = require('../desktop/terminal.cjs');
+  const command = 'node -e "process.stdin.once(\'data\', () => { console.log(\'old-output\'); process.exit(0); })"';
+  const env = setup((_info, index) => index === 0
+    ? call('tool: process_start\nwait_sec: 12\ncommand: ' + command) + '\n' + call('tool: write_file\npath: old.txt\n---\nold')
+    : null);
+  const terminal = new TerminalManager();
+  env.runner.terminal = terminal;
+  t.after(() => { env.runner.dispose(); terminal.dispose(); });
+  const started = Promise.withResolvers(), finished = Promise.withResolvers();
+  const wait = terminal.waitForOutput.bind(terminal);
+  terminal.waitForOutput = async (id, ms) => {
+    started.resolve(id);
+    try { return await wait(id, ms); } finally { finished.resolve(); }
+  };
+  env.runner.start('A');
+  const approval = await until(env.runner, s => s.pending.length > 0);
+  await env.runner.approve(approval.pending[0].id, 'approve');
+  const processId = await started.promise;
+  env.runner.cancel();
+  env.runner.reset();
+  const b = env.runner.start('B');
+  terminal.send(processId, 'finish');
+  await finished.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(env.runner.snapshot().jobId, b.jobId);
+  assert.equal(env.turns.length, 2);
+  assert.equal(env.runner._running, true);
+  assert.equal(fs.existsSync(path.join(env.root, 'old.txt')), false);
+  assert.doesNotMatch(JSON.stringify(env.runner.snapshot().steps), /old-output|old\.txt/);
+  env.bridge.setJob(env.bridge.getJob(b.jobId), {status:'final', answer:call('tool: finish\n---\nB complete')});
+  await until(env.runner, s => s.status === 'done');
 });

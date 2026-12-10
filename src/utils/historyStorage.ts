@@ -2,6 +2,7 @@ import type { ChatMessage, ChatSession } from '../types';
 
 const STORAGE_KEY_SESSIONS = 'gps_chat_sessions_v1';
 const STORAGE_KEY_ACTIVE_ID = 'gps_active_session_id_v1';
+let savedChats = new Map<string, ChatSession>();
 
 const IN_FLIGHT_STATUSES = new Set(['queued', 'dispatched', 'sent', 'streaming']);
 const TERMINAL_STATUSES = new Set(['final', 'error', 'cancelled', 'manual']);
@@ -73,12 +74,26 @@ export function sanitizeSessions(rawList: unknown): ChatSession[] {
 }
 
 export function loadChatSessions(): ChatSession[] {
+  const disk = typeof window !== 'undefined' ? window.studio?.chatHistory : undefined;
+  if (disk) {
+    const result = disk.load();
+    if (result.error) throw new Error(result.error);
+    if (result.data != null) {
+      if (!Array.isArray(result.data)) throw new Error('Lịch sử chat không hợp lệ.');
+      const sessions = sanitizeSessions(result.data);
+      savedChats = new Map(sessions.map(chat => [chat.id, chat]));
+      return sessions;
+    }
+  }
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SESSIONS);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return sanitizeSessions(parsed);
+    const sessions = sanitizeSessions(parsed);
+    if (disk && sessions.length) saveChatSessions(sessions);
+    return sessions;
   } catch (err) {
+    if (disk) throw err;
     console.error('Failed to load chat history from localStorage', err);
     return [];
   }
@@ -114,6 +129,14 @@ export function pruneSessionsForStorage(sessions: ChatSession[], maxChars: numbe
 }
 
 export function saveChatSessions(sessions: ChatSession[]): void {
+  const disk = typeof window !== 'undefined' ? window.studio?.chatHistory : undefined;
+  if (disk) {
+    const changed = sessions.filter(chat => savedChats.get(chat.id) !== chat);
+    const result = disk.save(sessions.map(chat => chat.id), changed);
+    if (result.error) throw new Error(result.error);
+    savedChats = new Map(sessions.map(chat => [chat.id, chat]));
+    return;
+  }
   // Hết quota thì thu nhỏ ngưỡng dần (giữ phiên mới nhất) thay vì mất toàn bộ lịch sử.
   let budget = MAX_STORED_CHARS;
   let lastErr: unknown = null;

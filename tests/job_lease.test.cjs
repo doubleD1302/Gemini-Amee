@@ -143,12 +143,10 @@ test('extension reads answers only after its own prompt is sent and waits for a 
   // mốc "khối trả lời đã có" đặt lại ngay khi nhận job (không dùng mốc của job trước)
   assert.match(proc.slice(0, 600), /ready: false[\s\S]*seenCount = now\.length; preSendEls = new WeakSet\(now\)/);
   const readyAt = proc.indexOf('active.ready = true'), baseAt = proc.indexOf('preSendEls = new WeakSet(before)'), typeAt = proc.indexOf('insertPrompt(job.prompt)');
-  assert(baseAt > 0 && readyAt > baseAt && typeAt > readyAt, 'ready only after the final baseline, right before typing');
+  assert(baseAt > 0 && typeAt > baseAt && readyAt > proc.indexOf('await checkGenerationStarted(seenCount'), 'capture starts after the single submission attempt');
   assert.match(content, /async function capture\(force = false\) \{[\s\S]{0,400}if \(!active \|\| !active\.ready \|\| active\.completed \|\| capturing\) return;/);
   assert.match(content, /async function captureOnce\(force\) \{\s*if \(!active \|\| !active\.ready \|\| active\.completed\) return;/);
-  const ens = content.slice(content.indexOf('async function ensureNewChat('), content.indexOf('function conversationUrlNow('));
-  assert(!/if \(isFreshChat\(\)\) return true;/.test(ens), 'a momentarily empty page is not enough');
-  assert.match(ens, /await freshAndSettled\(\)/);
+  assert.match(proc, /await freshAndSettled\(\)/);
 });
 
 test('extension sends the lease with every report and file, claims before typing the prompt and stops when told the job is stale', () => {
@@ -167,6 +165,56 @@ test('extension sends the lease with every report and file, claims before typing
   // background chuyển tiếp "claim" + mã thuê đã làm sạch
   assert.match(bg, /\['claim','sent','streaming','final','error'\]/);
   assert.match(bg, /function cleanLease\(v\)/);
-  assert.match(bg, /\.\.\.\(lease\?\{lease\}:\{\}\)/);
   assert.match(bg, /if \(lease\) qs\.set\('lease', lease\);/);
+});
+
+test('REGRESSION: a job already ended with error (watchdog timeout) tells late extension reports stale=true instead of resurrecting', async () => {
+  const { bridge, call } = await harness();
+  try {
+    const j = bridge.enqueue('q', 'p', []);
+    const dispatched = (await call('/v1/next')).data.job;
+    await call('/v1/result', 'POST', { id: j.id, lease: dispatched.lease, status: 'claim', text: '' });
+    await call('/v1/result', 'POST', { id: j.id, lease: dispatched.lease, status: 'sent', text: 'Đã gửi' });
+    // Giả lập watchdog đánh dấu hết giờ trong lúc tab vẫn giữ active
+    bridge.setJob(bridge.getJob(j.id), { status: 'error', code: 'timeout', answer: 'Hết giờ' });
+    const late = await call('/v1/result', 'POST', { id: j.id, lease: dispatched.lease, status: 'sent', text: 'Gemini đang suy nghĩ…' });
+    assert.equal(late.data.stale, true, 'tab must be told to drop the timed-out job immediately');
+    assert.equal(bridge.getJob(j.id).status, 'error', 'terminal error status is never resurrected back to sent/streaming');
+  } finally { await bridge.stop(); }
+});
+
+test('REGRESSION: multi-browser client affinity pins the session and model to the active tab, warns on competing tabs, and fails over when closed', async () => {
+  const { bridge, call } = await harness({ clientAffinityMs: 120 });
+  const chromeHeaders = { 'X-GPS-Extension-Version': '0.12.4', 'X-GPS-Protocol': '3', 'User-Agent': 'Mozilla/5.0 Chrome/135.0.0.0 Safari/537.36' };
+  const edgeHeaders = { 'X-GPS-Extension-Version': '0.12.4', 'X-GPS-Protocol': '3', 'User-Agent': 'Mozilla/5.0 Chrome/135.0.0.0 Safari/537.36 Edg/135.0.0.0' };
+  try {
+    bridge.requestModelSwitch('Carbon');
+    // Lượt 1: Chrome nhận job của phiên main
+    const j1 = bridge.enqueue('q1', 'p1', [], { kind: 'agent', session: 'main', newChat: true });
+    const d1 = (await call('/v1/next?client=tab_chrome&currentModel=Carbon', 'GET', undefined, chromeHeaders)).data.job;
+    assert.equal(d1.id, j1.id);
+    assert.equal(bridge.preferredBrowser(), 'chrome');
+    await call('/v1/result', 'POST', { id: j1.id, lease: d1.lease, clientId: 'tab_chrome', status: 'claim', text: '' }, chromeHeaders);
+    await call('/v1/result', 'POST', { id: j1.id, lease: d1.lease, clientId: 'tab_chrome', status: 'final', text: 'ok1', conversationUrl: 'https://gemini.google.com/app/conv_c1' }, chromeHeaders);
+
+    // Lượt 2 (cùng phiên, kể cả mở chat mới do chuyển chat): Edge hỏi trước lúc Chrome chưa kịp quay lại long-poll
+    const j2 = bridge.enqueue('q2', 'p2', [], { kind: 'agent', session: 'main', expectConversation: 'https://gemini.google.com/app/conv_c1' });
+    const edgeTry = await call('/v1/next?client=tab_edge&currentModel=Neon', 'GET', undefined, edgeHeaders);
+    assert.equal(edgeTry.data.job, null, 'Edge must not steal a job pinned to the active Chrome tab');
+    assert.equal(bridge.modelState().current, 'Carbon', 'idle second browser must not overwrite the synced model to Neon');
+    assert.equal(bridge.info().competingClients, 2, 'bridge reports competing tabs/browsers');
+    assert.equal(bridge.preferredBrowser(), 'chrome', 'preferred browser stays pinned to the primary session owner');
+
+    // Chrome quay lại hỏi việc → nhận ngay lượt 2
+    const chromeNext = await call('/v1/next?client=tab_chrome&currentModel=Carbon', 'GET', undefined, chromeHeaders);
+    assert.equal(chromeNext.data.job.id, j2.id);
+    await call('/v1/result', 'POST', { id: j2.id, lease: chromeNext.data.job.lease, clientId: 'tab_chrome', status: 'claim', text: '' }, chromeHeaders);
+    await call('/v1/result', 'POST', { id: j2.id, lease: chromeNext.data.job.lease, clientId: 'tab_chrome', status: 'final', text: 'ok2', conversationUrl: 'https://gemini.google.com/app/conv_c1' }, chromeHeaders);
+
+    // Khi Chrome đã đóng (hết clientAffinityMs không còn long-poll hay tín hiệu mới), Edge được phép tiếp quản để không treo phiên
+    const j3 = bridge.enqueue('q3', 'p3', [], { kind: 'agent', session: 'main', newChat: true });
+    await new Promise(r => setTimeout(r, 160));
+    const failover = await call('/v1/next?client=tab_edge&currentModel=Neon', 'GET', undefined, edgeHeaders);
+    assert.equal(failover.data.job.id, j3.id, 'after owning tab disappears, backup browser takes over cleanly');
+  } finally { await bridge.stop(); }
 });

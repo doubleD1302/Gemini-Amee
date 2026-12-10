@@ -1,6 +1,6 @@
 {
   "name": "gemini-project-studio",
-  "version": "0.3.0",
+  "version": "0.4.9",
   "private": true,
   "license": "MIT",
   "description": "Antigravity-style local coding agent desktop app driven by Gemini Web through an opt-in Chrome extension.",
@@ -10,10 +10,12 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=4 tests/*.test.cjs",
+    "test:bridge": "node --test tests/browser/bridge.cjs tests/browser/pairing.cjs",
     "start": "electron .",
     "package:win": "npm run build && electron-builder --win"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/mdast": "^4.0.4",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
@@ -56,15 +58,27 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "Gemini Project Studio",
-      "artifactName": "${productName} Setup ${version}.${ext}"
+      "createDesktopShortcut": false,
+      "createStartMenuShortcut": false,
+      "shortcutName": "Amee",
+      "artifactName": "${productName} Setup ${version}.${ext}",
+      "uninstallDisplayName": "Amee",
+      "language": "1066",
+      "runAfterFinish": true,
+      "include": "build/installer.nsh"
     },
     "extraMetadata": {
       "main": "desktop/main.cjs"
     },
     "extraResources": [
+      {
+        "from": "node_modules/typescript/lib/typescript.js",
+        "to": "compiler/typescript.js"
+      },
+      {
+        "from": "node_modules/typescript/LICENSE.txt",
+        "to": "compiler/LICENSE.txt"
+      },
       {
         "from": "extension",
         "to": "extension"

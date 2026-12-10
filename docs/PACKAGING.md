@@ -7,6 +7,7 @@ npm run package:win        # vite build + electron-builder --win → release/
 ```
 Kết quả trong `release/` (đã nằm trong `.gitignore`):
 - `Gemini Project Studio Setup <version>.exe` — bộ cài NSIS (tên lấy từ `package.json`; `cap-nhat-extension.bat` cũng đọc phiên bản từ đó).
+  Bộ cài có các trang: chọn thư mục cài → **Lối tắt** (ô chọn "Tạo lối tắt trên màn hình Desktop" / "Tạo lối tắt trong menu Start", mặc định chọn cả hai) → cài → chạy Amee. Trang lối tắt nằm ở `build/installer.nsh` (lưu UTF-8 có BOM; các hàm trang phải ở trong macro `customPageAfterChangeDir` vì file được nạp trước MUI2). electron-builder không tự tạo lối tắt (`createDesktopShortcut`/`createStartMenuShortcut` = false); lối tắt do script tạo, gắn AppUserModelID (`${APP_ID}`) để thông báo Windows hiện đúng tên, và chỉ bị xoá khi gỡ cài thật (không xoá khi cập nhật). Cài im lặng `/S` bỏ qua trang và tạo cả hai. Giao diện bộ cài tiếng Việt (`language: 1066`).
 - `Gemini Project Studio <version> Portable.exe` — bản chạy thẳng.
 - `release/win-unpacked/` — dùng để kiểm tra nhanh nội dung đóng gói.
 
@@ -30,6 +31,6 @@ Kiểm tra sau khi ký: `Get-AuthenticodeSignature "release\Gemini Project Studi
 
 ## Danh sách kiểm tra phát hành
 1. `npm test` xanh, `npx tsc --noEmit` exit 0, `npx vite build` OK.
-2. Tăng `version` trong `package.json` **và** `VERSION` trong `desktop/bridge.cjs` (có test bắt lệch); nếu đổi hợp đồng Studio ↔ extension thì tăng `PROTOCOL` (bridge) và `GPS_PROTOCOL` (extension/background.js) cùng lúc, và tăng `version` trong `extension/manifest.json`.
+2. Tăng phiên bản trong `package.json` và lockfile. Bridge đọc phiên bản trực tiếp từ package. Khi đổi giao thức, cập nhật `PROTOCOL`, `GPS_PROTOCOL` và phiên bản extension.
 3. `npm run package:win`; mở `release/win-unpacked/Gemini Project Studio.exe` kiểm tra thủ công (giao diện Electron thật chưa được chạy trong CI).
 4. Ký (nếu có chứng chỉ), tạo release trên GitHub, đính kèm bộ cài, ghi chú thay đổi.

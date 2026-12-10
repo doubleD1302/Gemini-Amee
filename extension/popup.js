@@ -24,25 +24,34 @@ function updateStatus(text, type = 'normal') {
   }
 }
 
-async function checkConnection() {
+let statusAttempt = 0;
+async function checkConnection(message = { type: 'GPS_PING' }) {
+  const attempt = ++statusAttempt;
+  const previousText = input.value;
   if (!status.textContent.includes('Cho phép')) updateStatus('Đang kiểm tra kết nối với ứng dụng Amee...');
   try {
-    const result = await chrome.runtime.sendMessage({ type: 'GPS_PING' });
+    const result = await chrome.runtime.sendMessage(message);
+    if (attempt !== statusAttempt) return;
     if (result?.error) throw new Error(result.error);
-    const d = result?.data || {};
+    const d = result?.data;
+    if (d?.ok !== true || d.app !== 'Amee' || !Number.isInteger(d.protocol)) throw new Error('Amee chưa xác nhận kết nối.');
+    const stored = await chrome.storage.local.get('pairing');
+    if (attempt !== statusAttempt) return;
+    if (stored.pairing && input.value === previousText) input.value = JSON.stringify(stored.pairing, null, 2);
     if (d.protocol && d.extensionProtocol && d.protocol > d.extensionProtocol) {
       updateStatus('Đã kết nối nhưng extension (v' + d.extensionVersion + ') CŨ hơn Amee (v' + d.version + '). Chạy cap-nhat-extension.bat hoặc chép lại thư mục extension, rồi bấm Reload ở chrome://extensions.', 'error');
     } else if (d.protocol && d.extensionProtocol && d.protocol < d.extensionProtocol) {
       updateStatus('Đã kết nối nhưng Amee (v' + d.version + ') CŨ hơn extension (v' + d.extensionVersion + '). Hãy cập nhật ứng dụng Amee.', 'error');
     } else {
-      updateStatus('✓ Đã kết nối với Amee' + (d.version ? ' v' + d.version : '') + '! Giữ tab Gemini Web mở để bắt đầu hỏi.', 'success');
+      updateStatus('Đã ghép nối với Amee' + (d.version ? ' v' + d.version : '') + '. ' + (d.tabConnected ? 'Tab Gemini đang kết nối.' : 'Mở tab Gemini Web để nhận yêu cầu.'), 'success');
     }
   } catch (err) {
-    updateStatus('Chưa kết nối: ' + String(err.message || err), 'error');
+    if (attempt === statusAttempt) updateStatus('Chưa kết nối: ' + String(err.message || err), 'error');
   }
 }
 
 async function savePairing(text) {
+  ++statusAttempt;
   try {
     const cleanText = (text || '').trim();
     if (!cleanText) throw new Error('Vui lòng dán mã kết nối từ Amee.');
@@ -64,8 +73,7 @@ async function savePairing(text) {
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !/^\d+$/.test(url.port) || !(/^[0-9a-f]{64}$/i.test(pairing.token))) {
       throw new Error('URL hoặc mã xác thực (token) không hợp lệ');
     }
-    await chrome.storage.local.set({ pairing: { url: url.origin, token: pairing.token } });
-    await checkConnection();
+    await checkConnection({ type: 'GPS_SAVE_PAIRING', pairing: { url: url.origin, token: pairing.token } });
   } catch (err) {
     updateStatus('Lỗi định dạng: ' + String(err.message || err), 'error');
   }
@@ -73,13 +81,10 @@ async function savePairing(text) {
 
 // Load saved pairing. Chưa có mã thì kiểm tra kết nối luôn: background tự xin ghép nối với Amee.
 chrome.storage.local.get('pairing').then(async data => {
+  if (statusAttempt || input.value) return;
   if (data.pairing) input.value = JSON.stringify(data.pairing, null, 2);
   else updateStatus('Đang tự ghép nối với Amee… Nếu Amee hiện hộp thoại "Ghép nối extension", hãy bấm Cho phép.');
   await checkConnection();
-  if (!data.pairing) {
-    const after = await chrome.storage.local.get('pairing');
-    if (after.pairing) input.value = JSON.stringify(after.pairing, null, 2);
-  }
 });
 
 // Event Listeners

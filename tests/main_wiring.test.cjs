@@ -14,17 +14,18 @@ fs.writeFileSync(path.join(project, 'src', 'app.ts'), 'export const answer = 42;
 const handlers = new Map(), appEvents = new Map(), sent = [];
 let readyResolve;
 let menuRemoved = false;
+let windowMaximized = false;
 let chosenFolders = [project];
 const electronStub = {
   app: { whenReady: () => new Promise(r => { readyResolve = r; }), getPath: () => userData, on: (evt, fn) => appEvents.set(evt, fn), quit() {}, isPackaged: false },
   BrowserWindow: class {
     constructor() { this.webContents = { send: (ch, payload) => sent.push({ ch, payload }), setWindowOpenHandler() {}, on() {} }; }
     removeMenu() { menuRemoved = true; }
-    once() {} loadFile() {} loadURL() {} show() {} isDestroyed() { return false; } isFocused() { return true; } flashFrame() {}
+    once(evt, fn) { if (evt === 'ready-to-show') fn(); } maximize() { windowMaximized = true; } loadFile() {} loadURL() {} show() {} isDestroyed() { return false; } isFocused() { return true; } flashFrame() {}
     static getAllWindows() { return [{}]; }
   },
   dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: chosenFolders }), showMessageBox: async () => ({ response: global.__commitChoice === undefined ? 0 : global.__commitChoice }) },
-  ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
+  ipcMain: { handle: (ch, fn) => handlers.set(ch, fn), on: (ch, fn) => handlers.set(ch, fn) },
   shell: { openExternal(url) { (global.__openedUrls = global.__openedUrls || []).push(url); }, openPath(p) { (global.__openedPaths = global.__openedPaths || []).push(p); return ''; }, showItemInFolder() {} },
   clipboard: { writeText() {}, readText: () => '' }
 };
@@ -70,6 +71,7 @@ const jobUpdates = id => sent.filter(s => s.ch === 'studio:job' && s.payload.id 
 test('boots, registers every IPC channel, persists token/port for stable pairing', async () => {
   await boot();
   assert.equal(menuRemoved, process.platform !== 'darwin');
+  assert.equal(windowMaximized, true, 'the main window always opens maximized');
   for (const ch of ['studio:init', 'studio:choose-folder', 'studio:read-file', 'studio:write-file', 'studio:search', 'studio:prepare', 'studio:send', 'studio:import-reply', 'agent:state', 'agent:start', 'agent:reply', 'agent:retry', 'agent:rotate-next', 'agent:previous', 'agent:open-in-editor', 'agent:resume', 'agent:discard-previous', 'settings:get', 'settings:set', 'settings:reset', 'settings:pick-dir', 'app:check-update', 'app:open-release', 'preview:status', 'preview:open', 'preview:close', 'preview:capture-attach', 'term:list', 'term:start', 'term:read', 'term:send', 'term:stop', 'term:stop-all', 'git:status', 'git:diff', 'git:commit', 'rules:get', 'rules:save', 'rules:save-skill', 'rules:delete-skill', 'rules:trust', 'rules:revoke', 'agent:sessions', 'agent:new-session', 'agent:close-session', 'agent:attach', 'agent:detach', 'agent:cancel', 'agent:approve', 'agent:set-policy', 'agent:job-prompt', 'agent:checkpoints', 'agent:undo']) assert(handlers.has(ch), ch);
   assert.match(bridgeInfo.token, /^[0-9a-f]{64}$/);
   const saved = JSON.parse(fs.readFileSync(path.join(userData, 'bridge-state.json'), 'utf8'));
@@ -571,4 +573,32 @@ test('extension auto-pairing asks with a native dialog; "Từ chối" grants not
     assert.equal(web.status, 403);
     assert.equal(shown.length, 2, 'web origins never reach the dialog');
   } finally { electronStub.dialog.showMessageBox = async () => ({ response: 0 }); }
+});
+
+test('switching projects restores a worktree with unpublished edits and its own queued stages', async () => {
+  const fixture = path.join(userData, 'worktree-fixture');
+  fs.mkdirSync(fixture);
+  const git = (...args) => require('node:child_process').execFileSync('git', args, { cwd: fixture, stdio: 'pipe' });
+  git('init', '-q');
+  fs.writeFileSync(path.join(fixture, 'one.txt'), 'initial');
+  git('add', 'one.txt');
+  git('-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-qm', 'base');
+  chosenFolders = [fixture];
+  await invoke('studio:choose-folder');
+  const slot = await invoke('agent:new-session', { worktree: true });
+  const state = await invoke('agent:state', slot);
+  const file = path.join(state.worktree.path, 'one.txt');
+  fs.writeFileSync(file, 'in progress');
+  await invoke('agent:queue', 'Check pending edits', {}, slot);
+  chosenFolders = [project];
+  await invoke('studio:choose-folder');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'in progress');
+  chosenFolders = [fixture];
+  await invoke('studio:choose-folder');
+  assert.equal((await invoke('agent:state', slot)).worktree.path, state.worktree.path);
+  assert.equal((await invoke('agent:previous', slot)).queued, 1);
+  const changes = await invoke('agent:worktree-diff', slot);
+  assert.deepEqual(changes.files.map(f => f.path), ['one.txt']);
+  assert.equal(fs.readFileSync(path.join(fixture, 'one.txt'), 'utf8'), 'initial');
+  chosenFolders = [project];
 });

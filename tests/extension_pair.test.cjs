@@ -23,13 +23,79 @@ function load(fetchImpl, initial = {}) {
   const fetch = async (url, opts = {}) => { calls.push({ url, method: opts.method || 'GET', headers: opts.headers || {} }); return fetchImpl(url, opts, calls.length); };
   const ctx = vm.createContext({ chrome, fetch, setTimeout, AbortSignal, URL, URLSearchParams, Promise, Date, JSON, Error, String, Number, Math, console });
   vm.runInContext(SRC, ctx);
-  const ask = message => new Promise(resolve => {
-    const keep = listener(message, { url: 'https://gemini.google.com/app' }, resolve);
+  const ask = (message, sender = { url: 'https://gemini.google.com/app' }) => new Promise(resolve => {
+    const keep = listener(message, sender, resolve);
     assert.equal(keep, true);
   });
   return { ask, store, calls, state };
 }
 const reply = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const popup = { url: 'chrome-extension://ipcdnecoegpjbalklnbpgfjfapnngdfm/popup.html' };
+const health = () => reply(200, { ok: true, app: 'Amee', protocol: 4 });
+
+test('custom port: delayed 401 uses the new grant without a second pairing dialog', async () => {
+  const base = 'http://127.0.0.1:51234';
+  const delayed = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let oldRequests = 0;
+  const { ask, store, calls } = load((url, opts) => {
+    assert.ok(url.startsWith(base + '/'));
+    if (url.endsWith('/pair')) return reply(200, {url:base,token:TOKEN2});
+    if (opts.headers.Authorization === 'Bearer ' + TOKEN2) return health();
+    if (++oldRequests === 1) { started.resolve(); return delayed.promise; }
+    return reply(401, {});
+  }, {pairing:{url:base,token:TOKEN}});
+  const late = ask({type:'GPS_PING'});
+  await started.promise;
+  assert.equal((await ask({type:'GPS_PING'})).data.ok, true);
+  delayed.resolve(reply(401, {}));
+  assert.equal((await late).data.ok, true);
+  assert.equal(calls.filter(call => call.url.endsWith('/pair')).length, 1);
+  assert.equal(store.pairing.token, TOKEN2);
+});
+
+test('manual validation preserves a working pair and wins over earlier pending auto-pair', async () => {
+  const initial = 'http://127.0.0.1:47821', chosen = 'http://127.0.0.1:51234';
+  const started = Promise.withResolvers(), grant = Promise.withResolvers();
+  const { ask, store, calls } = load((url, opts) => {
+    if (url.endsWith('/pair')) { started.resolve(); return grant.promise; }
+    if (url.startsWith(chosen) && opts.headers.Authorization === 'Bearer ' + TOKEN2) return health();
+    return reply(401, {});
+  }, {pairing:{url:initial,token:TOKEN}});
+  const pending = ask({type:'GPS_PING'});
+  await started.promise;
+  const save = token => ask({type:'GPS_SAVE_PAIRING',pairing:{url:chosen,token}}, popup);
+  assert.match((await save(TOKEN)).error, /hết hiệu lực/);
+  assert.equal(store.pairing.url, initial);
+  assert.equal((await save(TOKEN2)).data.ok, true);
+  grant.resolve(reply(200, {url:initial,token:TOKEN2}));
+  assert.match((await pending).error,/Đã đổi kết nối/);
+  assert.equal(store.pairing.url, chosen);
+  assert.equal(calls.filter(call => call.url.startsWith(chosen)).length, 2);
+});
+
+test('relay accepts a complete final at the limit and reports overflow without its executable prefix',async()=>{
+  const sent=[];
+  const {ask}=load((url,opts)=>{sent.push(JSON.parse(opts.body));return reply(200,{ok:true});},
+    {pairing:{url:'http://127.0.0.1:47821',token:TOKEN}});
+  const text='x'.repeat(180000);
+  for(const [status,body] of [['streaming',text+'tail'],['final',text],['final',text+'tail']]){
+    await ask({type:'GPS_REPORT',id:'fixture',status,text:body,lease:'aabbccdd',clientId:'tab_fixture',
+      thoughts:['thinking'],suggestions:{title:'Next',items:['Continue']}});
+  }
+  assert.deepEqual(sent.map(r=>r.status),['streaming','final','error']);
+  for(const report of sent){
+    assert.equal(report.lease,'aabbccdd');
+    assert.equal(report.clientId,'tab_fixture');
+    assert.deepEqual(report.thoughts,['thinking']);
+    assert.deepEqual(report.suggestions,{title:'Next',items:['Continue']});
+  }
+  assert.equal(sent[1].text,text);
+  assert.equal(sent[1].originalLength,text.length);
+  assert.equal(sent[2].code,'response_too_long');
+  assert.match(sent[2].text,/180.000/);
+  assert.ok(!sent[2].text.includes('xxx'));
+});
 
 test('no saved pairing → POST /v1/pair on 127.0.0.1:47821, stores the granted token, then uses it as Bearer', async () => {
   const { ask, store, calls } = load(url => {
@@ -54,7 +120,7 @@ test('a granted pairing that is not 127.0.0.1 or has a malformed token is never 
   assert.equal(calls.length, 1);
 });
 
-test('stale token (401) → saved pairing is dropped and the extension re-pairs once', async () => {
+test('stale token (401) → extension replaces the saved token after re-pairing once', async () => {
   const { ask, store, calls } = load((url, opts) => {
     if (url.endsWith('/v1/pair')) return reply(200, { ok: true, url: 'http://127.0.0.1:47821', token: TOKEN2 });
     return opts.headers.Authorization === 'Bearer ' + TOKEN2 ? reply(200, { ok: true }) : reply(401, { error: 'Invalid bridge token' });

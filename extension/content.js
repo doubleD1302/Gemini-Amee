@@ -7,12 +7,15 @@
   // Xoá nó để HUD của bản này được dựng lại thay vì bị bỏ qua.
   try { document.getElementById('gps-bridge-hud')?.remove(); document.getElementById('gps-bridge-diag')?.remove(); } catch (_) { /* bỏ qua */ }
   let active = null;
+  let CLIENT_ID = '';
   let seenCount = 0;
   // Các khối trả lời đã có trên trang lúc gửi prompt: không bao giờ coi là câu trả lời của job hiện tại (chống bắt nhầm câu cũ).
   let preSendEls = new WeakSet();
   let lastText = '';
   let lastTextChangedAt = 0;
   let polling = false;
+  let modelBusy = false;
+  let navigatingUntil = 0;
   let capturing = false;
   let lastPassiveModel = '';
   let lastPollOk = false;
@@ -24,8 +27,8 @@
     settleAfterStop: 600,   // đã thấy nút Dừng biến mất: chữ đứng yên 600ms là xong
     settleNoSignal: 2000,   // không bao giờ thấy nút Dừng (bộ chọn hỏng): giữ quy tắc cũ 2s
     minRun: 1200,           // tối thiểu kể từ lúc gửi trước khi chốt câu trả lời
-    emptyAfterBusy: 15000,  // nút Dừng đã tắt 15s mà vẫn không có chữ/tệp: Gemini trả về khung trống
-    giveUpNoText: 300000    // 5 phút không chữ, không "đang trả lời": bỏ job để tab nhận việc mới (Amee đã báo hết giờ)
+    emptyAfterBusy: 15000,  // nút Dừng hoặc bước suy nghĩ đã tắt 15s mà vẫn không có chữ/tệp: Gemini trả về khung trống
+    giveUpNoText: 180000    // 3 phút im lặng hoàn toàn (< waitTimeoutMs 4 phút của bridge): báo empty_response để nhả job và tự thử lại
   };
   let hudText;
   let hudDot;
@@ -34,14 +37,38 @@
   if (!S) { console.warn('[GPS] selectors.js chưa được nạp'); return; }
 
   function visible(el) {
-    if (!el) return false;
+    if (!el || typeof el.getBoundingClientRect !== 'function') return false;
     const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
+    if (r.width > 0 && r.height > 0) return true;
+    try {
+      if (typeof getComputedStyle === 'function' && getComputedStyle(el).display === 'contents') {
+        return Array.from(el.children || []).some(c => {
+          const cr = typeof c.getBoundingClientRect === 'function' ? c.getBoundingClientRect() : null;
+          return !!(cr && cr.width > 0 && cr.height > 0);
+        });
+      }
+    } catch (_) {}
+    return false;
   }
 
   function getComposer() {
     const hit = S.findComposer(document, { isVisible: visible });
     return hit ? hit.el : null;
+  }
+
+  function composerText(el) {
+    return el?.tagName === 'TEXTAREA' ? el.value : (el?.innerText ?? el?.textContent ?? '');
+  }
+  function hasDraft(el = getComposer()) {
+    if (!el) return false;
+    if (el.tagName === 'TEXTAREA' ? !!el.value : !!composerText(el).replace(/[\n\r\u200b]/g, '')) return true;
+    const scope = el.closest('form, input-area-v2, .chat-input-container, .input-area-container, .input-area') ||
+      (el.parentElement !== document.body ? el.parentElement : null);
+    return !!el.querySelector('img, [contenteditable="false"]') || (!!scope && S.countAttachmentPreviews(document, { scope }) > 0);
+  }
+  const DRAFT_MESSAGE = 'Tab Gemini đang có bản nháp. Hãy xử lý bản nháp trong tab rồi thử lại từ Amee.';
+  function requireEmptyComposer(el = getComposer()) {
+    if (hasDraft(el)) throw toolError(DRAFT_MESSAGE, 'draft_present');
   }
 
   function responses() {
@@ -106,19 +133,43 @@
     return bestCandidate;
   }
 
+  function menuItemTarget(el) {
+    if (!el || !el.children) return el;
+    const tag = String(el.tagName || '').toLowerCase();
+    if (tag === 'button' || tag === 'a') return el;
+    for (const child of Array.from(el.children)) {
+      const ctag = String(child.tagName || '').toLowerCase();
+      const role = (child.getAttribute && child.getAttribute('role')) || '';
+      if (ctag === 'gem-menu-item-content' || ctag === 'button' || role === 'menuitem' || role === 'menuitemradio') {
+        return child;
+      }
+    }
+    return el;
+  }
+
   function clickButton(btn) {
     if (!btn) return false;
+    const target = menuItemTarget(btn);
     try {
-      btn.focus();
-      const opts = { bubbles: true, cancelable: true, view: window };
-      btn.dispatchEvent(new PointerEvent('pointerdown', opts));
-      btn.dispatchEvent(new MouseEvent('mousedown', opts));
-      btn.dispatchEvent(new PointerEvent('pointerup', opts));
-      btn.dispatchEvent(new MouseEvent('mouseup', opts));
-      btn.click();
+      if (typeof btn.focus === 'function') btn.focus({ preventScroll: true });
+    } catch (_) {
+      try { btn.focus(); } catch (__) {}
+    }
+    try {
+      const r = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+      const cx = r.width > 0 ? r.left + r.width / 2 : 0;
+      const cy = r.height > 0 ? r.top + r.height / 2 : 0;
+      const opts = { bubbles: true, cancelable: true, composed: true, view: window, clientX: cx, clientY: cy, button: 0 };
+      const pOpts = { ...opts, pointerId: 1, isPrimary: true, pointerType: 'mouse' };
+      target.dispatchEvent(new PointerEvent('pointerdown', { ...pOpts, buttons: 1 }));
+      target.dispatchEvent(new MouseEvent('mousedown', { ...opts, buttons: 1 }));
+      target.dispatchEvent(new PointerEvent('pointerup', { ...pOpts, buttons: 0 }));
+      target.dispatchEvent(new MouseEvent('mouseup', { ...opts, buttons: 0 }));
+      // Dùng MouseEvent('click') kèm toạ độ thật thay vì target.click() (vốn luôn gửi clientX=0, clientY=0).
+      target.dispatchEvent(new MouseEvent('click', { ...opts, detail: 1 }));
       return true;
     } catch (_) {
-      try { btn.click(); return true; } catch (__) {}
+      try { (target.click || btn.click).call(target.click ? target : btn); return true; } catch (__) {}
       return false;
     }
   }
@@ -149,7 +200,8 @@
   async function checkGenerationStarted(prevCount, waitMs = 2500) {
     const start = Date.now();
     while (Date.now() - start < waitMs) {
-      if (busyGenerating() || responses().length > prevCount) {
+      const qs = userQueries();
+      if (busyGenerating() || responses().length > prevCount || (active && qs.length === active.priorQueries + 1 && queryText(qs.at(-1)) === active.expectedText)) {
         return true;
       }
       await new Promise(r => setTimeout(r, 150));
@@ -167,28 +219,11 @@
   function isFreshChat() {
     return /^\/app\/?$/.test(appPath()) && responses().length === 0;
   }
-  function findNewChatButton() {
-    const hit = S.findNewChat(document, { isVisible: visible });
-    return hit ? (hit.el.closest('a, button, [role="button"]') || hit.el) : null;
-  }
   /** Trang ở chat mới trống và GIỮ nguyên như vậy (lúc chuyển trang DOM có thể rỗng thoáng qua rồi vẽ lại hội thoại cũ). */
   async function freshAndSettled() {
     if (!isFreshChat()) return false;
     await new Promise(r => setTimeout(r, 450));
     return isFreshChat();
-  }
-  async function ensureNewChat() {
-    if (await freshAndSettled()) return true;
-    const btn = findNewChatButton();
-    if (btn) {
-      clickButton(btn);
-      const start = Date.now();
-      while (Date.now() - start < 5000) {
-        await new Promise(r => setTimeout(r, 150));
-        if (await freshAndSettled()) return true;
-      }
-    }
-    return freshAndSettled();
   }
   function conversationUrlNow() {
     return /\/app\/[A-Za-z0-9_-]+/.test(location.pathname) ? location.href.split(/[?#]/)[0] : '';
@@ -206,8 +241,14 @@
     }
   }
 
-  /** Cấp độ tư duy đang hiển thị trên nút chọn chế độ ("Cao"), '' nếu model hiện tại không có. */
-  function currentThinkingOnPage() {
+  // Giao diện Gemini 2026-12-10 không còn hiện cấp độ tư duy trên nút: nhớ cấp độ đọc được trong menu cho đúng model đó.
+  let menuThinking = { model: '', label: '' };
+  function rememberMenuThinking(model, label) {
+    if (model) menuThinking = { model, label: label || '' };
+  }
+
+  /** Cấp độ tư duy in trên nút chọn chế độ ("Cao"); '' nếu nút không hiện. */
+  function pillThinking() {
     try {
       const hit = S.readCurrentModel(document, { isVisible: visible });
       return hit && hit.thinking ? hit.thinking : '';
@@ -216,31 +257,88 @@
     }
   }
 
+  /** Cấp độ tư duy hiện tại: trên nút nếu có, nếu nút không hiện thì lấy cấp độ đã đọc trong menu cho model đang chọn. */
+  function currentThinkingOnPage() {
+    try {
+      const hit = S.readCurrentModel(document, { isVisible: visible });
+      if (!hit) return '';
+      if (hit.thinking || hit.thinkingShown !== false) return hit.thinking || '';
+      return menuThinking.model && menuThinking.model === hit.label ? menuThinking.label : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /** Cấp độ để báo Amee: undefined khi không biết (nút không hiện và chưa đọc menu cho model này), '' = model không có cấp độ. */
+  function thinkingForReport() {
+    try {
+      const hit = S.readCurrentModel(document, { isVisible: visible });
+      if (!hit) return undefined;
+      if (hit.thinking || hit.thinkingShown !== false) return hit.thinking || '';
+      return menuThinking.model && menuThinking.model === hit.label ? menuThinking.label : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
   const pause = ms => new Promise(r => setTimeout(r, ms));
   async function waitFor(fn, timeoutMs, stepMs = 90) {
-    const start = Date.now();
+    const ok = v => Boolean(Array.isArray(v) ? v.length : v);
     let v = fn();
-    while (!(Array.isArray(v) ? v.length : v) && Date.now() - start < timeoutMs) {
-      await pause(stepMs);
-      v = fn();
-    }
-    return v;
+    if (ok(v)) return v;
+    return await new Promise(resolve => {
+      let settled = false;
+      let mo = null;
+      let iv = null;
+      let to = null;
+      const finish = val => {
+        if (settled) return;
+        settled = true;
+        if (mo) { try { mo.disconnect(); } catch (_) {} }
+        if (iv) clearInterval(iv);
+        if (to) clearTimeout(to);
+        resolve(val);
+      };
+      const check = () => {
+        try {
+          v = fn();
+          if (ok(v)) finish(v);
+        } catch (_) {}
+      };
+      try {
+        // MutationObserver chạy ngay cả khi tab nền bị Chrome bóp timer setTimeout/setInterval.
+        if (typeof MutationObserver === 'function' && document.documentElement) {
+          mo = new MutationObserver(check);
+          mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+        }
+      } catch (_) {}
+      iv = setInterval(check, stepMs);
+      to = setTimeout(() => {
+        try { v = fn(); } catch (_) {}
+        finish(v);
+      }, timeoutMs);
+    });
+  }
+
+  function isModeMenuOpen() {
+    return S.findModelMenuItems(document, { isVisible: visible }).length > 0 ||
+      S.findThinkingMenuItems(document, { isVisible: visible, allowStandalone: true }).length > 0;
   }
 
   async function closeOpenModelMenu(switcherEl) {
     const escOpts = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true, view: window };
-    for (let i = 0; i < 2 && S.findModelMenuItems(document, { isVisible: visible }).length > 0; i++) {
+    for (let i = 0; i < 3 && isModeMenuOpen(); i++) {
       try {
         const target = document.activeElement || document.body;
         target.dispatchEvent(new KeyboardEvent('keydown', escOpts));
         target.dispatchEvent(new KeyboardEvent('keyup', escOpts));
         document.body.dispatchEvent(new KeyboardEvent('keydown', escOpts));
       } catch (_) {}
-      await pause(120);
+      await waitFor(() => !isModeMenuOpen(), 150, 50);
     }
-    if (switcherEl && S.findModelMenuItems(document, { isVisible: visible }).length > 0) {
+    if (switcherEl && isModeMenuOpen()) {
       clickButton(switcherEl);
-      await pause(120);
+      await waitFor(() => !isModeMenuOpen(), 500, 60);
     }
   }
 
@@ -250,17 +348,48 @@
 
   /** Mở menu con "Cấp độ tư duy" (khi menu chế độ đang mở) và trả về các cấp độ; [] nếu model hiện tại không có. */
   async function openThinkingSubmenu() {
-    const trigger = S.findThinkingTrigger(document, { isVisible: visible });
-    if (!trigger) return [];
     let items = S.findThinkingMenuItems(document, { isVisible: visible });
     if (items.length) return items;
-    try {
-      for (const type of ['pointerenter', 'mouseenter', 'mouseover']) trigger.dispatchEvent(new MouseEvent(type, { bubbles: type === 'mouseover', cancelable: true, view: window }));
-    } catch (_) {}
-    items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 400);
+    const trigger = S.findThinkingTrigger(document, { isVisible: visible });
+    if (!trigger) return [];
+    // Mục mở rộng tại chỗ (Gemini 2026-12-10): bấm một lần để mở, không di chuột (bấm khi đang mở sẽ thu lại).
+    const ga = n => (trigger.getAttribute && trigger.getAttribute(n)) || '';
+    const expandable = /\bexpandable\b/.test(ga('class')) || (ga('aria-expanded') !== '' && ga('aria-haspopup') !== 'true' && ga('aria-haspopup') !== 'menu');
+    if (expandable) {
+      if (ga('aria-expanded') !== 'true') clickButton(trigger);
+      items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 1000);
+      if (items.length) return items;
+      // Đã mở mà vẫn không có mức nào: bấm tiếp chỉ làm thu lại.
+      if (ga('aria-expanded') === 'true') return [];
+    }
+    await pause(60);
+    items = S.findThinkingMenuItems(document, { isVisible: visible });
     if (items.length) return items;
-    clickButton(trigger);
-    return await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 1200);
+    hoverOpen(trigger);
+    items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 750);
+    if (items.length) return items;
+    if (trigger.getAttribute?.('aria-expanded') === 'true') {
+      items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible }), 600);
+      if (items.length) return items;
+    }
+    const liveTrigger = S.findThinkingTrigger(document, { isVisible: visible }) || trigger;
+    clickButton(liveTrigger);
+    items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible, allowStandalone: true }), 1100);
+    if (items.length) return items;
+    try {
+      const kbTarget = S.findThinkingTrigger(document, { isVisible: visible });
+      if (kbTarget) {
+        try { kbTarget.focus({ preventScroll: true }); } catch (_) { kbTarget.focus?.(); }
+        for (const [key, keyCode] of [['ArrowRight', 39], ['Enter', 13]]) {
+          const opts = { key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true, composed: true, view: window };
+          kbTarget.dispatchEvent(new KeyboardEvent('keydown', opts));
+          kbTarget.dispatchEvent(new KeyboardEvent('keyup', opts));
+          items = await waitFor(() => S.findThinkingMenuItems(document, { isVisible: visible, allowStandalone: true }), 500);
+          if (items.length) return items;
+        }
+      }
+    } catch (_) {}
+    return [];
   }
 
   const publicModels = list => list.filter(x => !x.isUpgrade).map(x => ({ id: x.id, label: x.label, description: x.description || '', selected: Boolean(x.selected) }));
@@ -272,73 +401,144 @@
    * Kết quả: { ok, current, thinking, available, thinkingLevels, error }.
    */
   async function scanOrSwitchModel(action) {
-    const type = (action && action.type) || 'scan';
-    const target = String((action && action.target) || '').trim();
-    const switcher = S.findModelSwitcher(document, { isVisible: visible });
-    const fail = (error, extra = {}) => ({ ok: false, current: currentModelOnPage(), thinking: currentThinkingOnPage(), available: [], thinkingLevels: [], error, ...extra });
-    if (!switcher || !switcher.el) return fail('Không tìm thấy nút chọn model trên trang Gemini Web. Hãy mở tab gemini.google.com/app.');
+    modelBusy = true;
+    try {
+      const type = (action && action.type) || 'scan';
+      const target = String((action && action.target) || '').trim();
+      const switcher = S.findModelSwitcher(document, { isVisible: visible });
+      const fail = (error, extra = {}) => ({ ok: false, current: currentModelOnPage(), thinking: currentThinkingOnPage(), available: [], error, ...extra });
+      if (!switcher || !switcher.el) return fail('Không tìm thấy nút chọn model trên trang Gemini Web. Hãy mở tab gemini.google.com/app.');
 
-    const openMenu = async () => {
-      if (!S.findModelMenuItems(document, { isVisible: visible }).length) clickButton(switcher.el);
-      return await waitForModelMenuItems(1400);
-    };
-    // Đọc lại toàn bộ (model + cấp độ tư duy) rồi đóng menu.
-    const readAll = async () => {
-      const items = await openMenu();
-      const levels = items.length ? await openThinkingSubmenu() : [];
-      const res = { available: publicModels(items), thinkingLevels: publicLevels(levels) };
-      await closeOpenModelMenu(switcher.el);
-      res.current = currentModelOnPage() || (res.available.find(x => x.selected) || {}).id || '';
-      res.thinking = currentThinkingOnPage() || (res.thinkingLevels.find(x => x.selected) || {}).label || '';
-      return res;
-    };
-
-    if (type === 'scan' || !target || (type === 'switch' && target.toLowerCase() === 'auto')) {
-      const all = await readAll();
-      if (!all.available.length) return fail('Không mở được danh sách model trên trang Gemini Web.');
-      return { ok: true, ...all };
-    }
-
-    if (type === 'thinking') {
-      const items = await openMenu();
-      if (!items.length) { await closeOpenModelMenu(switcher.el); return fail('Không mở được menu chế độ trên Gemini Web.'); }
-      const levels = await openThinkingSubmenu();
-      const available = publicModels(items);
-      if (!levels.length) {
+      const openMenu = async () => {
+        if (!S.findModelMenuItems(document, { isVisible: visible }).length) clickButton(switcher.el);
+        return await waitForModelMenuItems(1600);
+      };
+      // Đọc lại toàn bộ (model + cấp độ tư duy) rồi đóng menu.
+      const readAll = async () => {
+        const items = await openMenu();
+        const sawTrigger = Boolean(items.length && S.findThinkingTrigger(document, { isVisible: visible }));
+        const levels = items.length ? await openThinkingSubmenu() : [];
+        const res = { available: publicModels(items), thinkingLevels: publicLevels(levels), sawTrigger };
         await closeOpenModelMenu(switcher.el);
-        return fail('Model đang chọn trên Gemini Web không có "Cấp độ tư duy".', { available });
+        res.current = currentModelOnPage() || (res.available.find(x => x.selected) || {}).id || '';
+        res.thinking = pillThinking() || (res.thinkingLevels.find(x => x.selected) || {}).label || '';
+        // Không có mục "Cấp độ tư duy" = model không có cấp độ; có mục mà không đọc được thì đừng nhớ sai.
+        if (!res.sawTrigger || res.thinkingLevels.length) rememberMenuThinking(res.current, res.thinking);
+        return res;
+      };
+
+      if (type === 'scan' || !target || (type === 'switch' && target.toLowerCase() === 'auto')) {
+        let all = await readAll();
+        if (!all.available.length) return fail('Không mở được danh sách model trên trang Gemini Web.');
+        // Nếu đã thấy mục "Cấp độ tư duy" trong menu mà lần quét đầu chưa đọc được menu con → thử lại 1 lần.
+        if (all.sawTrigger && !all.thinkingLevels.length) {
+          await pause(150);
+          all = await readAll();
+        }
+        if (all.sawTrigger && !all.thinkingLevels.length) {
+          return fail('Đã thấy mục "Cấp độ tư duy" nhưng không mở được menu con trên Gemini Web. Hãy thử lại hoặc tải lại tab Gemini.', {
+            available: all.available, current: all.current, thinking: all.thinking
+          });
+        }
+        return { ok: true, current: all.current, thinking: all.thinking, available: all.available, thinkingLevels: all.thinkingLevels };
       }
-      const matched = S.matchThinkingOption(levels, target);
-      if (!matched) {
+
+      if (type === 'thinking') {
+        const items = await openMenu();
+        if (!items.length) { await closeOpenModelMenu(switcher.el); return fail('Không mở được menu chế độ trên Gemini Web.'); }
+        const sawTrigger = Boolean(S.findThinkingTrigger(document, { isVisible: visible }));
+        const levels = await openThinkingSubmenu();
+        const available = publicModels(items);
+        if (!levels.length) {
+          await closeOpenModelMenu(switcher.el);
+          const hasThinkingUi = sawTrigger || Boolean(pillThinking());
+          return fail(
+            hasThinkingUi
+              ? 'Không mở được menu con "Cấp độ tư duy" trên Gemini Web. Hãy thử lại hoặc tải lại tab Gemini.'
+              : 'Model đang chọn trên Gemini Web không có "Cấp độ tư duy".',
+            { available, ...(hasThinkingUi ? {} : { thinkingLevels: [] }) }
+          );
+        }
+        const matched = S.matchThinkingOption(levels, target);
+        if (!matched) {
+          await closeOpenModelMenu(switcher.el);
+          return fail(`Không có cấp độ tư duy "${target}" (hiện có: ${levels.map(l => l.label).join(', ')}).`, { available, thinkingLevels: publicLevels(levels) });
+        }
+        const initialLevels = publicLevels(levels);
+        if (matched.selected) {
+          // Đã đúng cấp độ: đóng menu là xong, không mở lại để kiểm tra.
+          await closeOpenModelMenu(switcher.el);
+          const curModel = currentModelOnPage() || (available.find(x => x.selected) || {}).id || '';
+          rememberMenuThinking(curModel, matched.label);
+          return { ok: true, current: curModel, thinking: matched.label, available, thinkingLevels: initialLevels };
+        }
+        {
+          clickButton(matched.el);
+          const confirmed = await waitFor(() => {
+            const pill = pillThinking();
+            if (pill && S.matchThinkingOption([{ id: pill, label: pill }], matched.label)) return true;
+            const liveLevels = S.findThinkingMenuItems(document, { isVisible: visible, allowStandalone: true });
+            const sel = liveLevels.find(x => x.selected);
+            if (sel) return Boolean(S.matchThinkingOption([sel], matched.label));
+            // Menu tự đóng sau khi bấm = Gemini đã nhận lựa chọn; readAll bên dưới sẽ xác nhận lại.
+            return !isModeMenuOpen();
+          }, 1500, 90);
+          if (!confirmed) {
+            try {
+              matched.el.focus?.();
+              const ko = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true, view: window };
+              matched.el.dispatchEvent(new KeyboardEvent('keydown', ko));
+              matched.el.dispatchEvent(new KeyboardEvent('keyup', ko));
+              await waitFor(() => {
+                const pill = pillThinking();
+                return Boolean(pill && S.matchThinkingOption([{ id: pill, label: pill }], matched.label));
+              }, 800, 90);
+            } catch (_) {}
+          }
+          // Chờ menu tự đóng hoàn tất trước khi đọc lại (tránh đọc nhầm menu đang đóng dở làm mất danh sách cấp độ).
+          await waitFor(() => !isModeMenuOpen(), 600, 60);
+        }
         await closeOpenModelMenu(switcher.el);
-        return fail(`Không có cấp độ tư duy "${target}" (hiện có: ${levels.map(l => l.label).join(', ')}).`, { available, thinkingLevels: publicLevels(levels) });
+        const curModel = currentModelOnPage() || (available.find(x => x.selected) || {}).id || '';
+        const curThinking = pillThinking();
+        if (curThinking && S.matchThinkingOption([{ label: curThinking }], target)) {
+          const updatedLevels = initialLevels.map(l => ({ ...l, selected: Boolean(S.matchThinkingOption([l], curThinking)) }));
+          return { ok: true, current: curModel, thinking: curThinking, available, thinkingLevels: updatedLevels };
+        }
+        const after = await readAll();
+        const keptLevels = after.thinkingLevels.length ? after.thinkingLevels : initialLevels;
+        if (!S.matchThinkingOption([{ label: after.thinking }], target)) {
+          return fail(`Gemini chưa xác nhận cấp độ tư duy "${matched.label}". Hãy mở menu cấp độ và thử lại.`, { ...after, thinkingLevels: keptLevels });
+        }
+        return { ok: true, ...after, thinkingLevels: keptLevels };
+      }
+
+      // type === 'switch'
+      const rawItems = await openMenu();
+      const matched = S.matchModelOption(rawItems, target);
+      if (!matched) {
+        const available = publicModels(rawItems);
+        await closeOpenModelMenu(switcher.el);
+        return fail(available.length
+          ? `Không tìm thấy model "${target}" trong menu Gemini Web (hiện có: ${available.map(a => a.id).join(', ')}).`
+          : 'Không mở được danh sách model trên trang Gemini Web.', { available });
       }
       if (!matched.selected) {
+        const before = currentModelOnPage();
         clickButton(matched.el);
-        await waitFor(() => S.matchThinkingOption([{ id: currentThinkingOnPage(), label: currentThinkingOnPage() }], matched.label), 1500, 100);
+        await waitFor(() => { const cur = currentModelOnPage(); return cur && cur !== before && !isModeMenuOpen(); }, 1500, 90);
+        await waitFor(() => !isModeMenuOpen(), 500, 60);
       }
+      await closeOpenModelMenu(switcher.el);
+      // Model mới có thể có bộ cấp độ tư duy khác → đọc lại cả hai.
       const after = await readAll();
       return { ok: true, ...after };
+    } finally {
+      modelBusy = false;
+      const cur = currentModelOnPage();
+      const th = currentThinkingOnPage();
+      if (cur) lastPassiveModel = `${cur}|${th}`;
     }
-
-    // type === 'switch'
-    const rawItems = await openMenu();
-    const matched = S.matchModelOption(rawItems, target);
-    if (!matched) {
-      const available = publicModels(rawItems);
-      await closeOpenModelMenu(switcher.el);
-      return fail(available.length
-        ? `Không tìm thấy model "${target}" trong menu Gemini Web (hiện có: ${available.map(a => a.id).join(', ')}).`
-        : 'Không mở được danh sách model trên trang Gemini Web.', { available });
-    }
-    if (!matched.selected) {
-      const before = currentModelOnPage();
-      clickButton(matched.el);
-      await waitFor(() => { const cur = currentModelOnPage(); return cur && cur !== before && !S.findModelMenuItems(document, { isVisible: visible }).length; }, 1500, 100);
-    }
-    // Model mới có thể có bộ cấp độ tư duy khác → đọc lại cả hai.
-    const after = await readAll();
-    return { ok: true, ...after };
   }
 
   // ---- Công cụ của menu "+" (Tạo hình ảnh/video/nhạc, Canvas, Deep Research, …) và nguồn tải lên (Drive, Photos…) ----
@@ -350,12 +550,21 @@
 
   function hoverOpen(el) {
     if (!el) return;
+    const inner = menuItemTarget(el);
     try {
-      const r = el.getBoundingClientRect();
-      const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + 20, clientY: r.top + r.height / 2 };
-      for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) {
-        el.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, { ...o, pointerType: 'mouse' }) : new MouseEvent(t, o));
+      const r = typeof inner.getBoundingClientRect === 'function' ? inner.getBoundingClientRect() : el.getBoundingClientRect();
+      const cx = r.width > 0 ? r.left + r.width / 2 : r.left + 20;
+      const cy = r.height > 0 ? r.top + r.height / 2 : r.top + 12;
+      const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: cx, clientY: cy };
+      const po = { ...o, pointerId: 1, isPrimary: true, pointerType: 'mouse' };
+      inner.dispatchEvent(new PointerEvent('pointerover', po));
+      inner.dispatchEvent(new MouseEvent('mouseover', o));
+      for (const node of inner === el ? [el] : [el, inner]) {
+        node.dispatchEvent(new PointerEvent('pointerenter', { ...po, bubbles: false }));
+        node.dispatchEvent(new MouseEvent('mouseenter', { ...o, bubbles: false }));
       }
+      inner.dispatchEvent(new PointerEvent('pointermove', po));
+      inner.dispatchEvent(new MouseEvent('mousemove', o));
     } catch (_) {}
   }
 
@@ -447,6 +656,12 @@
 
   function lastResponseEl() {
     const els = responses();
+    if (active?.recoveredQuery) {
+      const query = active.recoveredQuery;
+      if (!query.isConnected || userQueries().at(-1) !== query) return null;
+      const replies = els.filter(el => query.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      return replies.length === 1 ? replies[0] : null;
+    }
     if (els.length <= seenCount) return null;
     const last = els[els.length - 1];
     return preSendEls.has(last) ? null : last;
@@ -486,6 +701,12 @@
     if (!hudText) return;
     hudText.textContent = message;
     hudText.dataset.status = status;
+    if (hudEl) {
+      hudEl.title = `${message}\nKéo để di chuyển · nhấp đúp để tự tìm chỗ trống`;
+      // Chữ dài hơn làm viên tràn mép phải/dưới → đặt lại ngay.
+      const r = hudEl.getBoundingClientRect();
+      if (r.right > window.innerWidth - HUD_MARGIN || r.bottom > window.innerHeight - HUD_MARGIN) placeHud(false);
+    }
     if (hudDot) {
       const colors = { ready: '#10b981', done: '#34d399', working: '#38bdf8', error: '#f59e0b', idle: '#94a3b8' };
       const c = colors[status] || colors.idle;
@@ -515,6 +736,7 @@
     const composer = getComposer();
     if (!composer) throw new Error('Không tìm thấy ô nhập Gemini. Hãy mở chat mới trên tab gemini.google.com hoặc dùng copy/paste thủ công.');
     composer.focus();
+    requireEmptyComposer(composer);
 
     if (composer.tagName === 'TEXTAREA') {
       const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
@@ -633,7 +855,7 @@
 
   async function report(status, text, extra = {}) {
     if (!active) return;
-    const result = await api({ type: 'GPS_REPORT', id: active.id, ...(active.lease ? { lease: active.lease } : {}), status, text, conversationUrl: conversationUrlNow(), ...extra });
+    const result = await api({ type: 'GPS_REPORT', id: active.id, ...(active.lease ? { lease: active.lease } : {}), status, text, ...(status === 'claim' ? { queries: userQueries().length } : {}), conversationUrl: conversationUrlNow(), clientId: CLIENT_ID, ...extra });
     if (result?.error) throw new Error(result.error);
     // Job đã được Amee giao lại cho tab Gemini khác (tab này từng bị đóng băng/nằm nền): dừng hẳn, không báo gì thêm.
     if (result?.data?.stale) {
@@ -643,17 +865,39 @@
     }
     // Amee đã huỷ job này: dừng tạo trên Gemini (nếu đang chạy) và ngừng chờ câu trả lời.
     if (result?.data?.cancelled) {
+      const wasSent = active?.ready;
       active = null;
       const stopHit = S.findStopButton(document, { isVisible: visible });
-      if (stopHit && stopHit.el) clickButton(stopHit.el);
+      if (wasSent && stopHit && stopHit.el) clickButton(stopHit.el);
       setBadge('Amee đã huỷ yêu cầu này', 'ready');
       return 'cancelled';
     }
+    return result?.data;
   }
 
   async function waitUntilIdle(maxMs) {
     const start = Date.now();
     while (busyGenerating() && Date.now() - start < maxMs) await new Promise(r => setTimeout(r, 250));
+  }
+
+  async function navigateAfterRequeue(url, message) {
+    requireEmptyComposer();
+    const previous = active;
+    const ack = await report('error', message, { code: 'navigating' });
+    if (active !== previous) return;
+    active = null;
+    if (ack?.requeued !== true) {
+      setBadge('Amee chưa xác nhận chuyển hội thoại', 'error');
+      return;
+    }
+    if (hasDraft()) {
+      setBadge(DRAFT_MESSAGE, 'error');
+      return;
+    }
+    // The old document can still run before its navigation commits. Let the
+    // destination poll the requeued job; recover if the browser blocks navigation.
+    navigatingUntil = Date.now() + 15000;
+    location.assign(url);
   }
 
   async function processJob(job) {
@@ -664,19 +908,23 @@
       if (busyGenerating()) {
         setBadge('Đang chờ Gemini xong lượt trước…', 'working');
         await waitUntilIdle(90000);
+        if (busyGenerating()) throw toolError('Gemini vẫn đang trả lời. Hãy chờ lượt hiện tại hoàn tất rồi thử lại.', 'gemini_busy');
       }
+      requireEmptyComposer();
       if (job.newChat) {
         setBadge('Đang mở cuộc trò chuyện mới…', 'working');
-        const ok = await ensureNewChat();
-        if (!ok) setBadge('Không tự mở được chat mới · vẫn gửi trong chat hiện tại', 'error');
+        if (!await freshAndSettled()) {
+          if (job.navigations) throw toolError('Chưa mở được chat mới. Kiểm tra tab Gemini trước khi tiếp tục.', 'new_chat_failed');
+          const account = location.pathname.match(/^\/u\/\d+/)?.[0] || '';
+          await navigateAfterRequeue(location.origin + account + '/app', 'Đang mở trang chat mới.');
+          return;
+        }
       } else if (job.expectConversation && !sameConversation(job.expectConversation)) {
         // Nhiều phiên song song (job.navigate): tự chuyển tab sang cuộc trò chuyện của phiên này. Báo 'navigating' để Amee
         // xếp job vào hàng đợi lại ngay; trang tải lại, content script mới sẽ nhận lại job. CHƯA kiểm chứng trên Gemini thật.
         if (job.navigate && /^https:\/\/gemini\.google\.com\//.test(job.expectConversation)) {
           setBadge('Đang chuyển sang cuộc trò chuyện của phiên này…', 'working');
-          await report('error', 'Đang chuyển tab Gemini sang cuộc trò chuyện của phiên này.', { code: 'navigating' });
-          active = null;
-          location.href = job.expectConversation;
+          await navigateAfterRequeue(job.expectConversation, 'Đang chuyển tab Gemini sang cuộc trò chuyện của phiên này.');
           return;
         }
         setBadge('Tab Gemini đang ở cuộc trò chuyện khác', 'error');
@@ -695,9 +943,11 @@
       }
       if (job.thinking) {
         const curThinking = currentThinkingOnPage();
-        if (curThinking && !S.matchThinkingOption([{ id: curThinking, label: curThinking }], job.thinking)) {
+        if (!S.matchThinkingOption([{ label: curThinking }], job.thinking)) {
           setBadge(`Đang đặt cấp độ tư duy (${job.thinking})…`, 'working');
-          await reportModel('', await scanOrSwitchModel({ type: 'thinking', target: job.thinking }));
+          const result = await scanOrSwitchModel({ type: 'thinking', target: job.thinking });
+          await reportModel('', result);
+          if (!result.ok) throw toolError(result.error, 'thinking_sync_failed');
         }
       }
       // Công cụ của menu "+" (Tạo hình ảnh/video…) và "Trí thông minh cá nhân" theo lựa chọn trong Amee.
@@ -710,17 +960,19 @@
       // Hỏi lại Amee ngay trước khi điền prompt: nếu tab này nằm nền quá lâu, job có thể đã được giao cho tab khác.
       // Không bao giờ gửi cùng một prompt từ hai tab (sẽ sinh hai câu trả lời và thao tác bị chạy hai lần).
       if (active.lease) {
-        try { await report('claim', ''); } catch (_) { /* Amee cũ không hiểu "claim": vẫn gửi như trước */ }
+        active.priorQueries = userQueries().length;
+        await report('claim', '');
         if (!active) return;
       }
       const before = responses();
+      active.expectedText = job.prompt.replace(/\s+/g, ' ').trim();
       seenCount = before.length;
       preSendEls = new WeakSet(before);
       lastText = '';
       lastTextChangedAt = Date.now();
       active.started = Date.now();
-      active.ready = true;
       const composer = insertPrompt(job.prompt);
+      const inserted = composerText(composer);
       const hasImages = Array.isArray(job.attachments) && job.attachments.length > 0;
       if (hasImages) {
         setBadge('Đang đính kèm ảnh…', 'working');
@@ -729,37 +981,31 @@
 
       // Wait for Send button to appear and enable (handles large prompts up to 6 seconds; ảnh cần thời gian tải lên)
       const button = await waitForSendButton(hasImages ? 15000 : 6000);
-      let sent = false;
-
+      if (getComposer() !== composer || composerText(composer) !== inserted) throw toolError(DRAFT_MESSAGE, 'draft_present');
+      // A click can reach Gemini before its DOM changes. Dispatch one submission only.
       if (button && !isButtonDisabled(button)) {
         clickButton(button);
-        sent = await checkGenerationStarted(seenCount, 2800);
-      }
-
-      // If button didn't start generation or button was disabled, try Enter key on composer
-      if (!sent && composer) {
+      } else if (composer) {
         triggerEnter(composer);
-        sent = await checkGenerationStarted(seenCount, 2200);
       }
-
-      // If still not sent, retry clicking candidate button
-      if (!sent && button) {
-        button.removeAttribute('disabled');
-        button.setAttribute('aria-disabled', 'false');
-        clickButton(button);
-        sent = await checkGenerationStarted(seenCount, 2000);
-      }
-
+      const sent = await checkGenerationStarted(seenCount, 5000);
+      if (!active) return;
+      active.ready = true;
       if (!sent) {
-        setBadge('Chưa bấm được Gửi · bấm Gửi trên tab Gemini', 'error');
-        await report('sent', 'Prompt đã được điền vào Gemini Web. Vui lòng bấm nút Gửi trên tab Gemini nếu câu hỏi chưa tự động gửi.');
+        const dialog = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], mat-dialog-container')).find(visible);
+        const message = dialog && /log in|sign in|đăng nhập/i.test(dialog.innerText)
+          ? 'Gemini đang hiện hộp thoại đăng nhập. Hãy xử lý trên tab rồi kiểm tra prompt trước khi tiếp tục.'
+          : 'Chưa xác nhận Gemini đã nhận prompt. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.';
+        setBadge(message, 'error');
+        await report('error', message, { code: 'send_uncertain' });
+        active = null;
       } else {
         await report('sent', 'Đã gửi prompt. Đang chờ Gemini phản hồi…');
         if (active) setBadge('Đang đợi Gemini trả lời…', 'working');
       }
     } catch (err) {
       await report('error', String(err.message || err), err && err.code ? { code: String(err.code).slice(0, 40) } : {}).catch(() => {});
-      setBadge('Không gửi được · kiểm tra Gemini tab', 'error');
+      setBadge(err?.code === 'draft_present' ? DRAFT_MESSAGE : 'Không gửi được · kiểm tra Gemini tab', 'error');
       active = null;
     }
   }
@@ -793,19 +1039,38 @@
 
   async function captureOnce(force) {
     if (!active || !active.ready || active.completed) return;
+    const observedAt = Date.now();
+    if (observedAt - (active.lastCaptureAt || observedAt) > 90000) {
+      // The DOM may have rehydrated during sleep. Verify the existing turn before
+      // interpreting an old response node or the elapsed empty-response timeout.
+      active = null;
+      CLIENT_ID = '';
+      kick();
+      return;
+    }
+    active.lastCaptureAt = observedAt;
+    if (active.recoveredQuery && (!active.recoveredQuery.isConnected || userQueries().at(-1) !== active.recoveredQuery)) {
+      await report('error', 'Cuộc trò chuyện đã thay đổi sau khi khôi phục. Kiểm tra lượt đang mở trước khi tiếp tục.', { code: 'send_uncertain' });
+      active = null;
+      return;
+    }
     const text = latestResponse();
     const isBusy = busyGenerating();
     if (isBusy) active.sawBusy = true;
+    const curThought = S.readThinkingStep(lastResponseEl());
+    if (curThought) active.lastThinkingAt = Date.now();
     const newStep = trackThinking();
     if (text && !active.firstTextAt) active.firstTextAt = Date.now();
     const mediaTool = MEDIA_WAIT_MS[active.tool] ? active.tool : '';
     if (!text && (isBusy || !S.findResponseMedia(lastResponseEl()).length)) {
       if (isBusy) active.lastBusyAt = Date.now();
       // Gemini đã thôi trả lời mà không có chữ/tệp nào (khung trống). Trước đây job bị giữ mãi: tab ngừng hỏi việc,
-      // Amee báo mất kết nối và mọi lần "Thử lại" đều treo. Báo lỗi rõ ràng rồi nhả job.
+      // Amee báo mất kết nối và mọi lần "Thử lại" đều treo. Báo lỗi rõ ràng rồi nhả job (kể cả khi chỉ thấy khung suy nghĩ rồi tắt).
       if (!isBusy && !mediaTool) {
-        const quietFor = Date.now() - (active.lastBusyAt || active.started);
-        if ((active.sawBusy && quietFor > T.emptyAfterBusy) || Date.now() - active.started > T.giveUpNoText) {
+        const lastActiveAt = Math.max(active.lastBusyAt || 0, active.lastThinkingAt || 0) || active.started;
+        const quietFor = Date.now() - lastActiveAt;
+        const thoughtDone = Boolean(active.thoughts && active.thoughts.length && !curThought);
+        if ((active.sawBusy && quietFor > T.emptyAfterBusy) || (thoughtDone && quietFor > T.emptyAfterBusy) || quietFor > T.giveUpNoText) {
           await report('error', 'Gemini trả về câu trả lời trống (không có chữ nào).', { code: 'empty_response' }).catch(() => {});
           setBadge('Gemini trả về câu trả lời trống', 'error');
           active = null;
@@ -871,8 +1136,9 @@
       // Khối gợi ý có thể hiện chậm hơn chữ một chút.
       let suggestions = S.findElicitations(lastResponseEl());
       if (!suggestions) { await pause(800); suggestions = S.findElicitations(lastResponseEl()); }
-      await report('final', text, { ...thinkingExtra(), ...(up.failed ? { fileErrors: up.failed } : {}), ...(suggestions ? { suggestions } : {}) });
-      setBadge(up.sent ? `Đã chuyển câu trả lời + ${up.sent} tệp về Amee ✓` : 'Đã chuyển câu trả lời về Amee ✓', 'done');
+      const result = await report('final', text, { ...thinkingExtra(), ...(up.failed ? { fileErrors: up.failed } : {}), ...(suggestions ? { suggestions } : {}) });
+      if (result?.oversized) setBadge('Phản hồi quá dài. Cần chia thành nhiều lượt ngắn.', 'error');
+      else if (active) setBadge(up.sent ? `Đã chuyển câu trả lời + ${up.sent} tệp về Amee ✓` : 'Đã chuyển câu trả lời về Amee ✓', 'done');
       active = null;
     } catch (err) {
       active.completed = false;
@@ -881,8 +1147,52 @@
   }
 
   /** Một vòng long-poll. Trả 'ok' (đã hỏi Amee xong), 'busy' (chưa hỏi vì đang bận) hoặc 'error' / 'stale'. */
+  function userQueries() { return Array.from(document.querySelectorAll('user-query')); }
+  function queryText(query) {
+    const body = query?.querySelector('.query-text') || query;
+    return (body?.innerText || body?.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+  async function reconnect() {
+    const reply = await api({ type: 'GPS_RECOVER' });
+    if (!reply?.data?.clientId) throw new Error(reply?.error || 'Bridge chưa kết nối');
+    CLIENT_ID = reply.data.clientId;
+    const job = reply.data.recovery;
+    if (!job) return;
+    active = { id: job.id, lease: job.lease, tool: job.tool, started: Date.now(), lastKeepAlive: Date.now(), ready: false };
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && !job.hasFiles) {
+      const qs = userQueries();
+      const q = qs.at(-1);
+      if (q && Number.isInteger(job.queries) && qs.length === job.queries + 1 && (!job.url || sameConversation(job.url))) {
+        const value = queryText(q);
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+        if (Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') === job.digest) {
+          lastText = '';
+          lastTextChangedAt = Date.now();
+          active.recoveredQuery = q;
+          active.ready = true;
+          await report('sent', 'Đã nối lại đúng lượt Gemini. Đang nhận câu trả lời.');
+          return;
+        }
+      }
+      await pause(200);
+    }
+    await report('error', 'Tab vừa tải lại. Chưa đối chiếu được lượt trả lời hoặc tệp đã nhận. Hãy kiểm tra Gemini trước khi gửi lại.', { code: 'send_uncertain' });
+    active = null;
+  }
   async function poll() {
-    if (active || polling) return 'busy';
+    if (active || polling || Date.now() < navigatingUntil) return 'busy';
+    if (!CLIENT_ID) {
+      polling = true;
+      try { await reconnect(); }
+      catch (error) {
+        CLIENT_ID = '';
+        active = null;
+        setBadge(String(error.message || error).slice(0, 110), 'error');
+        return chrome.runtime?.id ? 'error' : 'stale';
+      } finally { polling = false; }
+      if (active) return 'busy';
+    }
     if (busyGenerating()) {
       setBadge('Đang chờ Gemini xong lượt trước…', 'working');
       return 'busy';
@@ -894,7 +1204,7 @@
       const curThinking = currentThinkingOnPage();
       lastPassiveModel = curModel ? `${curModel}|${curThinking}` : lastPassiveModel;
       if (lastPollOk) setBadge(`Sẵn sàng${curModel ? ` · ${curModel}${curThinking ? ' ' + curThinking : ''}` : ''}`, 'ready');
-      const result = await api({ type: 'GPS_POLL', currentModel: curModel, currentThinking: curThinking, wait: T.longPoll });
+      const result = await api({ type: 'GPS_POLL', currentModel: curModel, currentThinking: curThinking, clientId: CLIENT_ID, wait: T.longPoll });
       lastPollOk = !result?.error;
       if (result?.error) outcome = 'error';
       if (result?.data?.modelAction) {
@@ -920,7 +1230,7 @@
       else if (result?.error && result.error.includes('tự cập nhật')) setBadge(result.error.slice(0, 110), 'working');
       else if (result?.error && !result.error.includes('Chưa cấu hình')) setBadge('Bridge chưa kết nối', 'error');
       else if (!result?.error && !result?.data?.modelAction && !result?.data?.uiAction) {
-        const modelSuffix = curModel ? ` · ${curModel}` : '';
+        const modelSuffix = curModel ? ` · ${curModel}${curThinking ? ' ' + curThinking : ''}` : '';
         setBadge(`Sẵn sàng${modelSuffix}`, 'ready');
       }
     } catch {
@@ -949,11 +1259,10 @@
   // đang chạy, Gemini không đang trả lời và ô nhập trống (không làm mất chữ người dùng đang gõ).
   async function refreshWhenIdle() {
     for (let i = 0; i < 240; i++) {
-      const composer = getComposer();
-      const typed = composer ? (composer.innerText || composer.textContent || '').trim() : '';
-      if (!active && !busyGenerating() && !typed) {
+      if (!active && !busyGenerating() && !hasDraft()) {
         setBadge('Extension đã cập nhật · đang tải lại tab…', 'working');
         await loopSleep(800);
+        if (active || busyGenerating() || hasDraft()) continue;
         location.reload();
         return;
       }
@@ -982,68 +1291,191 @@
   // Giữ một Web Lock suốt vòng đời trang: Chrome không "đóng băng" tab nền đang giữ lock (tab đóng băng không poll được).
   try { navigator.locks?.request('gps-bridge-keepalive-' + Math.random().toString(36).slice(2), () => new Promise(() => {})).catch(() => {}); } catch { /* trình duyệt không hỗ trợ */ }
 
+  // ---- HUD "Amee · …": viên nhỏ, kéo thả được, tự tránh che nút/ô nhập/chữ của Gemini ----
+  const H = globalThis.__gpsHud;
+  const HUD_POS_KEY = 'gpsHudPos';
+  const HUD_MARGIN = 8;
+  let hudEl = null;
+  let hudMenu = null;
+  let hudSavedPos = null;      // vị trí người dùng kéo tới (null = tự chọn chỗ trống)
+  let hudDragging = false;
+
+  function hudIsOwn(el) {
+    try { return Boolean(el && el.closest && el.closest('#gps-bridge-hud, #gps-bridge-diag')); } catch (_) { return false; }
+  }
+
+  /** Số điểm mẫu mà HUD đặt ở `pos` sẽ che lên nút/ô nhập/chữ của trang. */
+  function hudCoverScore(pos, w, h) {
+    if (typeof document.elementsFromPoint !== 'function') return 0;
+    let hits = 0;
+    for (const pt of H.samplePoints({ left: pos.left, top: pos.top, width: w, height: h })) {
+      if (pt.x < 0 || pt.y < 0 || pt.x >= window.innerWidth || pt.y >= window.innerHeight) continue;
+      const under = document.elementsFromPoint(pt.x, pt.y).find(e => !hudIsOwn(e));
+      if (under && H.isBlockingElement(under, S.isOwnUi)) hits++;
+    }
+    return hits;
+  }
+
+  function applyHudPos(pos) {
+    if (!hudEl) return;
+    hudEl.style.left = pos.left + 'px';
+    hudEl.style.top = pos.top + 'px';
+    hudEl.style.right = 'auto';
+    hudEl.style.bottom = 'auto';
+    // Menu "⋯" mở về phía còn chỗ.
+    if (hudMenu) {
+      const below = pos.top < window.innerHeight / 2;
+      const alignLeft = pos.left < window.innerWidth / 2;
+      Object.assign(hudMenu.style, below ? { top: 'calc(100% + 6px)', bottom: 'auto' } : { bottom: 'calc(100% + 6px)', top: 'auto' });
+      Object.assign(hudMenu.style, alignLeft ? { left: '0', right: 'auto' } : { right: '0', left: 'auto' });
+    }
+  }
+
+  /** Đặt HUD: theo vị trí đã kéo (giữ trong màn hình) hoặc chọn chỗ ít che nhất. force = chọn lại kể cả khi chỗ hiện tại vẫn trống. */
+  function placeHud(force = false) {
+    if (!hudEl || hudDragging || !H) return;
+    const r = hudEl.getBoundingClientRect();
+    const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+    const vw = window.innerWidth, vh = window.innerHeight;
+    if (hudSavedPos) { applyHudPos(H.clampPosition(hudSavedPos, vw, vh, w, h, HUD_MARGIN)); return; }
+    if (hudMenu && hudMenu.style.display !== 'none') return;
+    const cur = H.clampPosition({ left: r.left, top: r.top }, vw, vh, w, h, HUD_MARGIN);
+    const placed = hudEl.dataset.placed === '1';
+    const curScore = placed ? hudCoverScore(cur, w, h) : Infinity;
+    if (!force && placed && curScore === 0 && cur.left === Math.round(r.left) && cur.top === Math.round(r.top)) return;
+    const best = H.choosePosition({ vw, vh, w, h, margin: HUD_MARGIN, score: pos => hudCoverScore(pos, w, h) });
+    if (!best) return;
+    // Chỉ dời khi chỗ mới thật sự ít che hơn (tránh nhảy qua lại).
+    if (placed && !force && best.score >= curScore) { applyHudPos(cur); return; }
+    applyHudPos(best);
+    hudEl.dataset.placed = '1';
+  }
+
+  function saveHudPos(pos) {
+    hudSavedPos = pos;
+    try { chrome.storage?.local?.set({ [HUD_POS_KEY]: pos || null }); } catch (_) { /* extension vừa nạp lại */ }
+  }
+
+  function enableHudDrag(div) {
+    let start = null;
+    const move = e => {
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (!hudDragging && Math.abs(dx) + Math.abs(dy) < 4) return;
+      if (!hudDragging) {
+        hudDragging = true;
+        div.style.cursor = 'grabbing';
+        if (hudMenu) hudMenu.style.display = 'none';
+      }
+      const r = div.getBoundingClientRect();
+      applyHudPos(H.clampPosition({ left: start.left + dx, top: start.top + dy }, window.innerWidth, window.innerHeight, r.width, r.height, HUD_MARGIN));
+      e.preventDefault();
+    };
+    const end = e => {
+      if (!start || (e && e.pointerId !== start.id)) return;
+      start = null;
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', end, true);
+      window.removeEventListener('pointercancel', end, true);
+      if (!hudDragging) return;
+      hudDragging = false;
+      div.style.cursor = 'grab';
+      const r = div.getBoundingClientRect();
+      saveHudPos({ left: Math.round(r.left), top: Math.round(r.top) });
+    };
+    div.addEventListener('pointerdown', e => {
+      if (e.button !== 0 || (e.target && e.target.closest && e.target.closest('button'))) return;
+      const r = div.getBoundingClientRect();
+      start = { x: e.clientX, y: e.clientY, left: r.left, top: r.top, id: e.pointerId };
+      // Bắt con trỏ ngay khi nhấn: chuột kéo nhanh ra khỏi viên vẫn theo kịp.
+      try { div.setPointerCapture(e.pointerId); } catch (_) {}
+      window.addEventListener('pointermove', move, true);
+      window.addEventListener('pointerup', end, true);
+      window.addEventListener('pointercancel', end, true);
+      e.preventDefault();
+    });
+    // Nhấp đúp vào viên = bỏ vị trí đã kéo, quay về tự chọn chỗ trống.
+    div.addEventListener('dblclick', e => {
+      if (e.target && e.target.closest && e.target.closest('button')) return;
+      saveHudPos(null);
+      placeHud(true);
+    });
+  }
+
+  function hudButton(text, title, primary) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.title = title;
+    Object.assign(b.style, {
+      display: 'block', width: '100%', textAlign: 'left', color: '#e5e7f3', background: primary ? '#655ed5' : '#2b3350',
+      border: primary ? '0' : '1px solid #6a65a3', borderRadius: '6px', padding: '6px 9px', cursor: 'pointer',
+      font: '11px system-ui,sans-serif', whiteSpace: 'nowrap'
+    });
+    return b;
+  }
+
   function addHud() {
     if (document.getElementById('gps-bridge-hud')) return;
     const div = document.createElement('div');
     div.id = 'gps-bridge-hud';
+    div.title = 'Amee · kéo để di chuyển, nhấp đúp để tự tìm chỗ trống';
     Object.assign(div.style, {
-      position: 'fixed',
-      right: '16px',
-      bottom: '16px',
-      zIndex: '999999',
-      display: 'flex',
-      alignItems: 'center',
-      gap: '9px',
-      padding: '9px 12px',
-      borderRadius: '12px',
-      background: '#161c2b',
-      border: '1px solid #6a65a3',
-      color: '#e5e7f3',
-      font: '11px system-ui,sans-serif',
-      boxShadow: '0 9px 34px #0005',
-      maxWidth: '390px'
+      position: 'fixed', right: '8px', bottom: '8px', zIndex: '999999',
+      display: 'flex', alignItems: 'center', gap: '5px', padding: '3px 3px 3px 8px',
+      borderRadius: '999px', background: 'rgba(22,28,43,0.92)', border: '1px solid #6a65a3',
+      color: '#e5e7f3', font: '11px/16px system-ui,sans-serif', boxShadow: '0 3px 12px #0004',
+      maxWidth: '230px', cursor: 'grab', userSelect: 'none', touchAction: 'none'
     });
     hudDot = document.createElement('span');
-    Object.assign(hudDot.style, {
-      width: '8px',
-      height: '8px',
-      borderRadius: '50%',
-      background: '#94a3b8',
-      flexShrink: '0',
-      transition: 'all 0.2s ease'
-    });
+    Object.assign(hudDot.style, { width: '7px', height: '7px', borderRadius: '50%', background: '#94a3b8', flexShrink: '0', transition: 'all 0.2s ease' });
     hudText = document.createElement('span');
     hudText.textContent = 'Amee · chưa ghép nối';
-    const button = document.createElement('button');
-    button.textContent = 'Gửi phản hồi';
-    button.title = 'Gửi câu trả lời Gemini gần nhất về Amee';
-    Object.assign(button.style, {
-      color: 'white',
-      background: '#655ed5',
-      border: '0',
-      borderRadius: '6px',
-      padding: '7px 9px',
-      cursor: 'pointer',
-      font: '11px system-ui,sans-serif',
-      whiteSpace: 'nowrap'
+    Object.assign(hudText.style, { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: '0' });
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.textContent = '⋯';
+    more.title = 'Tuỳ chọn Amee';
+    more.setAttribute('aria-label', 'Tuỳ chọn Amee');
+    Object.assign(more.style, {
+      flexShrink: '0', width: '20px', height: '20px', padding: '0', border: '0', borderRadius: '50%',
+      background: 'transparent', color: '#c7c9e8', cursor: 'pointer', font: '13px/20px system-ui,sans-serif'
     });
-    button.addEventListener('click', () => capture(true));
-    const diagBtn = document.createElement('button');
-    diagBtn.textContent = 'Kiểm tra bộ chọn';
-    diagBtn.title = 'Kiểm tra các bộ chọn DOM của Gemini (không gửi gì, không đọc nội dung chat)';
-    Object.assign(diagBtn.style, {
-      color: '#e5e7f3',
-      background: '#2b3350',
-      border: '1px solid #6a65a3',
-      borderRadius: '6px',
-      padding: '7px 9px',
-      cursor: 'pointer',
-      font: '11px system-ui,sans-serif',
-      whiteSpace: 'nowrap'
+    hudMenu = document.createElement('div');
+    Object.assign(hudMenu.style, {
+      position: 'absolute', display: 'none', flexDirection: 'column', gap: '5px', padding: '6px', minWidth: '150px',
+      borderRadius: '10px', background: '#161c2b', border: '1px solid #6a65a3', boxShadow: '0 9px 28px #0005', cursor: 'default'
     });
-    diagBtn.addEventListener('click', () => toggleDiagnostics(div));
-    div.append(hudDot, hudText, button, diagBtn);
+    const button = hudButton('Gửi phản hồi', 'Gửi câu trả lời Gemini gần nhất về Amee', true);
+    button.addEventListener('click', () => { hudMenu.style.display = 'none'; capture(true); });
+    const diagBtn = hudButton('Kiểm tra bộ chọn', 'Kiểm tra các bộ chọn DOM của Gemini (không gửi gì, không đọc nội dung chat)', false);
+    diagBtn.addEventListener('click', () => { hudMenu.style.display = 'none'; toggleDiagnostics(div); });
+    const autoBtn = hudButton('Tự tìm chỗ trống', 'Bỏ vị trí đã kéo, đặt HUD vào chỗ không che nút hay chữ của Gemini', false);
+    autoBtn.addEventListener('click', () => { hudMenu.style.display = 'none'; saveHudPos(null); placeHud(true); });
+    hudMenu.append(button, diagBtn, autoBtn);
+    more.addEventListener('click', e => {
+      e.stopPropagation();
+      hudMenu.style.display = hudMenu.style.display === 'none' ? 'flex' : 'none';
+    });
+    document.addEventListener('pointerdown', e => {
+      if (hudMenu && hudMenu.style.display !== 'none' && !(hudEl && hudEl.contains(e.target))) hudMenu.style.display = 'none';
+    }, true);
+    div.append(hudDot, hudText, more, hudMenu);
     document.body.append(div);
+    hudEl = div;
+    enableHudDrag(div);
+    const ready = saved => {
+      hudSavedPos = H ? H.sanitizeSaved(saved) : null;
+      requestAnimationFrame(() => placeHud(true));
+    };
+    try {
+      if (chrome.storage?.local) chrome.storage.local.get(HUD_POS_KEY, v => ready(v && v[HUD_POS_KEY]));
+      else ready(null);
+    } catch (_) { ready(null); }
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => placeHud(false), 200); });
+    // Bố cục Gemini đổi theo lúc (mở chat, thanh bên…): kiểm tra lại định kỳ, chỉ dời khi đang che thứ gì đó.
+    setInterval(() => { if (!document.hidden) placeHud(false); }, 2500);
   }
 
   // ---- Chẩn đoán bộ chọn (Giai đoạn 2, mục 1) ----
@@ -1277,13 +1709,13 @@
 
   // Trong lúc long-poll đang chờ, model/cấp độ tư duy đổi tay trên Gemini được báo riêng để Amee cập nhật ngay.
   async function reportPassiveModel() {
-    if (active || !polling) return;
+    if (active || modelBusy || !polling) return;
     const cur = currentModelOnPage();
-    const thinking = currentThinkingOnPage();
-    const key = `${cur}|${thinking}`;
+    const thinking = thinkingForReport();
+    const key = `${cur}|${thinking || ''}`;
     if (!cur || key === lastPassiveModel) return;
     lastPassiveModel = key;
-    await api({ type: 'GPS_MODEL_PASSIVE', current: cur, thinking }).catch(() => {});
+    await api({ type: 'GPS_MODEL_PASSIVE', current: cur, ...(thinking === undefined ? {} : { thinking }), clientId: CLIENT_ID }).catch(() => {});
   }
 
   addHud();

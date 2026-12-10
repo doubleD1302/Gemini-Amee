@@ -9,8 +9,8 @@ const {Bridge, loadOrCreateState} = require('../desktop/bridge.cjs');
 async function harness(opts){
   const bridge=new Bridge(opts);await bridge.start();
   const {url,token}=bridge.info();
-  async function call(route,method='GET',body,auth=true){
-    const response=await fetch(url+route,{method,headers:{...(auth?{Authorization:`Bearer ${token}`}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  async function call(route,method='GET',body,auth=true,headers={}){
+    const response=await fetch(url+route,{method,headers:{...(auth?{Authorization:`Bearer ${token}`}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})});
     return {status:response.status,data:await response.json()};
   }
   return {bridge,call};
@@ -32,6 +32,31 @@ test('local HTTP bridge authenticates and relays exactly one job and final reply
     assert.equal(bridge.getJob(job.id).answer,'Your answer');
     const duplicate=await call('/v1/result','POST',{id:job.id,status:'error',text:'late'});assert.equal(duplicate.data.duplicate,true);
     assert.equal(bridge.getJob(job.id).status,'final');
+  }finally{await bridge.stop();}
+});
+
+test('HTTP relay and manual paste never finalize a clipped answer',async()=>{
+  const {bridge,call}=await harness({port:0});
+  try{
+    for(const manual of [true,false]){
+      for(const length of [200000,200001]){
+        const job=bridge.enqueue('q','p',[]);
+        const text='ế'.repeat(length);
+        if(manual && length>200000)assert.throws(()=>bridge.completeManually(job.id,text),/200.000/);
+        else if(manual)bridge.completeManually(job.id,text);
+        else assert.equal((await call('/v1/result','POST',{id:job.id,status:'final',text})).status,200);
+        const result=bridge.getJob(job.id);
+        assert.equal(result.status,length===200000?'final':'error');
+        if(length===200000)assert.equal(result.answer,text);
+        else assert.equal(result.code,'response_too_long');
+      }
+    }
+    const boundary='x'.repeat(180000);
+    for(const originalLength of [undefined,180004,180000]){
+      const job=bridge.enqueue('q','p',[]);
+      await call('/v1/result','POST',{id:job.id,status:'final',text:boundary,originalLength},true,{'X-GPS-Extension-Version':originalLength===undefined?'0.13.0':'0.13.1'});
+      assert.equal(bridge.getJob(job.id).status,originalLength===boundary.length?'final':'error');
+    }
   }finally{await bridge.stop();}
 });
 
@@ -71,6 +96,30 @@ test('newChat/expectConversation are delivered; conversationUrl and error code a
     await call('/v1/result','POST',{id:j.id,status:'error',text:'mismatch',code:'conversation_mismatch'});
     assert.equal(bridge.getJob(j.id).code,'conversation_mismatch');
   }finally{await bridge.stop();}
+});
+
+test('restart retains the working fallback port and token even after the configured port becomes free', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'amee-pair-port-'));
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}));
+  const file = path.join(dir,'bridge-state.json');
+  const state = loadOrCreateState(file);
+  const busy = new Bridge({port:0});
+  await busy.start();
+  state.port = busy.port;
+  const original = new Bridge({port:state.port,token:state.token});
+  let restarted;
+  try {
+    await original.start();
+    require('../desktop/bridge.cjs').saveState(file,{...state,fallbackPort:original.port});
+    await original.stop();
+    await busy.stop();
+    restarted = new Bridge(loadOrCreateState(file));
+    await restarted.start();
+    assert.equal(restarted.port, original.port);
+    const health = await fetch(restarted.info().url + '/v1/health', {headers:{Authorization:'Bearer '+state.token}});
+    assert.equal(health.status,200);
+    assert.equal((await health.json()).tabConnected,false);
+  } finally { await restarted?.stop(); await original.stop(); await busy.stop(); }
 });
 
 test('cancel tells the extension to stop and blocks later results',async()=>{
@@ -273,7 +322,11 @@ test('/v1/pair: a denial returns no token and starts a cooldown; only one reques
     for (let i = 0; i < 50 && !release; i++) await new Promise(r => setTimeout(r, 10));
     const busy = await rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_B });
     assert.equal(busy.status, 409);
+    const joined = rawPost(url, '/v1/pair', { Origin: 'chrome-extension://' + EXT_A });
+    // Wait for the second handler to receive a response object before resolving the shared decision.
+    await new Promise(resolve => bridge.server.once('request', resolve));
     release(false);
+    assert.equal((await joined).status, 403);
     const denied = await first;
     assert.equal(denied.status, 403);
     assert.equal(denied.data.token, undefined);

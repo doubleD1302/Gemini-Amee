@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
+const { createInterface } = require('node:readline');
 const { Bm25Index, queryTerms, bestWindow } = require('./bm25.cjs');
 const { fenceFor, clip } = require('./agent-protocol.cjs');
 const { normalizeReplyLanguage, replyLanguageLine } = require('./language.cjs');
@@ -166,6 +167,47 @@ function scanProject(root, forceRefresh = false) {
   return result;
 }
 
+// Interactive tools walk the requested directory independently of the bounded context index.
+async function* projectEntries(root, scope = '', maxDepth = Infinity, signal) {
+  const base = await fsp.realpath(root);
+  const rules = loadGitignore(base);
+  const prefix = scope === '.' ? '' : scope.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/$/, '');
+  function allowed(rel, directory) {
+    const name = path.posix.basename(rel);
+    return !isPrivate(name) && !gitignored(rules, rel, directory) && (directory
+      ? !BLOCKED_DIRS.has(name) && !name.startsWith('.git')
+      : (!name.startsWith('.') || ALLOWED_DOTFILES.has(name.toLowerCase())) && isTextCandidate(name));
+  }
+  async function* walk(rel, depth) {
+    signal?.throwIfAborted();
+    const entries = await fsp.readdir(path.join(base, rel), {withFileTypes:true});
+    entries.sort((a,b) => a.name.localeCompare(b.name, 'en') || (a.name < b.name ? -1 : 1));
+    for (const entry of entries) {
+      signal?.throwIfAborted();
+      const child = path.posix.join(rel, entry.name);
+      const dir = entry.isDirectory();
+      if ((!dir && !entry.isFile()) || !allowed(child, dir)) continue;
+      yield {path:child, directory:dir};
+      if (dir && depth < maxDepth) yield* walk(child, depth + 1);
+    }
+  }
+  if (prefix) {
+    validateRelative(prefix);
+    const parts = prefix.split('/');
+    if (parts.some(s => !s || s === '.' || s === '..')) throw new Error('Invalid project path');
+    for (let i=0; i<parts.length; i++) {
+      const rel = parts.slice(0,i+1).join('/');
+      const st = await fsp.lstat(path.join(base,rel)).catch(e => { if(e.code !== 'ENOENT') throw e; });
+      if (!st || st.isSymbolicLink() || !allowed(rel,st.isDirectory())) return;
+      if (!st.isDirectory()) {
+        if (i === parts.length-1 && st.isFile()) yield {path:rel,directory:false};
+        return;
+      }
+    }
+  }
+  yield* walk(prefix,1);
+}
+
 function readProjectFile(root, relative) {
   const { real, stat } = resolveInside(root, relative);
   if (stat.size > MAX_TEXT_BYTES) throw new Error('File too large for preview');
@@ -259,9 +301,12 @@ function searchProject(root, query, index = scanProject(root)) {
  * Tìm kiếm bất đồng bộ: đọc theo lô và nhường event loop để UI không bị đơ.
  * `matcher(line)` trả true/false; mặc định là chuỗi con không phân biệt hoa thường.
  */
-async function grepProject(root, query, { regex = false, caseSensitive = false, pathPrefix = '', max = MAX_SEARCH_MATCHES, signal } = {}) {
+async function grepPage(root, query, { regex = false, caseSensitive = false, pathPrefix = '', max = MAX_SEARCH_MATCHES, signal, cursor = '0:0', fileLimit = MAX_INDEX, charLimit = Infinity } = {}) {
   const raw = String(query || '').slice(0, 300);
-  if (!raw.trim()) return [];
+  const page = {results:[], scanned:0, skipped:0, next:null};
+  if (!raw.trim()) return page;
+  if (!/^\d+:\d+$/.test(cursor)) throw new Error('Cursor không hợp lệ.');
+  const [startFile,startLine] = cursor.split(':').map(Number);
   let test;
   if (regex) {
     let re;
@@ -271,38 +316,62 @@ async function grepProject(root, query, { regex = false, caseSensitive = false, 
     const needle = caseSensitive ? raw : raw.toLowerCase();
     test = line => (caseSensitive ? line : line.toLowerCase()).includes(needle);
   }
-  const index = scanProject(root);
-  const base = index.root;
-  const prefix = String(pathPrefix || '').replace(/\\/g, '/').replace(/^\.?\/?/, '').replace(/\/$/, '');
-  const candidates = index.files.filter(f => !prefix || f.path === prefix || f.path.startsWith(prefix + '/'));
-  const results = [];
-  const BATCH = 24;
-  for (let i = 0; i < candidates.length && results.length < max; i += BATCH) {
-    if (signal && signal.aborted) break;
-    const batch = candidates.slice(i, i + BATCH);
-    const texts = await Promise.all(batch.map(async f => {
-      try {
-        const real = path.join(base, f.path);
-        const st = await fsp.lstat(real);
-        if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_TEXT_BYTES) return null;
-        const buf = await fsp.readFile(real);
-        if (buf.includes(0)) return null;
-        return buf.toString('utf8');
-      } catch { return null; }
-    }));
-    for (let b = 0; b < batch.length && results.length < max; b++) {
-      const file = batch[b];
-      if (!regex && file.path.toLowerCase().includes(String(raw).toLowerCase())) results.push({ path: file.path, line: 0, snippet: 'Filename match' });
-      const text = texts[b];
-      if (text == null) continue;
-      const lines = text.split(/\r?\n/);
-      for (let n = 0; n < lines.length && results.length < max; n++) {
-        if (test(lines[n])) results.push({ path: file.path, line: n + 1, snippet: lines[n].trim().slice(0, 200) });
-      }
+  let index = -1, characters = 0;
+  function append(hit, nextLine) {
+    const cost = hit.path.length + hit.snippet.length + 30;
+    if (page.results.length && characters + cost > charLimit) {
+      page.next = index + ':' + hit.line;
+      return;
     }
-    await new Promise(r => setImmediate(r));
+    page.results.push(hit);
+    characters += cost;
+    if (page.results.length >= max) page.next = index + ':' + nextLine;
   }
-  return results;
+  for await (const file of projectEntries(root,pathPrefix,Infinity,signal)) {
+    if (file.directory || ++index < startFile) continue;
+    if (page.scanned >= fileLimit) { page.next = index + ':0'; break; }
+    page.scanned++;
+    const from = index === startFile ? startLine : 0;
+    if (!from && !regex && test(file.path)) {
+      append({path:file.path,line:0,snippet:'Filename match'},1);
+      if (page.next) break;
+    }
+    const checkpoint = page.results.length, previousChars = characters;
+    let input;
+    try {
+      const {real,stat} = resolveInside(root,file.path);
+      let lines;
+      if (stat.size <= MAX_TEXT_BYTES) {
+        const buf = await fsp.readFile(real,{signal});
+        if (buf.includes(0)) { page.skipped++; continue; }
+        lines = buf.toString('utf8').split(/\r?\n/);
+      } else {
+        input = fs.createReadStream(real,{encoding:'utf8',signal});
+        lines = createInterface({input,crlfDelay:Infinity});
+      }
+      let n = 0;
+      for await (const line of lines) {
+        n++;
+        if (line.includes('\0')) throw new Error('Binary file');
+        if (page.next || n < from || !test(line)) continue;
+        append({path:file.path,line:n,snippet:line.trim().slice(0,200)},n+1);
+        if (page.next && !input) break;
+      }
+      if (page.next) return page;
+    } catch (error) {
+      signal?.throwIfAborted();
+      page.results.length = checkpoint;
+      characters = previousChars;
+      page.next = null;
+      page.skipped++;
+    } finally { input?.destroy(); }
+    if (page.scanned % 24 === 0) await new Promise(r => setImmediate(r));
+  }
+  return page;
+}
+
+async function grepProject(root, query, options) {
+  return (await grepPage(root,query,{...options,fileLimit:Infinity})).results;
 }
 
 /* ---------- Chọn ngữ cảnh ---------- */
@@ -432,7 +501,7 @@ function searchCode(root, query, { limit = 10 } = {}) {
     } catch { /* file đã đổi/không đọc được: bỏ đoạn trích */ }
     return { path: h.path, score: Math.round(h.score * 100) / 100, symbols: h.symbols, window, snippet };
   });
-  return { results, indexed: entry.idx.size, partial: entry.partial, terms };
+  return { results, indexed: entry.idx.size, partial: entry.partial || index.truncated, terms };
 }
 /** Trích đoạn liên quan khi file dài hơn ngân sách: vài dòng đầu (import/khai báo) + cửa sổ khớp nhất. null nếu không có gì tốt hơn đầu file. */
 function relevantExcerpt(content, window, remaining) {
@@ -570,7 +639,7 @@ function buildContext(root, question, { activePath = '', maxFiles = ctxFiles, ma
   return { prompt, included, pinned: pinnedList.filter(p => included.includes(p)), totalFiles: index.files.length, truncated: index.truncated, characters: prompt.length };
 }
 module.exports = {
-  scanProject, readProjectFile, writeProjectFile, removeProjectFile, searchProject, grepProject, buildContext, buildCondensedTree,
+  scanProject, projectEntries, readProjectFile, writeProjectFile, removeProjectFile, searchProject, grepPage, grepProject, buildContext, buildCondensedTree,
   resolveInside, resolveWriteTarget, isPrivate, clearScanCache, pinnedPaths, configureContext, searchCode, ensureBm25, extractTerms, parseGitignore, gitignored,
   limits: { MAX_INDEX, MAX_TEXT_BYTES, CONTEXT_DEFAULT_FILES, CONTEXT_DEFAULT_CHARS }
 };

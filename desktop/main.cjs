@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, dialog, ipcMain, shell, clipboard, Notification } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, clipboard, Notification, powerMonitor } = require('electron');
 const { Notifier } = require('./notify.cjs');
 const workspace = require('./workspace.cjs');
 const tools = require('./tools.cjs');
@@ -20,7 +20,8 @@ const git = require('./git.cjs');
 const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
 const { CliProfileStore } = require('./cli-profiles.cjs');
-const { CliService } = require('./cli-runner.cjs');
+const { CliService, cliHistoryId } = require('./cli-runner.cjs');
+const { WorkHistory, ChatHistory } = require('./work-history.cjs');
 const attachmentsLib = require('./attachments.cjs');
 const { ReceivedStore } = require('./received.cjs');
 const { RemoteServer, loadOrCreateToken, saveToken, newToken, lanAddresses, liteAgent } = require('./remote.cjs');
@@ -87,6 +88,7 @@ let runner = null;            // phiên chính ('main')
 let sessionStore = null;
 const runners = new Map();    // id -> AgentRunner (tối đa 3 phiên song song: main, s2, s3)
 const EXTRA_SLOTS = ['s2', 's3'];
+const creatingSessions = new Set();
 let checkpoints = null;
 let settingsStore = null;
 let defaultCheckpointDir = '';
@@ -108,7 +110,10 @@ const notifier = new Notifier({ Notification, getWindow: () => mainWindow });
 const CONV_RE = /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[A-Za-z0-9_-]+/;
 
 function publicBridgeInfo() {
-  const { url, connected, appVersion, protocol, extension } = bridge.info();
+  const { url, connected, appVersion, protocol, extension, browser, competingClients } = bridge.info();
+  if (browser || competingClients > 1) {
+    return { url, connected, appVersion, protocol, extension, ...(browser ? { browser } : {}), ...(competingClients > 1 ? { competingClients } : {}) };
+  }
   return { url, connected, appVersion, protocol, extension };
 }
 function toUI(index) {
@@ -128,7 +133,11 @@ function R(sid) {
   return r;
 }
 function listSessions() {
-  return [...runners.entries()].map(([id, r]) => ({ id, goal: r.run.goal, status: r.run.status, turn: r.run.turn, pending: r.pending.length }));
+  return [...runners.entries()].map(([id, r]) => ({
+    id, runId: r.run.id, goal: r.run.goal, status: r.run.status, turn: r.run.turn, pending: r.pending.length,
+    queued: r.queue ? r.queue.length : 0,
+    ...(r.worktreeInfo ? { worktree: { path: r.worktreeInfo.path, branch: r.worktreeInfo.branch } } : {})
+  }));
 }
 /** Cài đặt áp dụng ngay (không cần mở lại ứng dụng). */
 function applyLiveSettings(s) {
@@ -145,11 +154,15 @@ function settingsPayload(extra = {}) {
   const languages = Object.entries(REPLY_LANGUAGES).map(([id, { label }]) => ({ id, label }));
   return { settings: settingsStore.get(), defaults: SETTING_DEFAULTS, ranges: SETTING_RANGES, labels: SETTING_LABELS, languages, restartKeys: RESTART_KEYS, version: APP_VERSION, checkpointDirInUse: checkpoints ? checkpoints.dir : '', ...extra };
 }
-function makeRunner(slot) {
+function makeRunner(slot, opts = {}) {
   const sid = slot || 'main';
   const cfg = settingsStore ? settingsStore.get() : SETTING_DEFAULTS;
-  const root = currentRoot;
-  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), replyLanguage: cfg.replyLanguage, bridge, workspace, tools, checkpoints, getRoot: () => root, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1 });
+  const mainRoot = currentRoot;
+  const wt = opts.worktree || null;
+  const activeRoot = wt ? wt.path : mainRoot;
+  const worktreeInfo = wt ? { path: wt.path, branch: wt.branch || '', slot: sid } : null;
+  const r = new AgentRunner({ defaultAutoEdits: cfg.autoApplyEdits === true, defaultAutoExec: cfg.autoRunCommands === true, maxTurns: cfg.maxTurns, contextBudgetChars: budgetCharsFromSettings(cfg), replyLanguage: cfg.replyLanguage, bridge, workspace, tools, checkpoints, getRoot: () => activeRoot, sessions: sessionStore, rules: rulesStore, terminal, preview, slot, isMulti: () => runners.size > 1, worktreeInfo });
+  if (wt) r._worktreeMeta = { mainRoot, path: wt.path, baseline: wt.baseline || {} };
   let lastStatus = '';
   let lastPendingIds = '';
   r.on('state', snapshot => {
@@ -177,18 +190,47 @@ function makeRunner(slot) {
   runners.set(sid, r);
   return r;
 }
-function closeSession(id) {
+async function closeSession(id) {
   const r = runners.get(id);
   if (!r) return;
+  if (r._worktreeMeta) {
+    const wt = r._worktreeMeta;
+    const answer = await dialog.showMessageBox(mainWindow, { type: 'question', message: 'Đóng phiên và xóa bản làm việc riêng?', detail: wt.path, buttons: ['Giữ phiên', 'Đóng và xóa worktree'], defaultId: 0, cancelId: 0 });
+    if (answer.response !== 1 || runners.get(id) !== r) return;
+  }
   try { r.cancel(); } catch { /* ignore */ }
   r.dispose();
   runners.delete(id);
-  if (currentRoot && sessionStore) sessionStore.clear(currentRoot, id);
+  if (r._worktreeMeta) {
+    await git.removeWorktree(r._worktreeMeta.mainRoot, r._worktreeMeta.path).catch(() => {});
+    sessionStore.clear(r._worktreeMeta.path, id);
+    fs.rmSync(r._worktreeMeta.path + '.json', { force: true });
+  } else if (currentRoot && sessionStore) {
+    sessionStore.clear(currentRoot, id);
+  }
+}
+function worktreePath(root, slot) {
+  const key = require('node:crypto').createHash('sha1').update(String(root)).digest('hex').slice(0, 12);
+  return path.join(app.getPath('userData'), 'worktrees', `${key}-${slot}`);
+}
+function saveWorktree(wt) {
+  const file = wt.path + '.json';
+  fs.writeFileSync(file + '.tmp', JSON.stringify({ root: wt.mainRoot, branch: wt.branch, baseline: wt.baseline }));
+  fs.renameSync(file + '.tmp', file);
 }
 function startProjectRunners(restoreSlots = true) {
   runner = makeRunner('');
-  if (restoreSlots && currentRoot) {
-    for (const slot of EXTRA_SLOTS) if (sessionStore.load(currentRoot, slot)) makeRunner(slot);
+  if (currentRoot) {
+    for (const slot of EXTRA_SLOTS) {
+      const dir = worktreePath(currentRoot, slot);
+      if (fs.existsSync(dir + '.json')) {
+        try {
+          const saved = JSON.parse(fs.readFileSync(dir + '.json', 'utf8'));
+          if (saved.root !== currentRoot || !saved.baseline || !fs.existsSync(path.join(dir, '.git'))) throw new Error(dir);
+          makeRunner(slot, { worktree: { path: dir, branch: saved.branch, baseline: saved.baseline } });
+        } catch { restoreWarning = `Không khôi phục được worktree. Kiểm tra thư mục ${dir}.`; }
+      } else if (restoreSlots && sessionStore.load(currentRoot, slot)) makeRunner(slot);
+    }
   }
 }
 function activateWorkspace(index, { force = false, restoreSlots = true } = {}) {
@@ -235,7 +277,8 @@ function createWindow() {
     }
   });
   if (process.platform !== 'darwin') mainWindow.removeMenu();
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  // Luôn mở phóng to toàn màn hình (vẫn giữ thanh tiêu đề + thanh tác vụ); thu nhỏ lại thì về 1480×920.
+  mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action:'deny' };
@@ -270,8 +313,10 @@ app.whenReady().then(async () => {
   const settings = settingsStore.get();
   const stateFile = path.join(userData, 'bridge-state.json');
   const state = loadOrCreateState(stateFile);
-  if (settings.bridgePort !== state.port) { state.port = settings.bridgePort; try { saveState(stateFile, state); } catch { /* vẫn chạy với cổng này */ } }
-  bridge = new Bridge({ token: state.token, port: state.port, trustedExtensions: state.trustedExtensions });
+  if (settings.bridgePort !== state.port) { state.port = settings.bridgePort; delete state.fallbackPort; }
+  bridge = new Bridge({ token: state.token, port: state.port, fallbackPort: state.fallbackPort, trustedExtensions: state.trustedExtensions, lastBrowser: state.lastBrowser });
+  powerMonitor?.on('suspend', () => bridge.suspend());
+  powerMonitor?.on('resume', () => bridge.resume());
   // Ghép nối tự động: extension chưa có token xin kết nối → hỏi người dùng bằng hộp thoại hệ thống (không tự cho phép).
   bridge.onPairRequest = async ({ extensionId, version }) => {
     const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
@@ -289,11 +334,20 @@ app.whenReady().then(async () => {
     state.trustedExtensions = list;
     try { saveState(stateFile, state); } catch { /* vẫn chạy; lần sau extension phải xin lại */ }
   });
+  bridge.on('browser-detected', browser => {
+    if (browser && state.lastBrowser !== browser) {
+      state.lastBrowser = browser;
+      try { saveState(stateFile, state); } catch { /* vẫn chạy */ }
+    }
+    notifyStatus();
+  });
   // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): kiểm tra loại bằng magic bytes, lưu ngoài dự án; giao diện chỉ thấy metadata.
   received = new ReceivedStore(path.join(userData, 'received'));
   bridge.onReceiveFile = ({ name, data }) => received.save({ name, data });
   bridge.on('ui', ev => send('studio:ui', ev));
   await bridge.start();
+  state.fallbackPort = bridge.portFallback ? bridge.port : undefined;
+  try { saveState(stateFile, state); } catch { /* bridge remains available for this run */ }
   defaultCheckpointDir = path.join(userData, 'checkpoints');
   let cpDir = defaultCheckpointDir;
   if (settings.checkpointDir) { try { cpDir = validateCheckpointDir(settings.checkpointDir, currentRoot); } catch { cpDir = defaultCheckpointDir; } }
@@ -302,10 +356,15 @@ app.whenReady().then(async () => {
   preview = new WebPreview({ createWindow: opts => new BrowserWindow(opts), onChange: st => send('studio:preview', st) });
   terminal = new TerminalManager();
   terminal.on('update', list => send('studio:terminal', list));
-  sessionStore = new SessionStore(path.join(userData, 'sessions'));
+  const history = new WorkHistory(path.join(userData, 'work-history'), row => send('studio:work-history', row));
+  sessionStore = new SessionStore(path.join(userData, 'sessions'), (root, slot, data) => {
+    const wt = runners.get(slot)?._worktreeMeta;
+    history.save(wt?.path === root ? wt.mainRoot : root, 'agent', slot, root, data);
+  });
   // CLI (Codex / Antigravity): profile lưu ở userData; mỗi profile một thư mục đăng nhập riêng trong thư mục người dùng.
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
-  cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, attachDir: path.join(app.getPath('userData'), 'cli-attachments') });
+  cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, attachDir: path.join(userData, 'cli-attachments'), sessionDir: path.join(userData, 'cli-sessions'),
+    onSave: (root, slot, data) => history.save(root, 'cli', slot, root, data) });
   cli.emitNew = s => {
     s.on('state', st => { send('studio:cli', st); if (remote) remote.broadcast('cli', st); });
     s.on('finished', info => {
@@ -356,6 +415,87 @@ app.whenReady().then(async () => {
   bridge.onGetWorkspace = async () => currentIndex();
   ipcMain.handle('studio:init', () => ({ workspace: currentIndex(), connection: publicBridgeInfo(), projects: projects.snapshot(), restoreWarning }));
   ipcMain.handle('projects:list', () => projects.snapshot());
+  const chats = new ChatHistory(userData);
+  ipcMain.on('history:chats', event => {
+    try { event.returnValue = { data: chats.load() }; }
+    catch (error) { event.returnValue = { error: error.message }; }
+  });
+  ipcMain.on('history:save-chats', (event, ids, changed) => {
+    try {
+      chats.save(ids, changed);
+      event.returnValue = { ok: true };
+    } catch (error) { event.returnValue = { error: error.message }; }
+  });
+  const imported = new Set();
+  ipcMain.handle('projects:history', () => projects.snapshot().projects.flatMap(project => project.folders.flatMap(root => {
+    const rows = history.summaries(root);
+    if (!imported.has(root)) {
+      for (const slot of ['main', ...EXTRA_SLOTS]) {
+        const sources = slot === 'main' ? [root] : [root, worktreePath(root, slot)];
+        for (const source of sources) {
+          const data = sessionStore.load(source, slot === 'main' ? '' : slot);
+          if (data?.run.id && ![...rows.values()].some(r => r.nativeId === data.run.id && r.sourceRoot === source)) history.save(root, 'agent', slot, source, data);
+        }
+      }
+      const dir = path.join(cli.sessionDir, require('node:crypto').createHash('sha256').update(root).digest('hex'));
+      if (fs.existsSync(dir)) for (const name of fs.readdirSync(dir)) {
+        if (!/^cli\d{1,3}\.json$/.test(name)) continue;
+        const slot = name.slice(0, -5);
+        try {
+          const file = path.join(dir, name);
+          const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (data.root !== root) continue;
+          data.historyId = cliHistoryId(data, slot);
+          data.savedAt ||= fs.statSync(file).mtimeMs;
+          if (![...rows.values()].some(r => r.nativeId === data.historyId && r.kind === 'cli')) history.save(root, 'cli', slot, root, data);
+        } catch { /* A damaged legacy slot does not hide other sessions. */ }
+      }
+      imported.add(root);
+    }
+    return [...rows.values()];
+  })));
+  ipcMain.handle('projects:open-history', (_event, projectId, root, id) => {
+    if (projects.folder(projectId, root) !== currentRoot) throw new Error('Dự án đang mở đã thay đổi.');
+    const { row, data } = history.read(currentRoot, id);
+    if (row.kind === 'agent') {
+      const candidates = [...runners.values()].filter(r => r.getRoot() === row.sourceRoot);
+      const live = candidates.find(r => r.run.id === row.nativeId);
+      if (live) return { slot: live.slot || 'main' };
+      const saved = candidates.find(r => !r.run.id && r.previousSession()?.id === row.nativeId);
+      if (saved) { saved.resume({ continueRun: false }); return { slot: saved.slot || 'main' }; }
+      if (row.sourceRoot !== currentRoot) return { transcript: data.steps.map(s => s.text || s.output || s.label).filter(Boolean).join('\n\n') };
+      let target = candidates.find(r => !r.run.id && !r.queue.length && !r.pending.length);
+      if (!target) {
+        const slot = EXTRA_SLOTS.find(s => !runners.has(s) && !creatingSessions.has(s));
+        target = slot ? makeRunner(slot) : candidates.find(r => !r._running && !r.queue.length && !r.pending.length);
+      }
+      if (!target) throw new Error('Các phiên Agent đang bận. Hãy mở lại sau khi một phiên hoàn thành.');
+      target.flushSession(true);
+      target.reset();
+      sessionStore.save(currentRoot, data, target.slot);
+      target.resume({ continueRun: false });
+      return { slot: target.slot || 'main' };
+    }
+    const original = cli.sessions.get(row.slot) || (cli.sessions.size < 8 ? cli.session(row.slot) : null);
+    const live = [...cli.sessions.values()].find(s => s.state.historyId === row.nativeId);
+    if (live) return { slot: live.id };
+    let target = original;
+    if (!target || target.state.status === 'running' || target.state.queue.length) {
+      const available = [...cli.sessions.values()].filter(s => !s.state.queue.length && s.state.status !== 'running');
+      target = available.find(s => !s.state.items.length);
+      if (!target && cli.sessions.size < 8) {
+        let i = 1;
+        while (cli.sessions.has('cli' + i)) i++;
+        target = cli.session('cli' + i);
+      }
+      if (!target || target.state.queue.length) target = available[0];
+      if (!target) throw new Error('Phiên CLI đang bận. Hãy mở lại khi phiên hoàn thành.');
+    }
+    target._saveQueue();
+    target.restoreSaved(currentRoot, { ...data, queue: [] });
+    target._emit(true);
+    return { slot: target.id };
+  });
   ipcMain.handle('projects:open', (_event, id, root) => {
     const index = workspace.scanProject(projects.folder(id, root));
     projects.activate(id, index.root);
@@ -494,7 +634,8 @@ app.whenReady().then(async () => {
   ipcMain.handle('studio:read-clipboard', () => clipboard.readText());
   ipcMain.handle('studio:open-gemini', (_event, targetBrowser) => {
     const url = 'https://gemini.google.com/app';
-    if (targetBrowser === 'edge') {
+    const resolved = (!targetBrowser || targetBrowser === 'default') ? (bridge.preferredBrowser() || 'default') : targetBrowser;
+    if (resolved === 'edge') {
       const edgePath1 = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
       const edgePath2 = 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe';
       const edgeBin = fs.existsSync(edgePath1) ? edgePath1 : (fs.existsSync(edgePath2) ? edgePath2 : 'msedge');
@@ -506,7 +647,7 @@ app.whenReady().then(async () => {
         return false;
       }
     }
-    if (targetBrowser === 'chrome') {
+    if (resolved === 'chrome') {
       const chromePath1 = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
       const chromePath2 = 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe';
       const chromeBin = fs.existsSync(chromePath1) ? chromePath1 : (fs.existsSync(chromePath2) ? chromePath2 : 'chrome');
@@ -562,6 +703,8 @@ app.whenReady().then(async () => {
   });
   // ----- Xem trước web (chỉ localhost). Mở/chụp do người dùng bấm; agent phải qua thẻ duyệt (preview_open/preview_screenshot) -----
   ipcMain.handle('preview:status', () => preview.status());
+  ipcMain.handle('preview:logs', (_event, opts) => preview.logs(opts && typeof opts === 'object' ? opts : {}));
+  ipcMain.handle('preview:clear-logs', () => preview.clearLogs());
   ipcMain.handle('preview:open', (_event, url) => preview.open(String(url || '')));
   ipcMain.handle('preview:close', () => { preview.close(); return preview.status(); });
   ipcMain.handle('preview:capture-attach', async (_event, sid) => {
@@ -595,8 +738,13 @@ app.whenReady().then(async () => {
   });
   // ----- Agent -----
   ipcMain.handle('agent:state', (_event, sid) => R(sid).snapshot());
+  ipcMain.handle('agent:set-requirements', (_event, text, runId, sid) => R(sid).setRequirements(text, runId));
   ipcMain.handle('agent:start', (_event, goal, sid) => R(sid).start(goal));
   ipcMain.handle('agent:reply', (_event, text, sid) => R(sid).reply(text));
+  ipcMain.handle('agent:queue', (_event, text, opts, sid) => R(sid).enqueuePrompt(text, opts && typeof opts === 'object' ? opts : {}));
+  ipcMain.handle('agent:unqueue', (_event, qid, sid) => R(sid).removeQueued(qid));
+  ipcMain.handle('agent:clear-queue', (_event, sid) => R(sid).clearQueue());
+  ipcMain.handle('agent:run-queued', (_event, sid) => R(sid).runNextQueued());
   ipcMain.handle('agent:retry', (_event, sid) => R(sid).retry());
   ipcMain.handle('agent:rotate-next', (_event, sid) => R(sid).rotateNext());
   ipcMain.handle('agent:previous', (_event, sid) => R(sid).previousSession());
@@ -627,24 +775,49 @@ app.whenReady().then(async () => {
     return out;
   });
   ipcMain.handle('agent:job-prompt', (_event, id) => runner.getJobPrompt(id));   // job id là toàn cục (chung một bridge)
-  ipcMain.handle('agent:checkpoints', () => runner.listCheckpoints());
+  ipcMain.handle('agent:checkpoints', (_event, sid) => R(sid).listCheckpoints());
   ipcMain.handle('agent:undo', (_event, id, force, sid) => R(sid).undo(String(id), !!force));
-  // ----- Nhiều phiên song song: mỗi phiên một AgentRunner + một cuộc trò chuyện Gemini; chung bridge (hàng đợi gắn sessionId) -----
+  ipcMain.handle('agent:redo', (_event, id, force, sid) => R(sid).redo(String(id), !!force));
+  ipcMain.handle('agent:undo-milestone', (_event, milestoneId, force, sid) => R(sid).undoMilestone(String(milestoneId), !!force));
+  ipcMain.handle('agent:redo-milestone', (_event, milestoneId, force, sid) => R(sid).redoMilestone(String(milestoneId), !!force));
+  // ----- Nhiều phiên song song: mỗi phiên một AgentRunner + một cuộc trò chuyện Gemini; tuỳ chọn cô lập bằng git worktree ngoài project -----
   ipcMain.handle('agent:sessions', () => listSessions());
-  ipcMain.handle('agent:new-session', () => {
-    requireWorkspace();
-    const slot = EXTRA_SLOTS.find(x => !runners.has(x));
+  ipcMain.handle('agent:new-session', async (_event, opts) => {
+    const mainRoot = requireWorkspace();
+    const slot = EXTRA_SLOTS.find(x => !runners.has(x) && !creatingSessions.has(x));
     if (!slot) throw new Error('Tối đa 3 phiên song song. Hãy đóng bớt một phiên.');
-    makeRunner(slot);
+    let wt = null;
+    if (opts && opts.worktree === true) {
+      creatingSessions.add(slot);
+      try {
+        wt = await git.createWorktree(mainRoot, worktreePath(mainRoot, slot));
+        saveWorktree({ ...wt, mainRoot });
+        if (currentRoot !== mainRoot) throw new Error('Đã đổi dự án. Worktree được lưu trong dự án ban đầu.');
+      } finally { creatingSessions.delete(slot); }
+    }
+    makeRunner(slot, { worktree: wt });
     send('studio:sessions', listSessions());
     return slot;
   });
-  ipcMain.handle('agent:close-session', (_event, sid) => {
+  ipcMain.handle('agent:close-session', async (_event, sid) => {
     const id = String(sid || '');
     if (id === 'main' || !runners.has(id)) throw new Error('Không đóng được phiên này.');
-    closeSession(id);
+    await closeSession(id);
     send('studio:sessions', listSessions());
     return listSessions();
+  });
+  ipcMain.handle('agent:worktree-diff', (_event, sid) => {
+    const r = R(sid);
+    if (!r._worktreeMeta) throw new Error('Phiên này không chạy trong git worktree cô lập.');
+    return git.diffWorktree(r._worktreeMeta.mainRoot, r._worktreeMeta.path, r._worktreeMeta.baseline);
+  });
+  ipcMain.handle('agent:worktree-apply', (_event, sid) => {
+    const r = R(sid);
+    if (!r._worktreeMeta) throw new Error('Phiên này không chạy trong git worktree cô lập.');
+    const res = git.applyWorktree(r._worktreeMeta.mainRoot, r._worktreeMeta.path, r._worktreeMeta.baseline, checkpoints, sid || 's2');
+    saveWorktree({ ...r._worktreeMeta, branch: r.worktreeInfo.branch });
+    for (const p of res.paths) send('studio:file-written', { path: p });
+    return res;
   });
   // ----- CLI: Codex CLI / Antigravity CLI -----
   ipcMain.handle('cli:profiles', () => cliProfiles.list());
@@ -662,6 +835,14 @@ app.whenReady().then(async () => {
     const o = opts && typeof opts === 'object' ? opts : {};
     return cli.session(sid).send(String(prompt == null ? '' : prompt), { profileId: String(o.profileId || ''), model: String(o.model || ''), effort: String(o.effort || ''), speed: o.speed === true, newThread: o.newThread === true, attachments: Array.isArray(o.attachments) ? o.attachments : undefined });
   });
+  ipcMain.handle('cli:queue', (_event, sid, prompt, opts) => {
+    requireWorkspace();
+    const o = opts && typeof opts === 'object' ? opts : {};
+    return cli.session(sid).enqueue(String(prompt == null ? '' : prompt), { profileId: String(o.profileId || ''), model: String(o.model || ''), effort: String(o.effort || ''), speed: o.speed === true, queueOnly: o.queueOnly === true });
+  });
+  ipcMain.handle('cli:unqueue', (_event, sid, qid) => cli.session(sid).removeQueued(String(qid || '')));
+  ipcMain.handle('cli:clear-queue', (_event, sid) => cli.session(sid).clearQueue());
+  ipcMain.handle('cli:run-next', (_event, sid) => cli.session(sid).runNextQueued());
   ipcMain.handle('cli:cancel', (_event, sid) => cli.session(sid).cancel());
   ipcMain.handle('cli:reset', (_event, sid) => cli.session(sid).reset());
   ipcMain.handle('cli:close', (_event, sid) => cli.closeSession(String(sid || '')));

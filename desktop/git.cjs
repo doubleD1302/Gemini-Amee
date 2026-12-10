@@ -13,11 +13,14 @@
  *  - Việc commit luôn cần người dùng duyệt (nút trong Amee, hoặc thẻ duyệt `run_command`-cấp cho tool git_commit của agent).
  */
 const { execFile } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const workspace = require('./workspace.cjs');
 const { unifiedDiff } = require('./diff.cjs');
+
+const sha256 = s => crypto.createHash('sha256').update(String(s), 'utf8').digest('hex');
 
 const READ_TIMEOUT_MS = 20_000;
 const COMMIT_TIMEOUT_MS = 60_000;
@@ -195,4 +198,130 @@ async function commit(root, { message, paths, hooks = false }) {
   return { ok: true, hash: head.code === 0 ? head.stdout.trim() : '', summary: plan.message.split('\n')[0].slice(0, 120), output: output.slice(0, 4000), files: plan.paths.length };
 }
 
-module.exports = { status, diff, planCommit, commit, parseStatus, isBlockedPath, HARDEN, MAX_COMMIT_PATHS, MAX_MESSAGE };
+/* ---------- git worktree cô lập cho phiên Agent song song (nằm NGOÀI thư mục dự án) ---------- */
+function assertOutsideProject(mainRoot, targetDir) {
+  if (!mainRoot || !targetDir || !path.isAbsolute(targetDir)) throw new Error('Đường dẫn worktree không hợp lệ.');
+  let realMain = path.resolve(mainRoot);
+  try { realMain = fs.realpathSync(mainRoot); } catch { /* ignore */ }
+  const absTarget = path.resolve(targetDir);
+  const rel1 = path.relative(realMain, absTarget);
+  const rel2 = path.relative(absTarget, realMain);
+  if (rel1 === '' || (!rel1.startsWith('..') && !path.isAbsolute(rel1)) || rel2 === '' || (!rel2.startsWith('..') && !path.isAbsolute(rel2))) {
+    throw new Error('Thư mục worktree phải nằm hoàn toàn NGOÀI thư mục dự án.');
+  }
+  return absTarget;
+}
+
+/** Gỡ sạch một worktree tạm ngoài dự án (không chạm vào nhánh hay working tree của dự án chính). */
+async function removeWorktree(mainRoot, targetDir) {
+  const absTarget = assertOutsideProject(mainRoot, targetDir);
+  if (mainRoot && fs.existsSync(mainRoot)) {
+    try { await run(mainRoot, ['worktree', 'remove', '--force', absTarget], { timeout: COMMIT_TIMEOUT_MS }); } catch { /* ignore */ }
+    try { await run(mainRoot, ['worktree', 'prune'], { timeout: READ_TIMEOUT_MS }); } catch { /* ignore */ }
+  }
+  try { fs.rmSync(absTarget, { recursive: true, force: true }); } catch { /* ignore */ }
+  return true;
+}
+
+/**
+ * Tạo một git worktree cô lập tại `targetDir` (ngoài project, detached HEAD), đồng bộ cả các file đang sửa chưa commit
+ * từ `mainRoot` (qua bộ lọc an toàn của workspace.scanProject) và chụp bảng băm `baseline` để biết chính xác file nào do phiên này sửa.
+ */
+async function createWorktree(mainRoot, targetDir) {
+  const absTarget = assertOutsideProject(mainRoot, targetDir);
+  const st = await status(mainRoot);
+  if (!st.repo) throw new Error(st.reason || 'Dự án không phải kho git nên chưa tạo được git worktree cô lập.');
+  if (st.noCommits) throw new Error('Kho git chưa có commit đầu tiên (HEAD) nên chưa tạo được worktree cô lập.');
+  if (fs.existsSync(absTarget)) throw new Error(`Worktree đã tồn tại, bản sửa được giữ tại ${absTarget}.`);
+  fs.mkdirSync(path.dirname(absTarget), { recursive: true });
+  const add = await run(mainRoot, ['worktree', 'add', '--detach', absTarget, 'HEAD'], { timeout: COMMIT_TIMEOUT_MS });
+  if (add.code !== 0) throw new Error(`Không tạo được git worktree: ${add.stderr.trim() || add.stdout.trim() || 'không rõ'}`);
+
+  // Đồng bộ trạng thái working tree hiện tại (các file văn bản an toàn trong chỉ mục) sang worktree để phiên mới thấy đúng code mới nhất.
+  const mainIndex = workspace.scanProject(mainRoot);
+  const mainSet = new Set();
+  const baseline = {};
+  for (const f of mainIndex.files) {
+    let content;
+    try { content = workspace.readProjectFile(mainRoot, f.path).content; } catch { continue; }
+    mainSet.add(f.path);
+    let wtContent = null;
+    try { wtContent = workspace.readProjectFile(absTarget, f.path).content; } catch { wtContent = null; }
+    if (wtContent !== content) {
+      try { workspace.writeProjectFile(absTarget, f.path, content); } catch { continue; }
+    }
+    baseline[f.path] = sha256(content);
+  }
+  const wtIndex = workspace.scanProject(absTarget);
+  for (const f of wtIndex.files) {
+    if (!mainSet.has(f.path)) {
+      try { workspace.removeProjectFile(absTarget, f.path); } catch { /* ignore */ }
+    }
+  }
+  workspace.clearScanCache();
+  return { path: absTarget, branch: st.branch, baseline };
+}
+
+/**
+ * So sánh những file đã bị thay đổi trong worktree (so với `baseline` lúc mở worktree) đối chiếu với `mainRoot` hiện tại.
+ */
+function diffWorktree(mainRoot, wtDir, baseline = {}) {
+  const absTarget = assertOutsideProject(mainRoot, wtDir);
+  if (!fs.existsSync(absTarget)) throw new Error('Thư mục worktree không còn tồn tại.');
+  workspace.clearScanCache();
+  const wtIndex = workspace.scanProject(absTarget);
+  const wtMap = new Map();
+  for (const f of wtIndex.files) {
+    try { wtMap.set(f.path, workspace.readProjectFile(absTarget, f.path).content); } catch { /* skip binary/excluded */ }
+  }
+  const candidatePaths = new Set([...Object.keys(baseline || {}), ...wtMap.keys()]);
+  const files = [];
+  const diffs = [];
+  for (const rel of [...candidatePaths].sort()) {
+    const baseHash = baseline && baseline[rel] ? baseline[rel] : null;
+    const wtContent = wtMap.has(rel) ? wtMap.get(rel) : null;
+    const wtHash = wtContent !== null ? sha256(wtContent) : null;
+    // Bỏ qua những file mà phiên worktree này không hề đụng tới.
+    if (wtHash === baseHash) continue;
+    let mainContent = null;
+    try { mainContent = workspace.readProjectFile(mainRoot, rel).content; } catch { mainContent = null; }
+    if (mainContent === wtContent) continue;
+    const kind = mainContent === null ? 'added' : wtContent === null ? 'deleted' : 'modified';
+    const d = unifiedDiff((mainContent || '').replace(/\r\n/g, '\n'), (wtContent || '').replace(/\r\n/g, '\n'), { label: rel });
+    files.push({ path: rel, status: kind, added: d.added, removed: d.removed, diff: clipDiff(d.diff) });
+    if (d.diff) diffs.push(d.diff);
+  }
+  return { files, diff: clipDiff(diffs.join('\n')) };
+}
+
+/**
+ * Áp dụng các thay đổi từ worktree cô lập vào thư mục dự án chính, ghi checkpoint theo một mốc chung để hoàn tác được 1 chạm.
+ */
+function applyWorktree(mainRoot, wtDir, baseline = {}, checkpoints = null, slot = 's2') {
+  const changes = diffWorktree(mainRoot, wtDir, baseline);
+  if (!changes.files.length) throw new Error('Worktree này chưa có thay đổi nào khác với thư mục dự án chính.');
+  const milestoneId = `ms_wt_${Date.now().toString(36)}`;
+  const milestoneLabel = `Áp dụng worktree phiên ${slot}`;
+  const paths = [];
+  for (const f of changes.files) {
+    if (f.status === 'deleted') {
+      let existing = null;
+      try { existing = workspace.readProjectFile(mainRoot, f.path).content; } catch { existing = null; }
+      if (existing !== null) {
+        if (checkpoints) checkpoints.record(mainRoot, f.path, existing, '', { source: 'worktree', note: `worktree ${slot}`, deleted: true, milestoneId, milestoneLabel });
+        workspace.removeProjectFile(mainRoot, f.path);
+      }
+      delete baseline[f.path];
+    } else {
+      const wtContent = workspace.readProjectFile(wtDir, f.path).content;
+      const res = workspace.writeProjectFile(mainRoot, f.path, wtContent);
+      if (checkpoints) checkpoints.record(mainRoot, res.path, res.previous, wtContent, { source: 'worktree', note: `worktree ${slot}`, milestoneId, milestoneLabel });
+      baseline[f.path] = sha256(wtContent);
+    }
+    paths.push(f.path);
+  }
+  workspace.clearScanCache();
+  return { applied: paths.length, paths, milestoneId };
+}
+
+module.exports = { status, diff, planCommit, commit, createWorktree, removeWorktree, diffWorktree, applyWorktree, parseStatus, isBlockedPath, HARDEN, MAX_COMMIT_PATHS, MAX_MESSAGE };

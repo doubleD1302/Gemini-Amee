@@ -22,6 +22,8 @@ English · [Tiếng Việt](README.vi.md) · [Download source ZIP](https://githu
 | **Agent** | Give Gemini a task that spans multiple steps. Amee shows its plan and diffs, keeps rollback checkpoints, and supports up to three parallel Agent sessions. |
 | **CLI** | Run Codex CLI or Antigravity CLI in the project folder with separate profiles and usage information. |
 
+Reopen a project to resume its Agent stage and queue. Isolated worktrees keep pending edits between launches. CLI queues can be resumed with **Run next stage**. The Agent completion message lists the project checks that passed after the last edit. For JavaScript and TypeScript, the Agent can look up definitions and references by line and column.
+
 Choose **Vietnamese or English** for the main desktop interface and set Gemini’s response language independently under **Settings → Language**. The Agent, Git, Terminal and CLI panels, the full guide and the phone interface still use Vietnamese for some labels.
 
 Change a key binding under **Settings → Shortcuts** or press **Ctrl+/** to see your current bindings. The default keys include **Ctrl+K** for file search, **Ctrl+N** for a new chat and **Ctrl+Shift+A** to switch between Chat and Agent.

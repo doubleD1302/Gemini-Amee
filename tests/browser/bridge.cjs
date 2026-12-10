@@ -1,0 +1,368 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { chromium, expect } = require('@playwright/test');
+const { Bridge } = require('../../desktop/bridge.cjs');
+
+// Gemini-shaped local fixture. Only the model/page is simulated; Chromium, MV3 worker,
+// content script, long poll, dispatch lease and HTTP bridge all run normally.
+const fixture = '<div class="input-area"><textarea aria-label="prompt"></textarea><button aria-label="Send message">Send</button></div><main></main><script>' +
+  function fixturePage() {
+    const key = location.pathname;
+    const turns = JSON.parse(sessionStorage.getItem(key) || '[]');
+    const render = prompt => {
+      const q = document.createElement('user-query');
+      q.textContent = prompt;
+      const r = document.createElement('model-response');
+      r.textContent = prompt === 'Long reply' ? 'ế'.repeat(180004) : 'Reply to ' + prompt;
+      document.querySelector('main').append(q, r);
+    };
+    turns.forEach(render);
+    document.querySelector('button').onclick = () => {
+      const prompt = document.querySelector('textarea').value;
+      document.querySelector('textarea').value = '';
+      turns.push(prompt);
+      sessionStorage.setItem(key, JSON.stringify(turns));
+      render(prompt);
+    };
+  }.toString().replace(/^function fixturePage\(\) \{|\}$/g, '') + '</script>';
+
+async function openFixture(t, conversation = 'https://gemini.google.com/app/fixture') {
+  const bridge = new Bridge({ port: 0 });
+  await bridge.start();
+  const ext = path.resolve(__dirname, '../../extension');
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium', headless: true, args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext]
+  });
+  t.after(async () => { try { await context.close(); } finally { await bridge.stop(); } });
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+  const { url, token } = bridge.info();
+  await worker.evaluate(pairing => chrome.storage.local.set({ pairing }), { url, token });
+  await context.route('https://gemini.google.com/**', route => route.fulfill({ contentType: 'text/html', body: fixture }));
+  const page = await context.newPage();
+  await page.goto(conversation);
+  return { page, bridge, conversation, context };
+}
+
+test('five browser turns survive a reload, frozen tab and competing tab; an uncertain conversation stops', { timeout: 90000 }, async t => {
+  const { page, bridge, conversation, context } = await openFixture(t);
+  const start = prompt => bridge.enqueue(prompt, prompt, [], { session: 'main', expectConversation: conversation });
+  for (let n = 1; n <= 5; n++) {
+    const prompt = 'Stage ' + n;
+    const job = start(prompt);
+    await expect(page.locator('user-query')).toHaveCount(n);
+    if (n === 1) await page.reload();
+    if (n === 2) {
+      const second = await context.newPage();
+      await second.goto(conversation);
+    }
+    if (n === 3) {
+      await page.bringToFront();
+      await expect.poll(() => bridge.getJob(job.id).status).toBe('streaming');
+      const lease = bridge.getJob(job.id).lease;
+      const cdp = await context.newCDPSession(page);
+      const worlds = [];
+      cdp.on('Runtime.executionContextCreated', ({ context }) => worlds.push(context.id));
+      await cdp.send('Runtime.enable');
+      let extensionWorld;
+      for (const id of worlds) {
+        const probe = await cdp.send('Runtime.evaluate', { contextId: id, expression: '!!globalThis.__gpsSelectors && !!globalThis.chrome?.runtime?.id', returnByValue: true });
+        if (probe.result.value) { extensionWorld = id; break; }
+      }
+      assert.ok(extensionWorld, 'located the isolated world of the loaded extension');
+      bridge.suspend();
+      await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+      const morning = Date.now() + 8 * 3600000;
+      bridge.sweep(morning);
+      assert.equal(bridge.getJob(job.id).status, 'streaming');
+      bridge.resume();
+      let reconnected = false;
+      const observe = update => { if (update.id === job.id && update.answer?.startsWith('Đã nối lại đúng lượt')) reconnected = true; };
+      bridge.on('job', observe);
+      await cdp.send('Page.setWebLifecycleState', { state: 'active' });
+      // Playwright's page clock only affects the main world. Advance Date.now in
+      // the extension's own isolated world, leaving Chromium timers running.
+      await cdp.send('Runtime.evaluate', { contextId: extensionWorld, expression: 'Date.now = (realNow => () => realNow() + 8 * 3600000)(Date.now.bind(Date))' });
+      try { await expect.poll(() => reconnected, { timeout: 12000 }).toBe(true); }
+      finally { bridge.off('job', observe); }
+      assert.equal(bridge.getJob(job.id).lease, lease);
+      await cdp.detach();
+    }
+    await expect.poll(() => bridge.getJob(job.id).status, { timeout: 15000 }).toBe('final');
+    assert.equal(bridge.getJob(job.id).answer, 'Reply to ' + prompt);
+    assert.equal(bridge.getJob(job.id).attempts, 1);
+  }
+  const oversized = start('Long reply');
+  await expect(page.locator('user-query')).toHaveCount(6);
+  await expect.poll(() => bridge.getJob(oversized.id).code, { timeout: 15000 }).toBe('response_too_long');
+  assert.equal(bridge.getJob(oversized.id).status, 'error');
+  assert.match(bridge.getJob(oversized.id).answer, /180.000/);
+  const uncertain = start('Switch conversation');
+  await expect(page.locator('user-query')).toHaveCount(7);
+  await page.goto('https://gemini.google.com/app/other');
+  await expect.poll(() => bridge.getJob(uncertain.id).code, { timeout: 16000 }).toBe('send_uncertain');
+  for (const p of context.pages()) if (p.url().startsWith('https://gemini.google.com/')) await expect(p.locator('user-query')).toHaveCount(0);
+  await context.close();
+});
+
+test('existing textarea, rich-text and attachment drafts survive new chat, navigation and delivery', { timeout: 45000 }, async t => {
+  const { page, bridge, conversation } = await openFixture(t);
+  const box = page.locator('textarea');
+  const draft = 'Bản nháp riêng\nGiữ cả dòng thứ hai';
+  await box.fill(draft);
+  async function blocked(opts) {
+    const job = bridge.enqueue('draft test', 'Do not send', [], opts);
+    await expect.poll(() => bridge.getJob(job.id).code, { timeout: 8000 }).toBe('draft_present');
+    assert.equal(bridge.getJob(job.id).answer.includes(draft), false);
+    await expect(page).toHaveURL(conversation);
+    await expect(page.locator('user-query')).toHaveCount(0);
+  }
+  await blocked({ expectConversation: conversation });
+  await blocked({ newChat: true });
+  await blocked({ navigate: true, expectConversation: conversation + '-other' });
+  await expect(box).toHaveValue(draft);
+  await page.evaluate(() => {
+    const el = document.createElement('div');
+    el.contentEditable = 'true';
+    el.innerHTML = '<p><b>Rich draft</b></p>';
+    document.querySelector('textarea').replaceWith(el);
+  });
+  await blocked({ expectConversation: conversation });
+  await expect(page.locator('[contenteditable] b')).toHaveText('Rich draft');
+  await page.evaluate(() => {
+    document.querySelector('[contenteditable]').innerHTML = '<p><br></p>';
+    const preview = document.createElement('uploader-file-preview');
+    document.querySelector('[contenteditable]').after(preview);
+  });
+  await blocked({ newChat: true });
+  await expect(page.locator('uploader-file-preview')).toHaveCount(1);
+});
+
+test('a user edit during the wait for Send is not submitted', { timeout: 20000 }, async t => {
+  const { page, bridge, conversation } = await openFixture(t);
+  await page.locator('button[aria-label="Send message"]').evaluate(el => { el.disabled = true; });
+  const job = bridge.enqueue('send race', 'Text from Amee', [], { expectConversation: conversation });
+  await expect(page.locator('textarea')).toHaveValue('Text from Amee');
+  await page.locator('textarea').fill('User edited this before Send');
+  await page.locator('button[aria-label="Send message"]').evaluate(el => { el.disabled = false; });
+  await expect.poll(() => bridge.getJob(job.id).code).toBe('draft_present');
+  await expect(page.locator('textarea')).toHaveValue('User edited this before Send');
+  await expect(page.locator('user-query')).toHaveCount(0);
+});
+
+test('navigation stays put on cancellation, stale lease, or refused requeue; an acknowledged switch sends once', { timeout: 60000 }, async t => {
+  const { page, bridge, conversation } = await openFixture(t);
+  const target = conversation + '-other';
+  const handle = bridge.handle.bind(bridge);
+  for (const outcome of ['cancelled', 'stale', 'limit', 'draft while awaiting acknowledgement']) {
+    const end = Promise.withResolvers();
+    let intercepted = false;
+    let job;
+    bridge.handle = async (req, res) => {
+      if (job && !intercepted && req.url.startsWith('/v1/result') && req.method === 'POST') {
+        intercepted = true;
+        const current = bridge.getJob(job.id);
+        if (outcome === 'cancelled') bridge.cancel(job.id);
+        if (outcome === 'stale') current.lease = 'another-dispatch';
+        if (outcome === 'limit') current.navigations = 3;
+        if (outcome.startsWith('draft')) await page.locator('textarea').fill('typed during acknowledgement');
+      } else if (intercepted && req.url.startsWith('/v1/next')) end.resolve();
+      return handle(req, res);
+    };
+    job = bridge.enqueue(outcome, 'Blocked navigation', [], { navigate: true, expectConversation: target });
+    await end.promise;
+    await expect(page).toHaveURL(conversation);
+    if (outcome.startsWith('draft')) {
+      await expect.poll(() => bridge.getJob(job.id).code).toBe('draft_present');
+      await expect(page.locator('textarea')).toHaveValue('typed during acknowledgement');
+      await page.locator('textarea').fill('');
+    }
+    if (outcome === 'stale') bridge.cancel(job.id);
+    await expect(page.locator('user-query')).toHaveCount(0);
+  }
+  bridge.handle = handle;
+  const allowed = bridge.enqueue('switch', 'Correct destination', [], { navigate: true, expectConversation: target });
+  await expect(page).toHaveURL(target);
+  await expect(page.locator('user-query')).toHaveText('Correct destination');
+  await expect.poll(() => bridge.getJob(allowed.id).status, { timeout: 15000 }).toBe('final');
+  assert.equal(bridge.getJob(allowed.id).navigations, 1);
+});
+
+test('new chat opens the current account only after requeue and sends once', {timeout:25000}, async t => {
+  const {page, bridge} = await openFixture(t, 'https://gemini.google.com/u/2/app/old');
+  const job = bridge.enqueue('new chat', 'New request', [], {newChat:true});
+  await expect(page).toHaveURL('https://gemini.google.com/u/2/app');
+  await expect(page.locator('user-query')).toHaveText('New request');
+  await expect.poll(() => bridge.getJob(job.id).status, {timeout:15000}).toBe('final');
+  assert.equal(bridge.getJob(job.id).navigations, 1);
+});
+
+test('extension scans and switches thinking levels across nested, CDK overlay, and drill-down Gemini mode menus', { timeout: 45000 }, async t => {
+  const modeHtml = `<!doctype html><html><head><style>
+    gem-menu, gem-menu-item, gem-menu-item-content { display: block; }
+    .popover-menu, .cdk-overlay-pane { position: fixed; left: 40px; top: 40px; width: 260px; background: #222; color: #fff; }
+    .submenu-container, .cdk-overlay-pane.sub { left: 310px; }
+    gem-menu-item-content { padding: 8px 12px; cursor: pointer; }
+  </style></head><body>
+    <div class="input-area">
+      <textarea aria-label="prompt"></textarea>
+      <button aria-label="Send message">Send</button>
+      <button type="button" data-test-id="bard-mode-menu-button" aria-haspopup="true" aria-label="Mở công cụ chọn chế độ, hiện tại là Carbon Cao">
+        <span class="picker-primary-text">Carbon</span>
+        <span class="picker-secondary-text">Cao</span>
+      </button>
+    </div>
+    <div id="overlay-root"></div>
+    <script>
+      window.__mode = 'nested';
+      let currentModel = 'Carbon';
+      let currentThinking = 'Cao';
+      let menuEl = null;
+      let subEl = null;
+      let closingTimer = null;
+      const btn = document.querySelector('[data-test-id="bard-mode-menu-button"]');
+      const overlay = document.getElementById('overlay-root');
+      const syncBtn = () => {
+        btn.querySelector('.picker-primary-text').textContent = currentModel;
+        btn.querySelector('.picker-secondary-text').textContent = currentThinking;
+        btn.setAttribute('aria-label', 'Mở công cụ chọn chế độ, hiện tại là ' + currentModel + (currentThinking ? ' ' + currentThinking : ''));
+      };
+      const closeMenus = (delayMs = 0) => {
+        clearTimeout(closingTimer);
+        const doRemove = () => { if (menuEl) { menuEl.remove(); menuEl = null; } if (subEl) { subEl.remove(); subEl = null; } };
+        if (delayMs > 0) closingTimer = setTimeout(doRemove, delayMs); else doRemove();
+      };
+      const makeItem = (role, label, sublabel, selected, onSelect) => {
+        const item = document.createElement('gem-menu-item');
+        item.setAttribute('role', role);
+        item.setAttribute('aria-haspopup', 'false');
+        if (role === 'menuitemradio') item.setAttribute('aria-checked', String(selected));
+        if (selected) item.classList.add('selected');
+        const content = document.createElement('gem-menu-item-content');
+        content.innerHTML = '<span class="label"> ' + label + ' </span>' + (sublabel ? '<div class="sublabel">' + sublabel + '</div>' : '');
+        // Only listen on gem-menu-item-content AND require non-zero coordinates (like real Angular/Lumi listeners).
+        content.addEventListener('click', e => {
+          e.stopPropagation();
+          if (e.clientX === 0 && e.clientY === 0) return;
+          onSelect();
+        });
+        item.append(content);
+        return { item, content };
+      };
+      const openSubmenu = (trigger, modeMenu) => {
+        if (subEl) return;
+        trigger.setAttribute('aria-expanded', 'true');
+        trigger.classList.add('active');
+        const levels = [['Thấp', 'Nhanh và hiệu quả'], ['Trung bình', 'Độ sâu cân bằng'], ['Cao', 'Cực kỳ kỹ lưỡng']];
+        if (window.__mode === 'drilldown') {
+          modeMenu.innerHTML = '';
+          for (const [lvl, desc] of levels) {
+            const { item } = makeItem('menuitemradio', lvl, desc, currentThinking === lvl, () => {
+              currentThinking = lvl; syncBtn(); closeMenus(150);
+            });
+            modeMenu.append(item);
+          }
+          return;
+        }
+        const gm = document.createElement('gem-menu');
+        gm.setAttribute('role', 'menu');
+        if (window.__mode === 'overlay') gm.className = 'gem-menu submenu-gem-menu';
+        for (const [lvl, desc] of levels) {
+          const { item } = makeItem('menuitemradio', lvl, desc, currentThinking === lvl, () => {
+            currentThinking = lvl; syncBtn(); closeMenus(180);
+          });
+          gm.append(item);
+        }
+        if (window.__mode === 'overlay') {
+          const pane = document.createElement('div');
+          pane.className = 'cdk-overlay-pane sub';
+          pane.append(gm);
+          overlay.append(pane);
+          subEl = pane;
+        } else {
+          const box = document.createElement('div');
+          box.className = 'submenu-container';
+          box.append(gm);
+          trigger.append(box);
+          subEl = box;
+        }
+      };
+      btn.addEventListener('click', () => {
+        if (menuEl) { closeMenus(); return; }
+        const pop = document.createElement('div');
+        pop.setAttribute('data-test-id', 'bard-mode-desktop-gem-menu');
+        pop.className = 'popover-menu';
+        const gm = document.createElement('gem-menu');
+        gm.setAttribute('role', 'menu');
+        gm.setAttribute('data-test-id', 'gem-mode-menu');
+        for (const [id, label, sub] of [['Neon', 'Phân tích sâu hơn', '4 Neon'], ['Carbon', 'Lập trình', '4 Carbon']]) {
+          const { item } = makeItem('menuitemradio', label, sub, currentModel === id, () => {
+            currentModel = id; syncBtn(); closeMenus(120);
+          });
+          gm.append(item);
+        }
+        const trigger = document.createElement('gem-menu-item');
+        trigger.setAttribute('role', 'menuitem');
+        trigger.setAttribute('aria-haspopup', window.__mode === 'overlay' ? 'menu' : 'true');
+        const tc = document.createElement('gem-menu-item-content');
+        tc.innerHTML = '<span class="label"> Cấp độ tư duy </span>';
+        if (window.__mode === 'drilldown') {
+          tc.addEventListener('click', e => { e.stopPropagation(); openSubmenu(trigger, gm); });
+        } else {
+          tc.addEventListener('mouseenter', () => { setTimeout(() => openSubmenu(trigger, gm), 120); });
+        }
+        trigger.append(tc);
+        gm.append(trigger);
+        pop.append(gm);
+        overlay.append(pop);
+        menuEl = pop;
+      });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenus(); });
+    </script>
+  </body></html>`;
+
+  const bridge = new Bridge({ port: 0 });
+  await bridge.start();
+  const ext = path.resolve(__dirname, '../../extension');
+  const context = await chromium.launchPersistentContext('', {
+    channel: 'chromium', headless: true, args: ['--disable-extensions-except=' + ext, '--load-extension=' + ext]
+  });
+  t.after(async () => { try { await context.close(); } finally { await bridge.stop(); } });
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+  const { url, token } = bridge.info();
+  await worker.evaluate(pairing => chrome.storage.local.set({ pairing }), { url, token });
+  await context.route('https://gemini.google.com/**', route => route.fulfill({ contentType: 'text/html; charset=utf-8', body: modeHtml }));
+  const page = await context.newPage();
+  await page.goto('https://gemini.google.com/app');
+  await expect.poll(() => bridge.modelState().current, { timeout: 10000 }).toBe('Carbon');
+  assert.equal(bridge.modelState().thinkingCurrent, 'Cao');
+
+  // 1. Nested submenu (hover on gem-menu-item-content + 180ms close animation).
+  bridge.requestModelScan();
+  await expect.poll(() => bridge.modelState().thinkingLevels.map(l => l.label), { timeout: 10000 }).toEqual(['Thấp', 'Trung bình', 'Cao']);
+  bridge.requestThinking('Thấp');
+  await expect.poll(() => bridge.modelState().thinkingCurrent, { timeout: 10000 }).toBe('Thấp');
+  assert.equal(bridge.modelState().syncStatus, 'synced');
+  assert.deepEqual(bridge.modelState().thinkingLevels.map(l => [l.label, l.selected]), [['Thấp', true], ['Trung bình', false], ['Cao', false]]);
+
+  // 2. Separate CDK overlay without aria-controls (with a stray tools menu also open).
+  await page.evaluate(() => {
+    window.__mode = 'overlay';
+    const toolsPane = document.createElement('div');
+    toolsPane.className = 'cdk-overlay-pane';
+    toolsPane.innerHTML = '<gem-menu role="menu" aria-label="Tuỳ chọn trình đơn"><gem-menu-item role="menuitemcheckbox"><gem-menu-item-content><span class="label">Tạo hình ảnh</span></gem-menu-item-content></gem-menu-item></gem-menu>';
+    document.body.append(toolsPane);
+  });
+  bridge.requestThinking('Trung bình');
+  await expect.poll(() => bridge.modelState().thinkingCurrent, { timeout: 10000 }).toBe('Trung bình');
+  assert.equal(bridge.modelState().syncStatus, 'synced');
+  assert.deepEqual(bridge.modelState().thinkingLevels.map(l => l.label), ['Thấp', 'Trung bình', 'Cao']);
+
+  // 3. Drill-down submenu (click replaces items inside gem-mode-menu).
+  await page.evaluate(() => { window.__mode = 'drilldown'; });
+  bridge.requestThinking('Cao');
+  await expect.poll(() => bridge.modelState().thinkingCurrent, { timeout: 10000 }).toBe('Cao');
+  assert.equal(bridge.modelState().syncStatus, 'synced');
+  assert.deepEqual(bridge.modelState().thinkingLevels.map(l => [l.label, l.selected]), [['Thấp', false], ['Trung bình', false], ['Cao', true]]);
+});

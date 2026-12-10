@@ -16,6 +16,22 @@
 const PARTITION = 'gps-web-preview';   // không có tiền tố "persist:" → phiên trong bộ nhớ
 const MAX_WIDTH = 1280;
 const MAX_URL = 2000;
+const MAX_LOGS = 80;
+
+function cleanLogText(s, max = 600) {
+  return String(s == null ? '' : s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ').trim().slice(0, max);
+}
+function normalizeLevel(lv) {
+  if (typeof lv === 'string') {
+    const low = lv.toLowerCase();
+    if (low === 'error' || low === 'err') return 'error';
+    if (low === 'warning' || low === 'warn') return 'warning';
+    return 'info';
+  }
+  if (lv >= 3) return 'error';
+  if (lv === 2) return 'warning';
+  return 'info';
+}
 
 /** Chuẩn hoá + kiểm tra URL xem trước. Ném lỗi tiếng Việt nếu không phải localhost an toàn. */
 function validateUrl(input) {
@@ -51,7 +67,37 @@ class WebPreview {
     this.createWindow = deps.createWindow;
     this.win = null;
     this.url = '';
+    this._logs = [];
     this.onChange = deps.onChange || (() => {});
+  }
+
+  _pushLog(entry) {
+    const message = cleanLogText(entry && entry.message, 600);
+    if (!message) return;
+    const item = {
+      at: Date.now(),
+      level: normalizeLevel(entry.level),
+      message,
+      source: cleanLogText(entry.source, 200),
+      line: Number.isInteger(entry.line) && entry.line > 0 ? entry.line : 0
+    };
+    this._logs.push(item);
+    if (this._logs.length > MAX_LOGS) this._logs.splice(0, this._logs.length - MAX_LOGS);
+    this.onChange(this.status());
+  }
+
+  logs({ errorsOnly = false, limit = 40 } = {}) {
+    const st = this.status();
+    const max = Math.min(MAX_LOGS, Math.max(1, Number(limit) || 40));
+    const errorCount = this._logs.filter(l => l.level === 'error').length;
+    const filtered = errorsOnly ? this._logs.filter(l => l.level === 'error') : this._logs;
+    return { open: st.open, url: st.url, total: this._logs.length, errorCount, entries: filtered.slice(-max).map(l => ({ ...l })) };
+  }
+
+  clearLogs() {
+    this._logs = [];
+    this.onChange(this.status());
+    return this.logs();
   }
 
   status() {
@@ -62,6 +108,7 @@ class WebPreview {
   async open(url) {
     const target = validateUrl(url);
     if (!this.status().open) this._create();
+    this._logs = [];
     this.url = target;
     this.onChange(this.status());
     try { await this.win.webContents.loadURL(target); }
@@ -82,6 +129,22 @@ class WebPreview {
     wc.on('will-navigate', guard);
     wc.on('will-redirect', guard);
     wc.on('will-attach-webview', event => event.preventDefault());
+    wc.on('console-message', (...args) => {
+      // Hỗ trợ cả chữ ký sự kiện mới của Electron ({ level, message, lineNumber, sourceId }) và chữ ký cũ (event, level, message, line, sourceId).
+      if (args[0] && typeof args[0] === 'object' && typeof args[0].message === 'string') {
+        const d = args[0];
+        this._pushLog({ level: d.level, message: d.message, line: Number(d.lineNumber) || 0, source: d.sourceId || '' });
+      } else {
+        this._pushLog({ level: args[1], message: args[2], line: Number(args[3]) || 0, source: args[4] || '' });
+      }
+    });
+    wc.on('did-fail-load', (_event, code, desc, failedUrl) => {
+      if (code === -3) return; // ERR_ABORTED khi điều hướng lại là bình thường
+      this._pushLog({ level: 'error', message: `Tải trang lỗi (${code}): ${desc || 'không rõ'}`, source: failedUrl || '' });
+    });
+    wc.on('render-process-gone', (_event, details) => {
+      this._pushLog({ level: 'error', message: `Tiến trình trang xem trước bị dừng (${(details && details.reason) || 'crashed'}).` });
+    });
     const ses = wc.session;
     if (ses) {
       if (ses.setPermissionRequestHandler) ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
@@ -110,6 +173,7 @@ class WebPreview {
     if (this.win && !this.win.isDestroyed()) this.win.close();
     this.win = null;
     this.url = '';
+    this._logs = [];
     this.onChange(this.status());
   }
 }

@@ -44,7 +44,9 @@ function sanitizeStep(s) {
 function sanitizeSession(raw) {
   if (!raw || typeof raw !== 'object' || raw.version !== VERSION) return null;
   const run = raw.run;
-  if (!run || typeof run.id !== 'string' || !run.id || typeof run.goal !== 'string' || !run.goal.trim()) return null;
+  const requirements = typeof raw.requirements === 'string' ? raw.requirements.slice(0, 12000).trim() : '';
+  const idle = run?.status === 'idle' && (requirements || (Array.isArray(raw.queue) && raw.queue.length > 0));
+  if (!idle && (!run || typeof run.id !== 'string' || !run.id || typeof run.goal !== 'string' || !run.goal.trim())) return null;
   const arr = v => (Array.isArray(v) ? v : []);
   const strs = (v, n, max) => arr(v).filter(x => typeof x === 'string').slice(-n).map(x => clip(x, max));
   const ledger = raw.ledger && typeof raw.ledger === 'object' ? raw.ledger : {};
@@ -52,10 +54,16 @@ function sanitizeSession(raw) {
     version: VERSION,
     savedAt: num(raw.savedAt),
     root: str(raw.root, 1000),
+    queue: arr(raw.queue).filter(q => q && typeof q.text === 'string' && q.text.trim() && typeof q.id === 'string')
+      .slice(0, 20).map(q => ({ id: str(q.id, 80), text: str(q.text, 20000), createdAt: num(q.createdAt) })),
+    milestone: raw.milestone?.id ? { id: str(raw.milestone.id, 80), label: str(raw.milestone.label, 120) } : null,
+    needsChecks: raw.needsChecks === true,
+    requirements,
+    stageGoal: str(raw.stageGoal, 20000),
     run: {
       id: str(run.id, 80), goal: str(run.goal, 4000), status: str(run.status, 30) || 'waiting_user', turn: Math.max(0, Math.floor(num(run.turn))),
       conversationUrl: typeof run.conversationUrl === 'string' ? str(run.conversationUrl, 300) : null,
-      error: str(run.error, 1000), question: str(run.question, 2000)
+      error: str(run.error, 1000), question: str(run.question, 200000)
     },
     plan: sanitizePlan(raw.plan),   // dữ liệu hiển thị thuần; chuẩn hoá lại từng mục, không tin file đĩa
     steps: arr(raw.steps).slice(-MAX_STEPS).map(sanitizeStep).filter(Boolean),
@@ -80,8 +88,27 @@ function sanitizeSession(raw) {
   };
 }
 
+function readValid(file, root) {
+  try {
+    const stat = fs.statSync(file);
+    if (stat.size > MAX_FILE_BYTES) return null;
+    const json = fs.readFileSync(file, 'utf8');
+    const session = sanitizeSession(JSON.parse(json));
+    if (!session || (session.root && session.root !== String(root))) return null;
+    return { session, json };
+  } catch { return null; }
+}
+
+function atomicWrite(file, json) {
+  const tmp = file + '.' + crypto.randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(tmp, json, 'utf8');
+    fs.renameSync(tmp, file);
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+
 class SessionStore {
-  constructor(dir) { this.dir = dir; }
+  constructor(dir, onSave) { this.dir = dir; this.onSave = onSave; }
   /** slot '' = phiên chính (đường dẫn cũ, tương thích ngược); slot khác = phiên song song (Giai đoạn 3, mục 1). */
   _file(root, slot = '') {
     const key = crypto.createHash('sha1').update(String(root)).digest('hex').slice(0, 16);
@@ -95,23 +122,24 @@ class SessionStore {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const json = JSON.stringify({ ...data, version: VERSION, root: String(root) });
     if (Buffer.byteLength(json) > MAX_FILE_BYTES) throw new Error('Phiên quá lớn để lưu.');
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, json, 'utf8');
-    fs.renameSync(tmp, file);
+    const previous = readValid(file, root);
+    if (previous && previous.json !== json) atomicWrite(file + '.bak', previous.json);
+    atomicWrite(file, json);
+    this.onSave?.(root, slot || 'main', data);
   }
   load(root, slot = '') {
-    try {
-      const file = this._file(root, slot);
-      if (fs.statSync(file).size > MAX_FILE_BYTES) return null;
-      const s = sanitizeSession(JSON.parse(fs.readFileSync(file, 'utf8')));
-      return s && (!s.root || s.root === String(root)) ? s : null;
-    } catch { return null; }
+    let file;
+    try { file = this._file(root, slot); } catch { return null; }
+    const current = readValid(file, root);
+    if (current) return current.session;
+    const backup = readValid(file + '.bak', root);
+    return backup ? { ...backup.session, recoveredFromBackup: true } : null;
   }
   clear(root, slot = '') {
     try {
       const file = this._file(root, slot);
       if (slot) fs.rmSync(path.dirname(file), { recursive: true, force: true });
-      else fs.rmSync(file, { force: true });   // chỉ phiên chính; các slot khác giữ nguyên
+      else for (const target of [file, file + '.bak']) fs.rmSync(target, { force: true });   // chỉ phiên chính; các slot khác giữ nguyên
     } catch { /* ignore */ }
   }
 }

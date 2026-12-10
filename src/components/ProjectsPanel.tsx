@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ExternalLink, Folder, FolderOpen, FolderPlus, Pin, PinOff, Plus, Search, Settings2, TerminalSquare, X } from 'lucide-react';
-import type { ChatSession, LocalProject, ProjectAction, ProjectLibrary, ProjectsApi, ProjectSearchResult } from '../types';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Bot, ExternalLink, Folder, FolderOpen, FolderPlus, Folders, MessageSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings2, TerminalSquare, X } from 'lucide-react';
+import type { ChatSession, LocalProject, ProjectAction, ProjectHistoryRow, ProjectLibrary, ProjectsApi, ProjectSearchResult } from '../types';
 import { t } from '../i18n';
 import { folderName, projectContains, sameProjectFolder } from '../utils/projects';
 import './ProjectsPanel.css';
@@ -25,13 +25,28 @@ function projectGroups(projects: LocalProject[]) {
 
 interface ListProps {
   library: ProjectLibrary;
+  chats: ChatSession[];
+  history: ProjectHistoryRow[];
+  activeId?: string | null;
+  onChat: (id: string) => void;
+  onHistory: (project: LocalProject, row: ProjectHistoryRow) => void;
+  onNew: (project: LocalProject) => void;
   onAdd: () => void;
   onOpen: (id: string) => void;
   onDetails: (id?: string) => void;
+  /** Mở menu "⋯" của một dòng phiên (cuộc trò chuyện hoặc phiên Agent/CLI trong lịch sử dự án). */
+  onRowMenu?: (event: MouseEvent<HTMLButtonElement>, target: ProjectRowTarget) => void;
+  /** Khoá của dòng đang mở menu ("chat:<id>" / "work:<id>"). */
+  menuKey?: string | null;
+  /** Ô đổi tên tại chỗ cho cuộc trò chuyện đang được đổi tên (null = không đổi tên dòng này). */
+  renameField?: (chatId: string) => ReactNode | null;
 }
 
-export function ProjectSidebar({ library, onAdd, onOpen, onDetails }: ListProps) {
+export type ProjectRowTarget = { kind: 'chat'; id: string; project: LocalProject } | { kind: 'work'; id: string; project: LocalProject; row: ProjectHistoryRow };
+
+export function ProjectSidebar({ library, chats, history, activeId, onChat, onHistory, onNew, onAdd, onOpen, onDetails, onRowMenu, menuKey, renameField }: ListProps) {
   const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const list = matchingProjects(library.projects, query);
   return (
     <div className="project-sidebar-list">
@@ -46,28 +61,67 @@ export function ProjectSidebar({ library, onAdd, onOpen, onDetails }: ListProps)
       {projectGroups(list).map(group => (
         <section className="project-list-section" key={group.id} aria-label={group.title || t('Dự án')}>
           {group.title && <h3>{group.title}</h3>}
-          {group.items.map(project => (
-            <div className={'project-sidebar-row' + (library.active?.projectId === project.id ? ' active' : '')} key={project.id}>
+          {group.items.map(project => {
+            const selectedProject = library.active?.projectId === project.id;
+            const rows = [
+              ...chats.filter(chat => !chat.archived && projectContains(project, chat.workspaceRoot) && chat.messages.length > 0)
+                .map(chat => ({ id: chat.id, title: chat.title, kind: '', pinned: !!chat.pinned, updatedAt: chat.updatedAt, open: () => onChat(chat.id),
+                  target: { kind: 'chat', id: chat.id, project } as ProjectRowTarget })),
+              ...history.filter(row => projectContains(project, row.root)).map(row => ({
+                id: row.nativeId, title: row.title, kind: row.kind === 'agent' ? 'Agent' : 'CLI', pinned: false, updatedAt: row.updatedAt, open: () => onHistory(project, row),
+                target: { kind: 'work', id: row.id, project, row } as ProjectRowTarget
+              }))
+            ].sort((a, b) => b.updatedAt - a.updatedAt);
+            const visible = expanded[project.id] ? rows : rows.slice(0, 5);
+            const active = selectedProject && rows.find(row => row.id === activeId);
+            if (active && !visible.includes(active)) visible[visible.length - 1] = active;
+            return <div className="project-branch" key={project.id}>
+            <div className={'project-sidebar-row' + (selectedProject ? ' active' : '')}>
               <button type="button" className="project-pick" onClick={() => onOpen(project.id)} title={project.folders[0]}>
                 {library.active?.projectId === project.id ? <FolderOpen size={16} /> : <Folder size={16} />}
                 <span>{project.name}</span>
               </button>
+              <div className="project-row-tools"><button type="button" className="project-icon" onClick={() => onNew(project)} title={t('Cuộc trò chuyện mới')} aria-label={t('Cuộc trò chuyện mới') + ' · ' + project.name}><Plus size={14} /></button>
               <button type="button" className="project-icon" onClick={() => onDetails(project.id)}
-                aria-label={t('Quản lý {name}', { name: project.name })} title={t('Quản lý {name}', { name: project.name })}><Settings2 size={14} /></button>
+                aria-label={t('Quản lý {name}', { name: project.name })} title={t('Quản lý {name}', { name: project.name })}><MoreHorizontal size={15} /></button></div>
             </div>
-          ))}
+            <div className="project-session-list">
+              {visible.map(row => {
+                const key = row.target.kind + ':' + row.target.id;
+                const renaming = row.target.kind === 'chat' ? renameField?.(row.id) ?? null : null;
+                const menuOpen = menuKey === key;
+                return <div key={row.kind + row.id} className={'project-session-row' + (menuOpen ? ' menu-open' : '')}
+                  aria-current={selectedProject && row.id === activeId ? 'page' : undefined}>
+                  {renaming || <button type="button" className="project-session-link"
+                    aria-current={selectedProject && row.id === activeId ? 'page' : undefined}
+                    onClick={row.open} title={row.title}>
+                    {row.pinned && <Pin size={11} className="project-session-pin" />}
+                    <span>{row.title}</span>{row.kind && <small>{row.kind}</small>}
+                  </button>}
+                  {!renaming && onRowMenu && <button type="button" className={'project-session-menu' + (menuOpen ? ' open' : '')}
+                    aria-label={t('Tuỳ chọn cho "{title}"', { title: row.title })} aria-haspopup="menu" aria-expanded={menuOpen}
+                    onClick={event => onRowMenu(event, row.target)}><MoreHorizontal size={14} /></button>}
+                </div>;
+              })}
+              {rows.length > 5 && <button type="button" className="project-session-more" aria-expanded={!!expanded[project.id]}
+                onClick={() => setExpanded(prev => ({ ...prev, [project.id]: !prev[project.id] }))}>{t(expanded[project.id] ? 'Thu gọn' : 'Hiển thị thêm')}</button>}
+            </div>
+            </div>;
+          })}
         </section>
       ))}
     </div>
   );
 }
 
-type Tab = 'chats' | 'folders' | 'actions';
+type Tab = 'chats' | 'folders' | 'actions' | 'settings';
 interface ManagerProps {
   open: boolean;
   selectedId?: string;
   library: ProjectLibrary;
   sessions: ChatSession[];
+  history: ProjectHistoryRow[];
+  onOpenWork: (project: LocalProject, row: ProjectHistoryRow) => Promise<boolean>;
   activeSessionId: string | null;
   api: ProjectsApi;
   onClose: () => void;
@@ -103,12 +157,11 @@ export function ProjectManager(props: ManagerProps) {
   return (
     <dialog className="project-manager" ref={ref} aria-labelledby="project-manager-title" onCancel={e => { e.preventDefault(); props.onClose(); }}>
       <header className="project-manager-header">
-        <h2 id="project-manager-title">{t('Dự án')}</h2>
+        <h2 id="project-manager-title"><Folders size={17} />{t('Thư viện dự án')}</h2>
         <button type="button" className="project-icon" onClick={props.onClose} aria-label={t('Đóng')}><X size={19} /></button>
       </header>
       <div className="project-manager-grid">
         <nav className="project-manager-nav" aria-label={t('Danh sách dự án')}>
-          <button type="button" className="project-button primary" onClick={props.onAdd}><FolderPlus size={15} /> {t('Thêm dự án')}</button>
           <label className="project-search"><Search size={14} /><input value={query} onChange={e => setQuery(e.target.value)} placeholder={t('Tìm dự án…')} aria-label={t('Tìm dự án…')} /></label>
           {projectGroups(projects).map(group => (
             <section className="project-list-section" key={group.id} aria-label={group.title || t('Dự án')}>
@@ -121,6 +174,7 @@ export function ProjectManager(props: ManagerProps) {
             </section>
           ))}
           {!projects.length && <p className="project-muted">{t(query ? 'Không tìm thấy dự án phù hợp.' : 'Thêm thư mục để bắt đầu dự án đầu tiên.')}</p>}
+          <button type="button" className="project-button project-add" onClick={props.onAdd}><Plus size={15} /> {t('Thêm dự án')}</button>
         </nav>
         {props.open && project && <ProjectDetails key={project.id} project={project} {...props} />}
       </div>
@@ -128,7 +182,7 @@ export function ProjectManager(props: ManagerProps) {
   );
 }
 
-function ProjectDetails({ project, library, sessions, activeSessionId, api, onLibrary, onOpen, onOpenChat, onRenameChat, onChatFlags, onMoveChat, onRemove, onRun, onRules }: ManagerProps & { project: LocalProject }) {
+function ProjectDetails({ project, library, sessions, history, onOpenWork, activeSessionId, api, onLibrary, onOpen, onOpenChat, onRenameChat, onChatFlags, onMoveChat, onRemove, onRun, onRules }: ManagerProps & { project: LocalProject }) {
   const [tab, setTab] = useState<Tab>('chats');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -138,6 +192,7 @@ function ProjectDetails({ project, library, sessions, activeSessionId, api, onLi
   const [results, setResults] = useState<ProjectSearchResult | null>(null);
   const [actionIndex, setActionIndex] = useState<number | null>(null);
   const [editChatId, setEditChatId] = useState('');
+  const [optionsId, setOptionsId] = useState('');
   const projectChats = useMemo(() => sessions.filter(chat => chat.messages.length && projectContains(project, chat.workspaceRoot)),
     [sessions, project]);
   const visibleChats = projectChats.filter(chat => Boolean(chat.archived) === archived).filter(chat => {
@@ -145,6 +200,11 @@ function ProjectDetails({ project, library, sessions, activeSessionId, api, onLi
     return !needle || chat.title.toLowerCase().includes(needle) || chat.messages.some(message => message.text.toLowerCase().includes(needle));
   }).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt);
   const openCount = projectChats.filter(chat => !chat.archived).length;
+  const work = history.filter(row => projectContains(project, row.root));
+  const visibleSessions = [
+    ...visibleChats.map(chat => ({ id: chat.id, updatedAt: chat.updatedAt, pinned: !!chat.pinned, chat, work: null })),
+    ...work.filter(row => !archived && row.title.toLowerCase().includes(search.trim().toLowerCase())).map(row => ({ id: row.id, updatedAt: row.updatedAt, pinned: false, chat: null, work: row }))
+  ].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
   const active = library.active?.projectId === project.id;
   const action = actionIndex === null ? undefined : project.actions[actionIndex];
   const group = projectGroups(matchingProjects(library.projects, '')).find(item => item.items.some(p => p.id === project.id));
@@ -173,10 +233,21 @@ function ProjectDetails({ project, library, sessions, activeSessionId, api, onLi
     });
   };
   const tabs: { id: Tab; label: string }[] = [
-    { id: 'chats', label: 'Cuộc trò chuyện' }, { id: 'folders', label: 'Thư mục' }, { id: 'actions', label: 'Lệnh và quy tắc' }
+    { id: 'chats', label: 'Phiên làm việc' }, { id: 'folders', label: 'Thư mục' }, { id: 'actions', label: 'Lệnh và quy tắc' }, { id: 'settings', label: 'Cài đặt' }
   ];
   return (
     <article className="project-detail" aria-busy={busy}>
+      <header className="project-identity">
+        <div className="project-folder-mark"><FolderOpen size={24} strokeWidth={1.5} /></div>
+        <div className="project-identity-text"><h3 title={project.name}>{project.name}</h3><p title={project.folders[0]}>{project.folders[0]}</p></div>
+        <button type="button" className="project-button primary" disabled={busy} onClick={() => void act(() => onOpen(project.id, undefined, true))}><Plus size={15} /> {t('Chat mới')}</button>
+      </header>
+      <div className="project-tabs" aria-label={t('Mục dự án')}>
+        {tabs.map(item => <button type="button" aria-pressed={tab === item.id} key={item.id} onClick={() => setTab(item.id)}>{t(item.label)}</button>)}
+      </div>
+      {error && <p className="project-error" role="alert">{error}</p>}
+      {tab === 'settings' && <section className="project-settings">
+      <h4>{t('Tên dự án')}</h4>
       <div className="project-bar">
         <form className="project-name-form" key={project.name} onSubmit={event => {
           event.preventDefault();
@@ -186,16 +257,18 @@ function ProjectDetails({ project, library, sessions, activeSessionId, api, onLi
           <input name="name" aria-label={t('Tên dự án')} defaultValue={project.name} maxLength={100} required />
           <button type="submit" className="project-button" disabled={busy}>{t('Lưu tên')}</button>
         </form>
-        <button type="button" className="project-icon" disabled={busy} aria-label={t(project.pinned ? 'Bỏ ghim dự án' : 'Ghim dự án')}
+      </div>
+      <h4>{t('Vị trí trong danh sách')}</h4><div className="project-bar">
+        <button type="button" className="project-button" disabled={busy} aria-label={t(project.pinned ? 'Bỏ ghim dự án' : 'Ghim dự án')}
           title={t(project.pinned ? 'Bỏ ghim dự án' : 'Ghim dự án')} onClick={() => void update(() => api.edit(project.id, { pinned: !project.pinned }))}>
-          {project.pinned ? <PinOff size={15} /> : <Pin size={15} />}
+          {project.pinned ? <PinOff size={15} /> : <Pin size={15} />}{t(project.pinned ? 'Bỏ ghim dự án' : 'Ghim dự án')}
         </button>
         <button type="button" className="project-icon" disabled={busy || position <= 0} aria-label={t('Đưa dự án lên')}
           title={t('Đưa dự án lên')} onClick={() => void update(() => api.reorder(project.id, -1))}><ArrowUp size={15} /></button>
         <button type="button" className="project-icon" disabled={busy || position >= (group?.items.length ?? 1) - 1} aria-label={t('Đưa dự án xuống')}
           title={t('Đưa dự án xuống')} onClick={() => void update(() => api.reorder(project.id, 1))}><ArrowDown size={15} /></button>
       </div>
-      <form className="project-name-form" key={project.section} onSubmit={event => {
+      <h4>{t('Nhóm dự án')}</h4><form className="project-name-form" key={project.section} onSubmit={event => {
         event.preventDefault();
         const section = String(new FormData(event.currentTarget).get('section') || '').trim();
         if (section !== project.section) void update(() => api.edit(project.id, { section }));
@@ -205,24 +278,27 @@ function ProjectDetails({ project, library, sessions, activeSessionId, api, onLi
         <button type="submit" className="project-button" disabled={busy}>{t('Lưu nhóm')}</button>
       </form>
       <div className="project-bar">
-        <button type="button" className="project-button primary" disabled={busy} onClick={() => void act(() => onOpen(project.id, undefined, true))}><Plus size={15} /> {t('Chat mới')}</button>
         <button type="button" className="project-button" disabled={busy} onClick={() => void act(() => onOpen(project.id))}><FolderOpen size={15} /> {t('Mở dự án')}</button>
         <button type="button" className="project-button danger" disabled={busy} onClick={() => void act(() => onRemove(project.id))}>{t('Gỡ khỏi danh sách')}</button>
       </div>
-      <div className="project-tabs" aria-label={t('Mục dự án')}>
-        {tabs.map(item => <button type="button" className="project-button" aria-pressed={tab === item.id} key={item.id} onClick={() => setTab(item.id)}>{t(item.label)}</button>)}
-      </div>
-      {error && <p className="project-error" role="alert">{error}</p>}
+      </section>}
       {tab === 'chats' && (
         <>
-          <div className="project-bar">
-            <button type="button" className="project-button" aria-pressed={!archived} onClick={() => setArchived(false)}>{t('Đang dùng')} ({openCount})</button>
-            <button type="button" className="project-button" aria-pressed={archived} onClick={() => setArchived(true)}>{t('Đã lưu trữ')} ({projectChats.length - openCount})</button>
-            {!archived && openCount > 0 && <button type="button" className="project-button" onClick={() => onChatFlags(projectChats.filter(chat => !chat.archived).map(chat => chat.id), { archived: true })}><Archive size={14} /> {t('Lưu trữ tất cả')}</button>}
-          </div>
-          <label className="project-search"><Search size={14} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('Tìm trong nội dung chat…')} aria-label={t('Tìm trong nội dung chat…')} /></label>
-          {!visibleChats.length && <p className="project-muted">{t('Không có cuộc trò chuyện phù hợp.')}</p>}
-          {visibleChats.map(chat => (
+          {(projectChats.length > 0 || work.length > 0) && <div className="project-filter">
+            <label className="project-search"><Search size={14} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('Tìm phiên…')} aria-label={t('Tìm phiên…')} /></label>
+            <select aria-label={t('Trạng thái phiên')} value={archived ? 'archived' : 'open'} onChange={e => {setArchived(e.target.value === 'archived'); setOptionsId('');}}>
+              <option value="open">{t('Đang dùng')} ({openCount + work.length})</option>
+              <option value="archived">{t('Đã lưu trữ')} ({projectChats.length - openCount})</option>
+            </select>
+          </div>}
+          {!visibleSessions.length && <div className="project-empty"><MessageSquare size={24} strokeWidth={1.4} /><p>{t(search.trim() ? 'Không tìm thấy phiên phù hợp.' : archived ? 'Chưa có phiên lưu trữ.' : 'Chưa có phiên làm việc.')}</p></div>}
+          {visibleSessions.map(({ chat, work: row }) => row ? (
+            <div className="project-detail-row" key={row.id}>
+              <button className="project-pick" type="button" disabled={busy} onClick={() => void act(() => onOpenWork(project, row))} title={row.title}>
+                {row.kind === 'agent' ? <Bot size={15} /> : <TerminalSquare size={15} />}<span>{row.title}</span><small>{row.kind === 'agent' ? 'Agent' : 'CLI'}</small>
+              </button>
+            </div>
+          ) : chat && (
             <div className="project-detail-row" key={chat.id}>
               {editChatId === chat.id ? (
                 <form className="project-name-form" onSubmit={event => {
@@ -236,11 +312,13 @@ function ProjectDetails({ project, library, sessions, activeSessionId, api, onLi
               ) : (
                 <button type="button" className="project-pick" aria-current={chat.id === activeSessionId ? 'true' : undefined}
                   disabled={busy || !!chat.archived} onClick={() => void act(() => onOpenChat(chat.id))} title={chat.title}>
-                  <span>{chat.title}</span>{chat.pinned && <Pin size={12} />}
+                  <MessageSquare size={15} /><span>{chat.title}</span>{chat.pinned && <Pin size={12} />}
                 </button>
               )}
-              {!chat.archived && <>
-                <button type="button" className="project-button" onClick={() => setEditChatId(chat.id)}>{t('Đổi tên')}</button>
+              <button type="button" className="project-icon" aria-label={t('Tùy chọn phiên') + ' · ' + chat.title} aria-expanded={optionsId === chat.id}
+                onClick={() => setOptionsId(optionsId === chat.id ? '' : chat.id)}><MoreHorizontal size={16} /></button>
+              {optionsId === chat.id && <div className="project-chat-options">{!chat.archived && <>
+                <button type="button" className="project-button" onClick={() => {setEditChatId(chat.id); setOptionsId('');}}>{t('Đổi tên')}</button>
                 <button type="button" className="project-icon" aria-label={t(chat.pinned ? 'Bỏ ghim chat' : 'Ghim chat')}
                   title={t(chat.pinned ? 'Bỏ ghim chat' : 'Ghim chat')} onClick={() => onChatFlags([chat.id], { pinned: !chat.pinned })}>
                   {chat.pinned ? <PinOff size={14} /> : <Pin size={14} />}
@@ -257,8 +335,10 @@ function ProjectDetails({ project, library, sessions, activeSessionId, api, onLi
                   {library.projects.filter(item => item.id !== project.id).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               )}
+              </div>}
             </div>
           ))}
+          {!archived && openCount > 0 && <button type="button" className="project-archive-all" onClick={() => onChatFlags(projectChats.filter(chat => !chat.archived).map(chat => chat.id), { archived: true })}><Archive size={13} /> {t('Lưu trữ tất cả chat')}</button>}
         </>
       )}
       {tab === 'folders' && (

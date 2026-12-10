@@ -13,10 +13,13 @@ const workspace = require('./workspace.cjs');
 const { unifiedDiff, diffExtras } = require('./diff.cjs');
 const { parsePlanBody, MAX_ITEMS } = require('./plan.cjs');
 const git = require('./git.cjs');
+const { navigationTool } = require('./code-navigation.cjs');
 const { validateUrl } = require('./web-preview.cjs');
 
 const READ_MAX_LINES = 400;
 const READ_MAX_CHARS = 24_000;
+const READ_SINGLE_MAX_LINES = 700;
+const READ_SINGLE_MAX_CHARS = 36_000;
 const CMD_MAX_OUTPUT = 60_000;
 
 function bool(v) { return /^(true|yes|1|on)$/i.test(String(v == null ? '' : v).trim()); }
@@ -44,22 +47,58 @@ function numbered(lines, startLine) {
 /* ---------- read_file ---------- */
 const read_file = {
   name: 'read_file', kind: 'read',
-  description: 'Đọc nội dung một file văn bản trong dự án (có số dòng). Tối đa 400 dòng mỗi lần; dùng start_line/end_line để đọc phần khác.',
-  usage: 'tool: read_file\npath: src/App.tsx\nstart_line: 1      (tuỳ chọn)\nend_line: 200      (tuỳ chọn)',
+  description: 'Đọc nội dung một file văn bản trong dự án (có số dòng). Tối đa 400 dòng mỗi lần (700 dòng nếu lượt đó chỉ đọc 1 file); dùng start_line/end_line để đọc phần khác.',
+  usage: 'tool: read_file\npath: src/App.tsx\nstart_line: 1      (tuỳ chọn)\nend_line: 200      (tuỳ chọn)\nstart_column: 1    (vị trí UTF-16 trên dòng đầu, dùng khi đọc tiếp)',
   prepare(ctx, args) { return { label: needPath(args) }; },
   async run(ctx, args) {
     const rel = needPath(args);
-    const { content } = workspace.readProjectFile(ctx.root, rel);
-    const all = toLF(content).split('\n');
-    if (all.length && all[all.length - 1] === '') all.pop();
-    const total = all.length;
-    const start = int(args.start_line, 1, 1, Math.max(1, total));
-    let end = int(args.end_line, Math.min(total, start + READ_MAX_LINES - 1), start, total || start);
-    if (end - start + 1 > READ_MAX_LINES) end = start + READ_MAX_LINES - 1;
-    let text = numbered(all.slice(start - 1, end), start);
-    let note = '';
-    if (text.length > READ_MAX_CHARS) { text = text.slice(0, READ_MAX_CHARS); note = ' (cắt theo giới hạn ký tự)'; }
-    return { output: `FILE ${rel} · dòng ${start}-${Math.min(end, total)} / ${total}${end < total ? ' · còn nữa, dùng start_line để đọc tiếp' : ''}${note}\n${text}` };
+    const { real } = workspace.resolveInside(ctx.root, rel);
+    const start = int(args.start_line, 1, 1, Number.MAX_SAFE_INTEGER);
+    const startColumn = int(args.start_column, 1, 1, Number.MAX_SAFE_INTEGER);
+    const maxLines = ctx.singleRead ? READ_SINGLE_MAX_LINES : READ_MAX_LINES;
+    const last = int(args.end_line, start + maxLines - 1, start, start + maxLines - 1);
+    let remaining = Math.max(2, Math.min(ctx.singleRead ? READ_SINGLE_MAX_CHARS : READ_MAX_CHARS,
+      (ctx.resultBudget || Infinity) - rel.length - 160));
+    const rows = [];
+    let line = 1, column = 1, lastShown = 0, next = null;
+    let pendingCR = '', endedWithNewline = false;
+    function consume(part, newline) {
+      if (line >= start && line <= last && !next) {
+        const skip = Math.max(0, (line === start ? startColumn : 1) - column);
+        const piece = part.slice(skip);
+        if (piece.length || (newline && !part && column === 1)) {
+          const prefix = lastShown === line ? '' : (rows.length ? '\n' : '') + line + ' | ';
+          if (remaining <= prefix.length) next = {line,column:column + skip};
+          else {
+            remaining -= prefix.length;
+            let take = Math.min(remaining,piece.length);
+            if (take < piece.length && /[\uD800-\uDBFF]/.test(piece[take-1] || '')) take--;
+            rows.push(prefix + piece.slice(0,take));
+            remaining -= take;
+            lastShown = line;
+            if (take < piece.length) next = {line,column:column + skip + take};
+          }
+        }
+      }
+      column += part.length;
+      if (newline) { line++; column = 1; }
+    }
+    for await (const chunk of fs.createReadStream(real,{encoding:'utf8',signal:ctx.signal})) {
+      if (chunk.includes('\0')) throw new Error('Binary file cannot be previewed');
+      let text = pendingCR + chunk;
+      pendingCR = text.endsWith('\r') ? '\r' : '';
+      if (pendingCR) text = text.slice(0,-1);
+      const parts = text.split('\n');
+      for (let i=0; i<parts.length-1; i++) consume(parts[i].replace(/\r$/,''),true);
+      consume(parts.at(-1),false);
+      endedWithNewline = chunk.endsWith('\n');
+    }
+    if (pendingCR) consume(pendingCR,false);
+    const total = endedWithNewline ? line-1 : line;
+    if (lastShown < start && !next) return {output:`FILE ${rel} · không có nội dung tại dòng ${start}, cột ${startColumn} / ${total} dòng`};
+    if (!next && lastShown < total) next = {line:lastShown+1,column:1};
+    const more = next ? ` · còn nữa, start_line: ${next.line}, start_column: ${next.column}` : '';
+    return {output:`FILE ${rel} · dòng ${start}-${lastShown} / ${total}${more}\n${rows.join('')}`};
   }
 };
 
@@ -67,32 +106,27 @@ const read_file = {
 const list_dir = {
   name: 'list_dir', kind: 'read',
   description: 'Liệt kê file/thư mục dưới một thư mục (đã loại node_modules, file bí mật, mục trong .gitignore).',
-  usage: 'tool: list_dir\npath: src          (tuỳ chọn, mặc định thư mục gốc)\ndepth: 2           (tuỳ chọn, 1-5)',
+  usage: 'tool: list_dir\npath: src          (tuỳ chọn, mặc định thư mục gốc)\noffset: 0 (dùng số trả về để xem trang kế tiếp)\ndepth: 2           (tuỳ chọn, 1-5)',
   prepare(ctx, args) { return { label: normPath(args.path) || '.' }; },
   async run(ctx, args) {
-    const index = workspace.scanProject(ctx.root);
-    const prefix = normPath(args.path).replace(/\/$/, '');
+    const base = normPath(args.path) || '.';
     const depth = int(args.depth, 2, 1, 5);
-    const base = prefix === '.' ? '' : prefix;
-    const dirs = new Map();
-    const files = [];
-    for (const f of index.files) {
-      if (base && !(f.path === base || f.path.startsWith(base + '/'))) continue;
-      const rel = base ? f.path.slice(base.length + 1) : f.path;
-      if (!rel) continue;
-      const parts = rel.split('/');
-      if (parts.length <= depth) files.push({ rel, size: f.size });
-      for (let i = 1; i < Math.min(parts.length, depth + 1); i++) {
-        const d = parts.slice(0, i).join('/');
-        dirs.set(d, (dirs.get(d) || 0) + 1);
-      }
-    }
-    if (!files.length && !dirs.size) throw new Error(`Không có gì dưới "${base || '.'}" (hoặc bị loại trừ).`);
+    const offset = int(args.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     const lines = [];
-    for (const [d] of [...dirs.entries()].sort((a, b) => a[0].localeCompare(b[0]))) lines.push(`${d}/`);
-    for (const f of files.sort((a, b) => a.rel.localeCompare(b.rel))) lines.push(`${f.rel}  (${f.size} B)`);
-    const shown = lines.slice(0, 300);
-    return { output: `${base || '.'}:\n${shown.join('\n')}${lines.length > shown.length ? `\n… và ${lines.length - shown.length} mục nữa` : ''}` };
+    let visited = 0, characters = 0;
+    for await (const entry of workspace.projectEntries(ctx.root,base,depth,ctx.signal)) {
+      if (visited++ < offset) continue;
+      if (lines.length === 300) break;
+      const rel = base === '.' ? entry.path : path.posix.relative(base,entry.path) || path.posix.basename(entry.path);
+      const size = entry.directory ? null : (await fs.promises.stat(path.join(ctx.root,entry.path))).size;
+      const item = entry.directory ? rel + '/' : `${rel}  (${size} B)`;
+      if (lines.length && characters + item.length + base.length + 100 > (ctx.resultBudget || 24000)) break;
+      lines.push(item);
+      characters += item.length + 1;
+    }
+    if (!lines.length && !offset) throw new Error(`Không có gì dưới "${base}" (hoặc bị loại trừ).`);
+    const more = visited > offset + lines.length ? ` · tiếp tục với offset: ${offset + lines.length}` : '';
+    return {output:`${base}:${more}\n${lines.join('\n')}`};
   }
 };
 
@@ -100,18 +134,22 @@ const list_dir = {
 const grep = {
   name: 'grep', kind: 'read',
   description: 'Tìm văn bản (hoặc regex) trong các file của dự án. Trả về path:dòng: nội dung.',
-  usage: 'tool: grep\npattern: loginUser\nregex: false             (tuỳ chọn)\npath: src                (tuỳ chọn, giới hạn thư mục)\ncase_sensitive: false    (tuỳ chọn)\nmax: 40                  (tuỳ chọn, tối đa 100)',
+  usage: 'tool: grep\npattern: loginUser\nregex: false             (tuỳ chọn)\npath: src                (tuỳ chọn, giới hạn thư mục)\ncase_sensitive: false    (tuỳ chọn)\nmax: 40                  (tuỳ chọn, tối đa 100)\ncursor: 0:0              (dùng cursor trả về để đọc trang tiếp theo)',
   prepare(ctx, args) {
     if (!String(args.pattern || '').trim()) throw new Error('Thiếu tham số "pattern".');
     return { label: String(args.pattern).slice(0, 80) };
   },
   async run(ctx, args) {
     const max = int(args.max, 40, 1, 100);
-    const results = await workspace.grepProject(ctx.root, args.pattern, {
-      regex: bool(args.regex), caseSensitive: bool(args.case_sensitive), pathPrefix: normPath(args.path), max, signal: ctx.signal
+    const page = await workspace.grepPage(ctx.root, args.pattern, {
+      regex: bool(args.regex), caseSensitive: bool(args.case_sensitive), pathPrefix: normPath(args.path),
+      max, signal: ctx.signal, cursor: args.cursor || '0:0', charLimit: (ctx.resultBudget || 24000) - 250
     });
-    if (!results.length) return { output: 'Không có kết quả khớp.' };
-    return { output: results.map(r => r.line ? `${r.path}:${r.line}: ${r.snippet}` : `${r.path}: (tên file khớp)`).join('\n') + (results.length >= max ? `\n… đạt giới hạn ${max} kết quả` : '') };
+    const scope = `Phạm vi ${args.path || '.'} · đã xét ${page.scanned} file trong trang này`;
+    const more = page.next ? ` · còn nữa, cursor: ${page.next}` : ' · hết phạm vi';
+    const skipped = page.skipped ? ` · bỏ qua nội dung ${page.skipped} file nhị phân hoặc không đọc được` : '';
+    const hits = page.results.map(r => r.line ? `${r.path}:${r.line}: ${r.snippet}` : `${r.path}: (tên file khớp)`);
+    return { output: [scope + more + skipped, hits.join('\n') || 'Không có kết quả khớp trong trang này.'].join('\n') };
   }
 };
 
@@ -151,6 +189,13 @@ function readIfExists(root, rel, overlay) {
   if (buf.includes(0)) throw new Error('File nhị phân, không thể sửa.');
   return { dest, existing: buf.toString('utf8') };
 }
+function verifyPreview(existing, ctx) {
+  if (Object.hasOwn(ctx, 'expectedBefore') && existing !== ctx.expectedBefore) {
+    const error = new Error('File đã thay đổi sau khi xem trước. Cần duyệt lại bản diff mới.');
+    error.code = 'STALE_PREVIEW';
+    throw error;
+  }
+}
 function finalizeNewContent(body, existing) {
   let content = String(body == null ? '' : body);
   const eol = existing ? eolOf(existing) : '\n';
@@ -175,9 +220,10 @@ const write_file = {
   async run(ctx, args) {
     const rel = needPath(args);
     const { existing } = readIfExists(ctx.root, rel);
+    verifyPreview(existing, ctx);
     const next = finalizeNewContent(args.body, existing);
     const res = workspace.writeProjectFile(ctx.root, rel, next);
-    const cp = ctx.checkpoints ? ctx.checkpoints.record(ctx.root, res.path, res.previous, next, { source: ctx.source || 'agent', note: 'write_file' }) : null;
+    const cp = ctx.checkpoints ? ctx.checkpoints.record(ctx.root, res.path, res.previous, next, { source: ctx.source || 'agent', note: 'write_file', milestoneId: ctx.milestone?.id, milestoneLabel: ctx.milestone?.label }) : null;
     return { output: `OK: đã ${res.created ? 'tạo' : 'ghi đè'} ${res.path} (${res.size} bytes)${cp ? ` · checkpoint=${cp.id}` : ''}`, checkpoint: cp ? cp.id : null, path: res.path };
   }
 };
@@ -189,6 +235,62 @@ function findExact(text, search) {
   while (at !== -1) { idxs.push(at); at = text.indexOf(search, at + Math.max(1, search.length)); }
   return idxs;
 }
+function minIndentCols(lines) {
+  let min = Infinity;
+  for (const l of lines) {
+    if (!l.trim()) continue;
+    const cols = /^[ \t]*/.exec(l)[0].replace(/\t/g, '  ').length;
+    if (cols < min) min = cols;
+  }
+  return Number.isFinite(min) ? min : 0;
+}
+function stripIndentCols(line, cols) {
+  if (!line.trim()) return '';
+  if (cols <= 0) return line;
+  let c = 0, idx = 0;
+  while (idx < line.length && c < cols) {
+    if (line[idx] === '\t') c += 2;
+    else if (line[idx] === ' ') c += 1;
+    else break;
+    idx++;
+  }
+  return line.slice(idx);
+}
+function shiftIndent(lines, deltaCols, useTabs = false) {
+  if (deltaCols === 0) return lines;
+  return lines.map(l => {
+    if (!l.trim()) return '';
+    if (deltaCols < 0) return stripIndentCols(l, -deltaCols);
+    const pad = useTabs && deltaCols % 2 === 0 ? '\t'.repeat(deltaCols / 2) : ' '.repeat(deltaCols);
+    return pad + l;
+  });
+}
+function closestRegionHint(tl, sl) {
+  if (!tl.length || !sl.length) return '';
+  const needles = sl.map(l => l.trim()).filter(Boolean);
+  if (!needles.length) return '';
+  const tokens = [...new Set(needles.join(' ').toLowerCase().match(/[a-z0-9_$]{3,}/g) || [])].slice(0, 16);
+  let bestIdx = -1, bestScore = 0;
+  for (let i = 0; i < tl.length; i++) {
+    const trimmed = tl[i].trim();
+    if (!trimmed) continue;
+    let score = 0;
+    for (const n of needles) {
+      if (trimmed === n) { score += 5; break; }
+      if (n.length >= 6 && (trimmed.includes(n) || n.includes(trimmed))) { score += 3; break; }
+    }
+    if (!score && tokens.length) {
+      const low = trimmed.toLowerCase();
+      for (const tok of tokens) if (low.includes(tok)) score += 1;
+    }
+    if (score > bestScore) { bestScore = score; bestIdx = i; }
+  }
+  if (bestIdx < 0 || bestScore < 2) return '';
+  const half = Math.max(10, Math.min(15, sl.length));
+  const from = Math.max(0, bestIdx - 6);
+  const to = Math.min(tl.length, Math.max(bestIdx + half, from + 20));
+  return `\nĐoạn gần giống nhất trong file (dòng ${from + 1}-${to} / ${tl.length}):\n${numbered(tl.slice(from, to), from + 1)}`;
+}
 function applyOne(text, edit, replaceAll) {
   const search = toLF(edit.search), replace = toLF(edit.replace);
   if (!search.trim()) throw new Error('Đoạn SEARCH rỗng. Dùng write_file để tạo file mới.');
@@ -199,7 +301,7 @@ function applyOne(text, edit, replaceAll) {
     return { text: out + text.slice(last), count: exact.length };
   }
   if (exact.length > 1) throw new Error(`Đoạn SEARCH khớp ${exact.length} chỗ; hãy thêm ngữ cảnh để khớp duy nhất (hoặc đặt "replace_all: true").`);
-  // Khớp "lỏng": bỏ khác biệt khoảng trắng cuối dòng và dòng trống đầu/cuối của khối SEARCH.
+  // Khớp "lỏng" bậc 1: bỏ khác biệt khoảng trắng cuối dòng và dòng trống đầu/cuối của khối SEARCH.
   const tl = text.split('\n');
   const norm = tl.map(l => l.replace(/\s+$/, ''));
   let sl = search.split('\n').map(l => l.replace(/\s+$/, ''));
@@ -222,16 +324,53 @@ function applyOne(text, edit, replaceAll) {
     return { text: out.join('\n'), count: starts.length };
   }
   if (starts.length > 1) throw new Error(`Đoạn SEARCH khớp ${starts.length} chỗ (sau khi bỏ qua khoảng trắng cuối dòng); hãy thêm ngữ cảnh.`);
+  // Khớp "lỏng" bậc 2: chuẩn hoá độ thụt lề tương đối của cả khối (chỉ áp dụng khi khớp duy nhất hoặc replace_all).
+  const searchBase = minIndentCols(sl);
+  const searchRel = sl.map(l => stripIndentCols(l, searchBase));
+  const indentStarts = [];
+  for (let i = 0; i + sl.length <= norm.length; i++) {
+    const win = norm.slice(i, i + sl.length);
+    const winBase = minIndentCols(win);
+    let ok = true;
+    for (let k = 0; k < sl.length; k++) {
+      if (stripIndentCols(win[k], winBase) !== searchRel[k]) { ok = false; break; }
+    }
+    if (ok) indentStarts.push({ index: i, base: winBase });
+  }
+  if (indentStarts.length === 1 || (indentStarts.length > 1 && replaceAll)) {
+    let rl = replace.split('\n');
+    while (rl.length && rl[rl.length - 1] === '' && replace.endsWith('\n')) rl.pop();
+    const byIdx = new Map(indentStarts.map(h => [h.index, h.base]));
+    const firstNonEmpty = sl.findIndex(l => l.trim());
+    let out = [], i = 0;
+    while (i < tl.length) {
+      if (byIdx.has(i)) {
+        const winBase = byIdx.get(i);
+        const useTabs = firstNonEmpty >= 0 && tl[i + firstNonEmpty].startsWith('\t');
+        out.push(...shiftIndent(rl, winBase - searchBase, useTabs));
+        i += sl.length;
+      } else {
+        out.push(tl[i]);
+        i++;
+      }
+    }
+    return { text: out.join('\n'), count: indentStarts.length };
+  }
+  if (indentStarts.length > 1) {
+    throw new Error(`Đoạn SEARCH khớp ${indentStarts.length} chỗ (khác độ thụt lề tại dòng ${indentStarts.slice(0, 4).map(h => h.index + 1).join(', ')}); hãy thêm ngữ cảnh.`);
+  }
   const first = sl.find(l => l.trim()) || '';
-  const hint = first.trim() ? ` Dòng đầu của SEARCH: "${first.trim().slice(0, 80)}". Hãy read_file lại để lấy đúng nội dung hiện tại.` : '';
+  const near = closestRegionHint(tl, sl);
+  const hint = near || (first.trim() ? ` Dòng đầu của SEARCH: "${first.trim().slice(0, 80)}". Hãy read_file lại để lấy đúng nội dung hiện tại.` : '');
   throw new Error('Không tìm thấy đoạn SEARCH trong file.' + hint);
 }
-function computeEdit(root, args, overlay) {
+function computeEdit(root, args, overlay, ctx = {}) {
   const rel = needPath(args);
   if (!Array.isArray(args.edits) || !args.edits.length) {
     throw new Error('Thiếu khối <<<<<<< SEARCH / ======= / >>>>>>> REPLACE.');
   }
   const { existing } = readIfExists(root, rel, overlay);
+  verifyPreview(existing, ctx);
   if (existing === null) throw new Error(`File "${rel}" không tồn tại. Dùng write_file để tạo mới.`);
   const eol = eolOf(existing);
   let text = toLF(existing);
@@ -255,9 +394,9 @@ const edit_file = {
     return { label: rel, summary: `Sửa ${replaced} chỗ (+${d.added} −${d.removed})`, diff: d.diff, ...diffExtras(d.diff), before: existing, next };
   },
   async run(ctx, args) {
-    const { rel, next } = computeEdit(ctx.root, args);
+    const { rel, next } = computeEdit(ctx.root, args, undefined, ctx);
     const res = workspace.writeProjectFile(ctx.root, rel, next);
-    const cp = ctx.checkpoints ? ctx.checkpoints.record(ctx.root, res.path, res.previous, next, { source: ctx.source || 'agent', note: 'edit_file' }) : null;
+    const cp = ctx.checkpoints ? ctx.checkpoints.record(ctx.root, res.path, res.previous, next, { source: ctx.source || 'agent', note: 'edit_file', milestoneId: ctx.milestone?.id, milestoneLabel: ctx.milestone?.label }) : null;
     return { output: `OK: đã sửa ${res.path}${cp ? ` · checkpoint=${cp.id}` : ''}`, checkpoint: cp ? cp.id : null, path: res.path };
   }
 };
@@ -277,8 +416,9 @@ const delete_file = {
   async run(ctx, args) {
     const rel = needPath(args);
     const { existing } = readIfExists(ctx.root, rel);
+    verifyPreview(existing, ctx);
     if (existing === null) throw new Error(`File "${rel}" không tồn tại.`);
-    const cp = ctx.checkpoints ? ctx.checkpoints.record(ctx.root, rel, existing, '', { source: ctx.source || 'agent', note: 'delete_file' }) : null;
+    const cp = ctx.checkpoints ? ctx.checkpoints.record(ctx.root, rel, existing, '', { source: ctx.source || 'agent', note: 'delete_file', deleted: true, milestoneId: ctx.milestone?.id, milestoneLabel: ctx.milestone?.label }) : null;
     workspace.removeProjectFile(ctx.root, rel);
     return { output: `OK: đã xoá ${rel}${cp ? ` · checkpoint=${cp.id}` : ''}`, checkpoint: cp ? cp.id : null, path: rel };
   }
@@ -331,16 +471,31 @@ const run_command = {
   run(ctx, args) {
     const command = String(args.command || args.body || '').trim();
     const timeoutMs = int(args.timeout_sec, 60, 1, 300) * 1000;
+    const outputLimit = Math.min(CMD_MAX_OUTPUT, (ctx.resultBudget || Infinity) - 250);
     return new Promise(resolve => {
-      let out = '', truncated = false, timedOut = false, settled = false;
+      let out = '', tail = '', truncated = false, timedOut = false, settled = false;
+      let log = null, logWarning = '';
       const child = spawn(command, { cwd: ctx.root, shell: true, windowsHide: true, detached: process.platform !== 'win32', env: process.env });
-      const add = d => {
-        if (out.length >= CMD_MAX_OUTPUT) { truncated = true; return; }
-        out += d.toString('utf8');
-        if (out.length > CMD_MAX_OUTPUT) { out = out.slice(0, CMD_MAX_OUTPUT); truncated = true; }
+      const add = text => {
+        if (!truncated && out.length + text.length <= outputLimit) { out += text; return; }
+        if (ctx.terminal && !logWarning) {
+          try {
+            if (!log) {
+              log = ctx.terminal.openCommandLog(ctx.root);
+              ctx.terminal.appendCommandLog(log,out);
+            }
+            ctx.terminal.appendCommandLog(log,text);
+          } catch (error) { logWarning = 'Không lưu được toàn bộ log: ' + error.message; }
+        }
+        if (!truncated) {
+          tail = out;
+          out = (out + text).slice(0, Math.floor(outputLimit/2));
+          truncated = true;
+        }
+        tail = (tail + text).slice(-Math.floor(outputLimit/2));
       };
-      child.stdout.on('data', add);
-      child.stderr.on('data', add);
+      child.stdout.setEncoding('utf8').on('data', add);
+      child.stderr.setEncoding('utf8').on('data', add);
       const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
       const onAbort = () => { timedOut = true; killTree(child); };
       if (ctx.signal) ctx.signal.addEventListener('abort', onAbort, { once: true });
@@ -350,7 +505,10 @@ const run_command = {
         clearTimeout(timer);
         if (ctx.signal) ctx.signal.removeEventListener('abort', onAbort);
         const head = err ? `Không chạy được lệnh: ${err.message}` : timedOut ? `Lệnh bị dừng (hết ${timeoutMs / 1000}s hoặc bị huỷ).` : `Exit code: ${code}`;
-        resolve({ output: `${head}\n${out || '(không có output)'}${truncated ? '\n… [output bị cắt]' : ''}`, exitCode: code, ok: !err && !timedOut && code === 0 });
+        if (log && !log.closed) ctx.terminal.closeCommandLog(log);
+        const hint = log && !logWarning ? `\nLog đầy đủ: process_logs id: ${log.id}, since: 0, tail: 4000 (${log.length} ký tự).` : '';
+        const middle = truncated ? '\n… [lược bớt phần giữa log] …\n' + tail : '';
+        resolve({ output: head + hint + (logWarning ? '\n'+logWarning : '') + '\n' + (out || '(không có output)') + middle, exitCode: code, ok: !err && !timedOut && code === 0 });
       };
       child.on('error', err => done(null, err));
       child.on('close', code => done(code));
@@ -419,17 +577,25 @@ const process_start = {
     const info = t.start(ctx.root, command, { name: args.name, source: 'agent' });
     await t.waitForOutput(info.id, int(args.wait_sec, 3, 0, 30) * 1000);
     const r = t.read(info.id, { tail: 4000 });
-    return { output: `OK: đã khởi động ${fmtProc(r)}\nVị trí log tiếp theo: since=${r.to}\n--- đầu ra ban đầu ---\n${r.text || '(chưa có output)'}`, ok: true, exitCode: 0 };
+    const running = r.status === 'running';
+    const ok = running || (r.status === 'exited' && r.exitCode === 0);
+    const label = running ? 'OK: đã khởi động' : ok ? 'Đã hoàn tất' : 'Tiến trình dừng hoặc thất bại';
+    return { output: `${label} ${fmtProc(r)}\nVị trí log tiếp theo: since=${r.to}\n--- đầu ra ban đầu ---\n${r.text || '(chưa có output)'}`, ok, exitCode: r.exitCode };
   }
 };
 const process_logs = {
   name: 'process_logs', kind: 'read',
-  description: 'Xem log/trạng thái của tiến trình nền (bỏ id để liệt kê tất cả). since: lấy phần log mới từ vị trí đã nhận lần trước (do process_start/process_logs báo). Chỉ đọc.',
+  description: 'Xem log tiến trình nền (id p…) hoặc log đầy đủ của run_command (id cmd-…). since là vị trí ký tự để đọc tiếp. Bỏ id để liệt kê tiến trình nền.',
   usage: 'tool: process_logs\nid: p1             (tuỳ chọn)\nsince: 1234        (tuỳ chọn)\ntail: 4000         (tuỳ chọn, 100-20000)',
   prepare(ctx, args) { return { label: String(args.id || 'tất cả').trim().slice(0, 40) }; },
   async run(ctx, args) {
     const t = needTerminal(ctx);
     const id = String(args.id || '').trim();
+    if (id.startsWith('cmd-')) {
+      const length = Math.min(int(args.tail,4000,100,20000),(ctx.resultBudget || Infinity)-160);
+      const log = t.readCommandLog(ctx.root,id,int(args.since,0,0,Number.MAX_SAFE_INTEGER),length);
+      return { output: `Log ${id} · ${log.next}/${log.total}${log.next < log.total ? ' · đọc tiếp với since=' + log.next : ' · hết log'}\n${log.text}` };
+    }
     if (!id) {
       const list = t.list();
       return { output: list.length ? list.map(fmtProc).join('\n') : 'Chưa có tiến trình nào.' };
@@ -511,6 +677,30 @@ const preview_screenshot = {
     };
   }
 };
+const preview_logs = {
+  name: 'preview_logs', kind: 'read',
+  description: 'Đọc log console và lỗi runtime (JS/React/tải trang) từ cửa sổ xem trước localhost đang mở. Chỉ đọc (không mở trang, không chụp ảnh); dùng để phát hiện lỗi đỏ trên trình duyệt sau khi sửa giao diện.',
+  usage: 'tool: preview_logs\nerrors_only: false     (tuỳ chọn, true = chỉ lấy lỗi)\nmax: 30                (tuỳ chọn, tối đa 80)',
+  prepare(ctx) {
+    const p = needPreview(ctx);
+    const st = p.status();
+    if (!st.open) throw new Error('Chưa mở trang xem trước: hãy gọi preview_open trước.');
+    return { label: `console ${st.url}` };
+  },
+  async run(ctx, args) {
+    const p = needPreview(ctx);
+    const st = p.status();
+    if (!st.open) throw new Error('Chưa mở trang xem trước: hãy gọi preview_open trước.');
+    const errorsOnly = bool(args.errors_only);
+    const limit = int(args.max, 30, 1, 80);
+    const info = p.logs({ errorsOnly, limit });
+    if (!info.entries.length) {
+      return { output: `Xem trước ${info.url}: ${errorsOnly ? 'Không có lỗi console/runtime nào.' : 'Chưa có log console nào.'} (tổng lỗi: ${info.errorCount})` };
+    }
+    const lines = info.entries.map(e => `[${e.level.toUpperCase()}] ${e.message}${e.source ? ` (${e.source}${e.line ? ':' + e.line : ''})` : ''}`);
+    return { output: `Console xem trước ${info.url} · ${info.entries.length}/${info.total} dòng (lỗi: ${info.errorCount}):\n${lines.join('\n')}` };
+  }
+};
 
 /* ---------- git (xem: status/diff tự chạy; commit LUÔN cần duyệt) ---------- */
 function commitPaths(args) {
@@ -557,7 +747,9 @@ const git_commit = {
     return { output: `OK: đã commit ${r.hash} — ${r.summary} (${r.files} đường dẫn)`, exitCode: 0, ok: true };
   }
 };
-const TOOLS = { read_file, list_dir, grep, search_code, write_file, edit_file, delete_file, run_command, process_start, process_logs, process_send, process_stop, preview_open, preview_screenshot, git_status, git_diff, git_commit, plan, finish, ask_user };
+const find_definition = navigationTool('find_definition', 'Tìm định nghĩa của ký hiệu JS/TS tại dòng và cột (từ 1).');
+const find_references = navigationTool('find_references', 'Tìm các vị trí sử dụng đúng ký hiệu JS/TS tại dòng và cột (từ 1).');
+const TOOLS = { read_file, list_dir, grep, search_code, find_definition, find_references, write_file, edit_file, delete_file, run_command, process_start, process_logs, process_send, process_stop, preview_open, preview_screenshot, preview_logs, git_status, git_diff, git_commit, plan, finish, ask_user };
 const specs = () => Object.values(TOOLS).map(t => ({ name: t.name, description: t.description, usage: t.usage }));
 
 module.exports = { TOOLS, specs, bool, computeEdit, unifiedDiff, dangerousCommand };
