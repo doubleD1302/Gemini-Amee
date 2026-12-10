@@ -25,8 +25,18 @@ npm run package:win
 Kiểm tra sau khi ký: `Get-AuthenticodeSignature "release\Gemini Project Studio Setup <version>.exe"` phải có `Status = Valid`.
 
 ## Cập nhật ứng dụng
-- Studio **không tự cập nhật**. Trong Bridge → Cài đặt có nút "Kiểm tra bản cập nhật" (chỉ chạy khi bạn bấm) hỏi GitHub Releases của `doubleD1302/Gemini-Amee`, nếu có bản mới thì mở trang phát hành để bạn tự tải. Không tải hay chạy file nào một cách tự động.
-- Tự cập nhật có chữ ký (electron-updater) cần: bản phát hành đã ký, kênh phát hành tin cậy và thêm một dependency runtime. Chỉ nên bật sau khi đã có chứng chỉ ký mã; khi đó thêm `publish` GitHub vào `build` và xác minh chữ ký trước khi cài.
+- **Tự cập nhật qua GitHub Releases** (`desktop/updater.cjs`, quyết định của người dùng 2026-12-10). Bản đã cài bằng bộ cài NSIS tự hỏi `releases/latest` của `doubleD1302/Gemini-Amee` lúc mở và mỗi 6 giờ (tắt được: Cài đặt → Cập nhật). Có bản mới ⇒ tải ngầm bộ cài vào `userData/updates/`, kiểm tra SHA-256 với `digest` mà GitHub tính cho tệp, rồi hiện nút **"Khởi động lại để cập nhật"** trên thanh trên cùng (kèm thông báo trong chuông). Chỉ khi người dùng bấm, app mới chạy bộ cài ở chế độ cập nhật im lặng (`--updated /S --force-run`: giữ lối tắt, cài xong tự mở lại) và thoát.
+- Bản chạy thẳng (Portable), `win-unpacked` hay chạy từ mã nguồn không tự cài được: chỉ báo có bản mới và mở trang phát hành.
+- Bộ cài **chưa ký mã**: digest chỉ bảo đảm tệp không hỏng/bị tráo trên đường; tính xác thực dựa vào tài khoản GitHub của repo. Bảo vệ tài khoản bằng 2FA; khi có chứng chỉ ký mã thì ký bộ cài (xem trên).
+- **Phát hành một bản mới** (để các máy đã cài tự cập nhật):
+  1. Tăng `version` trong `package.json` + lockfile (`npm version X.Y.Z --no-git-tag-version`), commit, push.
+  2. `npm run package:win` (hoặc chỉ `npx electron-builder --win nsis`).
+  3. Tạo Release có tag `vX.Y.Z` (không phải draft/pre-release) và đính kèm **đúng** tệp `Gemini Project Studio Setup X.Y.Z.exe`:
+     ```powershell
+     gh release create vX.Y.Z "release\Gemini Project Studio Setup X.Y.Z.exe" --title "Amee X.Y.Z" --notes "Ghi chú thay đổi"
+     ```
+     GitHub đổi dấu cách trong tên tệp thành dấu chấm và tự tính `digest` sha256 — updater chấp nhận cả hai dạng tên và từ chối tệp không có digest.
+- Kiểm tra thủ công cũ (`app:check-update`, `desktop/update-check.cjs`) vẫn còn cho tương thích.
 - Extension (thư mục `extension/`) cập nhật bằng cách chép lại thư mục (hoặc chạy `cap-nhat-extension.bat`) rồi bấm Reload ở `chrome://extensions`. Tab Bridge cho biết extension có khớp phiên bản/giao thức với Studio hay không.
 
 ## Danh sách kiểm tra phát hành

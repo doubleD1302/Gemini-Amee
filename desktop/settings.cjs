@@ -22,9 +22,11 @@ const DEFAULTS = Object.freeze({
   remoteEnabled: false,
   remotePort: 47823,
   // Ngôn ngữ AI trả lời (Chat + Agent): 'auto' = theo câu hỏi. Xem desktop/language.cjs.
-  replyLanguage: 'auto'
+  replyLanguage: 'auto',
+  // Tự kiểm tra + tải bản mới từ GitHub Releases (người dùng chọn bật mặc định 2026-12-10); chỉ CÀI khi người dùng bấm.
+  autoUpdate: true
 });
-const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'remoteEnabled']);
+const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'remoteEnabled', 'autoUpdate']);
 const RANGES = Object.freeze({
   maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535], remotePort: [1025, 65535]
 });
@@ -138,6 +140,7 @@ const LABELS = {
   autoApplyEdits: 'Agent tự ghi/tạo/xoá file (có hoàn tác)',
   autoRunCommands: 'Toàn quyền: Agent tự chạy lệnh terminal (lệnh nguy hiểm vẫn hỏi)',
   remoteEnabled: 'Điều khiển từ điện thoại (mạng LAN)',
+  autoUpdate: 'Tự kiểm tra và tải bản mới từ GitHub',
   remotePort: 'Cổng điều khiển từ xa',
   replyLanguage: 'Ngôn ngữ AI trả lời'
 };

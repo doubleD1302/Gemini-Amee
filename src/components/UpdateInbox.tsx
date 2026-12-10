@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Bell, Bot, CheckCheck, Download, ExternalLink, Info, MessageSquare, RotateCw, TerminalSquare, Trash2, X } from 'lucide-react';
+import type { InboxItem, InboxSnapshot, UpdateState } from '../types';
+import { getUiLanguage, t } from '../i18n';
+import './UpdateInbox.css';
+
+/** Trạng thái tự cập nhật từ main (null khi chạy không có Electron/bản giả không hỗ trợ). */
+export function useUpdates(): UpdateState | null {
+  const [state, setState] = useState<UpdateState | null>(null);
+  useEffect(() => {
+    const api = window.studio.updates;
+    if (!api) return;
+    let alive = true;
+    void api.get().then(s => { if (alive) setState(s); }).catch(() => {});
+    const off = api.onChange(s => setState(s));
+    return () => { alive = false; off(); };
+  }, []);
+  return state;
+}
+
+export function useInbox(): InboxSnapshot {
+  const [snap, setSnap] = useState<InboxSnapshot>({ items: [], unread: 0 });
+  useEffect(() => {
+    const api = window.studio.inbox;
+    if (!api) return;
+    let alive = true;
+    void api.get().then(s => { if (alive) setSnap(s); }).catch(() => {});
+    const off = api.onChange(s => setSnap(s));
+    return () => { alive = false; off(); };
+  }, []);
+  return snap;
+}
+
+function relativeTime(at: number, now = Date.now()): string {
+  const diff = Math.round((at - now) / 1000);
+  const fmt = new Intl.RelativeTimeFormat(getUiLanguage(), { numeric: 'auto' });
+  const abs = Math.abs(diff);
+  if (abs < 60) return fmt.format(Math.round(diff), 'second');
+  if (abs < 3600) return fmt.format(Math.round(diff / 60), 'minute');
+  if (abs < 86400) return fmt.format(Math.round(diff / 3600), 'hour');
+  if (abs < 86400 * 30) return fmt.format(Math.round(diff / 86400), 'day');
+  return new Date(at).toLocaleDateString(getUiLanguage());
+}
+
+/**
+ * Nút trên thanh trên cùng: "Khởi động lại để cập nhật" khi bản mới đã tải + xác minh xong;
+ * đang tải ⇒ tiến độ; có bản mới nhưng bản đang chạy không tự cài được ⇒ mở trang phát hành.
+ */
+export function UpdateButton({ state, onInstall }: { state: UpdateState | null; onInstall: () => void }) {
+  if (!state) return null;
+  if (state.status === 'ready' && state.canInstall) {
+    return (
+      <button type="button" className="update-restart" onClick={onInstall} title={t('Bản {version} đã tải xong. Bấm để khởi động lại và cập nhật.', { version: state.latest })}>
+        <RotateCw size={13} /> <span>{t('Khởi động lại để cập nhật')}</span>
+      </button>
+    );
+  }
+  if (state.status === 'downloading') {
+    return (
+      <span className="update-progress" title={t('Đang tải bản {version} ở chế độ nền', { version: state.latest })}>
+        <Download size={13} /> {t('Đang tải bản {version}', { version: state.latest })} · {Math.round(state.progress * 100)}%
+      </span>
+    );
+  }
+  if (state.status === 'available' && state.latest) {
+    return (
+      <button type="button" className="update-available" onClick={() => void window.studio.settings.openRelease(state.url)} title={t('Bản đang chạy không tự cập nhật được. Mở trang phát hành để tải bộ cài.')}>
+        <Download size={13} /> <span>{t('Có bản mới {version}', { version: state.latest })}</span>
+      </button>
+    );
+  }
+  return null;
+}
+
+const KIND_ICON: Record<InboxItem['kind'], ReactNode> = {
+  update: <Download size={14} />,
+  agent: <Bot size={14} />,
+  cli: <TerminalSquare size={14} />,
+  chat: <MessageSquare size={14} />,
+  info: <Info size={14} />
+};
+
+/** Chuông thông báo: số chưa đọc + bảng xem lại các thông báo cũ (lưu bền ở main). */
+export function NotificationBell({ snap, update, onInstall }: { snap: InboxSnapshot; update: UpdateState | null; onInstall: () => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const api = window.studio.inbox;
+
+  // Mở bảng = đã xem: đánh dấu đã đọc lúc ĐÓNG (để lần mở này vẫn thấy mục nào là mới).
+  const unreadRef = useRef(0);
+  unreadRef.current = snap.unread;
+  const close = () => { setOpen(false); if (unreadRef.current) void api?.markRead(); };
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current(); };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => { document.removeEventListener('mousedown', onDown, true); document.removeEventListener('keydown', onKey, true); };
+  }, [open]);
+
+  const toggle = () => { if (open) close(); else setOpen(true); };
+
+  if (!api) return null;
+  return (
+    <div className="notif" ref={ref}>
+      <button type="button" className={`notif-bell ${open ? 'on' : ''}`} onClick={toggle} aria-haspopup="dialog" aria-expanded={open}
+        aria-label={snap.unread ? t('Thông báo ({count} chưa đọc)', { count: snap.unread }) : t('Thông báo')} title={t('Thông báo')}>
+        <Bell size={15} />
+        {snap.unread > 0 && <span className="notif-badge">{snap.unread > 99 ? '99+' : snap.unread}</span>}
+      </button>
+      {open && (
+        <div className="notif-panel" role="dialog" aria-label={t('Thông báo')}>
+          <div className="notif-head">
+            <strong>{t('Thông báo')}</strong>
+            <div className="notif-head-actions">
+              <button type="button" disabled={!snap.unread} onClick={() => void api.markRead()} title={t('Đánh dấu tất cả là đã đọc')}><CheckCheck size={14} /></button>
+              <button type="button" disabled={!snap.items.length} onClick={() => { if (window.confirm(t('Xoá toàn bộ thông báo?'))) void api.clear(); }} title={t('Xoá tất cả thông báo')}><Trash2 size={14} /></button>
+            </div>
+          </div>
+          {update && (update.status === 'ready' || update.status === 'downloading') && (
+            <div className="notif-update">
+              <div>
+                <strong>{update.status === 'ready' ? t('Bản {version} đã sẵn sàng', { version: update.latest }) : t('Đang tải bản {version}', { version: update.latest })}</strong>
+                <span>{update.status === 'ready' ? t('Đang dùng {version}', { version: update.current }) : `${Math.round(update.progress * 100)}%`}</span>
+              </div>
+              {update.status === 'ready' && update.canInstall && <button type="button" className="update-restart" onClick={onInstall}><RotateCw size={13} /> {t('Khởi động lại để cập nhật')}</button>}
+            </div>
+          )}
+          <div className="notif-list">
+            {snap.items.length === 0 && <p className="notif-empty">{t('Chưa có thông báo nào.')}</p>}
+            {snap.items.map(item => (
+              <div key={item.id} className={`notif-item ${item.read ? '' : 'unread'}`}>
+                <span className={`notif-ico ${item.kind}`}>{KIND_ICON[item.kind]}</span>
+                <div className="notif-text">
+                  <div className="notif-title">{item.title}</div>
+                  {item.body && <div className="notif-body">{item.body}</div>}
+                  <div className="notif-meta">
+                    <time dateTime={new Date(item.at).toISOString()} title={new Date(item.at).toLocaleString(getUiLanguage())}>{relativeTime(item.at)}</time>
+                    {item.action === 'install' && update?.status === 'ready' && update.canInstall && update.latest === item.version && (
+                      <button type="button" className="notif-action" onClick={onInstall}>{t('Khởi động lại để cập nhật')}</button>
+                    )}
+                    {item.action === 'release' && (
+                      <button type="button" className="notif-action" onClick={() => void window.studio.settings.openRelease(update?.url || '')}>{t('Mở trang phát hành')} <ExternalLink size={11} /></button>
+                    )}
+                  </div>
+                </div>
+                <button type="button" className="notif-remove" onClick={() => void api.remove(item.id)} aria-label={t('Xoá thông báo')} title={t('Xoá thông báo')}><X size={12} /></button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

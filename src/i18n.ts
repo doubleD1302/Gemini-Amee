@@ -4,7 +4,15 @@ export type UiLanguage = 'vi' | 'en';
 const STORAGE_KEY = 'gps.uiLang';
 
 function readLanguage(): UiLanguage {
-  try { return localStorage.getItem(STORAGE_KEY) === 'en' ? 'en' : 'vi'; } catch { return 'vi'; }
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === 'en' || saved === 'vi') return saved;
+    // Lần mở đầu tiên: theo ngôn ngữ người dùng chọn trong bộ cài (nếu có), rồi nhớ lại như lựa chọn bình thường.
+    const studio = typeof window !== 'undefined' ? (window as unknown as { studio?: { installLanguage?: () => string } }).studio : undefined;
+    const fromInstaller = studio?.installLanguage?.();
+    if (fromInstaller === 'en' || fromInstaller === 'vi') { localStorage.setItem(STORAGE_KEY, fromInstaller); return fromInstaller; }
+  } catch { /* mặc định tiếng Việt */ }
+  return 'vi';
 }
 
 let language = readLanguage();

@@ -126,6 +126,28 @@ contextBridge.exposeInMainWorld('studio', {
     checkUpdate: () => invoke('app:check-update'),
     openRelease: url => invoke('app:open-release', url)
   },
+  updates: {
+    get: () => invoke('update:get'),
+    check: () => invoke('update:check'),
+    install: () => invoke('update:install'),
+    onChange: callback => {
+      const listener = (_event, state) => callback(state);
+      ipcRenderer.on('studio:update', listener);
+      return () => ipcRenderer.removeListener('studio:update', listener);
+    }
+  },
+  inbox: {
+    get: () => invoke('inbox:get'),
+    markRead: id => invoke('inbox:read', id),
+    remove: id => invoke('inbox:remove', id),
+    clear: () => invoke('inbox:clear'),
+    onChange: callback => {
+      const listener = (_event, snap) => callback(snap);
+      ipcRenderer.on('studio:inbox', listener);
+      return () => ipcRenderer.removeListener('studio:inbox', listener);
+    }
+  },
+  installLanguage: () => { try { return ipcRenderer.sendSync('app:install-language'); } catch { return ''; } },
   preview: {
     status: () => invoke('preview:status'),
     logs: opts => invoke('preview:logs', opts),

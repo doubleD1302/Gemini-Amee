@@ -29,6 +29,7 @@ import { AttachButton, AttachmentStrip, DropOverlay } from './components/Compose
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { CliWorkspace } from './components/CliWorkspace';
 import { SessionMenu } from './components/SessionMenu';
+import { NotificationBell, UpdateButton, useInbox, useUpdates } from './components/UpdateInbox';
 import { agentHandoffText, agentMenuItems, chatHandoffText, chatMenuItems, cliMenuItems, forkChatSession, workMenuItems, type SessionMenuAction } from './utils/sessionMenu';
 import { GeminiToolsMenu, GeminiToolChip, MEDIA_TOOLS, GEMINI_TOOLS } from './components/GeminiTools';
 import { ReceivedFiles } from './components/ReceivedFiles';
@@ -237,6 +238,8 @@ function MainApp() {
   // kind 'work' = phiên Agent/CLI trong lịch sử dự án (tab Dự án).
   const [sessionMenu, setSessionMenu] = useState<{ kind: 'chat' | 'agent' | 'cli' | 'work'; id: string; anchor: DOMRect; work?: { project: LocalProject; row: ProjectHistoryRow } } | null>(null);
   const pendingSelectRef = useRef<string | null>(null);
+  const updateState = useUpdates();
+  const inboxSnap = useInbox();
   const [renamingChat, setRenamingChat] = useState<{ id: string; draft: string } | null>(null);
   const [isEditingHeaderTitle, setIsEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
@@ -1506,6 +1509,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     .filter(project => project.folders.length > 0 && !projectContains(project, chat.workspaceRoot))
     .map(project => ({ id: project.id, name: project.name })), [projectLibrary.projects]);
 
+  // "Khởi động lại để cập nhật": chỉ chạy khi người dùng bấm; còn phiên đang chạy thì hỏi trước.
+  const installUpdate = useCallback(() => {
+    const busy = agentSessions.some(a => a.status === 'running' || a.status === 'waiting_approval')
+      || Object.values(cliStates).some(c => c?.status === 'running')
+      || sessions.some(chat => chat.messages.some(m => m.jobId && isInFlightStatus(m.status)));
+    if (busy && !window.confirm(t('Đang có phiên Agent/CLI hoặc câu hỏi Gemini chưa xong. Khởi động lại sẽ dừng chúng. Vẫn cập nhật?'))) return;
+    window.studio.updates?.install()
+      .then(r => { if (!r.ok && r.message) setError(r.message); })
+      .catch(err => setError(normalizedError(err)));
+  }, [agentSessions, cliStates, sessions]);
+
   const closeAgentSession = useCallback((id: string, busy: boolean) => {
     if (busy && !window.confirm(t('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?'))) return;
     window.studio.sessions.close(id).then(setAgentSessions).catch(err => setError(normalizedError(err)));
@@ -1835,6 +1849,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
         {/* Right: Connection, Gemini Web, Guide & Inspector Toggle */}
         <div className="top-actions">
+          <UpdateButton state={updateState} onInstall={installUpdate} />
           <button
             type="button"
             className={`status-pill ${connected ? 'connected' : 'disconnected'}`}
@@ -1855,6 +1870,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             <span>Gemini Web</span>
             <ExternalLink size={11} />
           </button>
+
+          <NotificationBell snap={inboxSnap} update={updateState} onInstall={installUpdate} />
 
           <button
             type="button"

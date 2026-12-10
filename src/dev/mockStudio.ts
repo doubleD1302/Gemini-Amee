@@ -2,7 +2,7 @@
  * Mock `window.studio` CHỈ để xem giao diện trong trình duyệt thường khi phát triển (vite dev, không có Electron/preload).
  * Không được nạp trong bản build (main.tsx chỉ import khi import.meta.env.DEV và thiếu window.studio). Dữ liệu hoàn toàn giả.
  */
-import type { AgentState, AppSettings, ChatSession, LocalProject, ProjectLibrary, ProjectsApi, SettingsPayload, StudioApi } from '../types';
+import type { AgentState, AppSettings, ChatSession, InboxItem, InboxSnapshot, LocalProject, ProjectLibrary, ProjectsApi, SettingsPayload, StudioApi, UpdateState } from '../types';
 
 const files = [
   { path: 'README.md', name: 'README.md', size: 1800 },
@@ -260,6 +260,16 @@ function settingsPayload(): SettingsPayload {
   };
 }
 
+const mockUpdate: UpdateState = { status: 'ready', current: '0.5.0', latest: '0.6.0', notes: '- Menu phiên\n- Tự cập nhật', url: 'https://github.com/doubleD1302/Gemini-Amee/releases/tag/v0.6.0', progress: 1, message: 'Bản 0.6.0 đã sẵn sàng. Khởi động lại để cập nhật.', canInstall: true, checkedAt: Date.now() };
+let mockInbox: InboxItem[] = [
+  { id: 'n1', at: Date.now() - 2 * 60e3, title: 'Bản mới 0.6.0 đã sẵn sàng', body: 'Bấm "Khởi động lại để cập nhật" trên thanh trên cùng khi bạn rảnh.', kind: 'update', key: 'update:ready:0.6.0', action: 'install', version: '0.6.0', read: false },
+  { id: 'n2', at: Date.now() - 40 * 60e3, title: 'Agent đã xong', body: 'Sửa lỗi đăng nhập khi mật khẩu rỗng rồi chạy test', kind: 'agent', key: 'agentd:1', action: '', version: '', read: false },
+  { id: 'n3', at: Date.now() - 26 * 3600e3, title: 'Phiên CLI đã chạy xong (Codex)', body: 'Phiên CLI đã chạy xong.', kind: 'cli', key: 'cli:1', action: '', version: '', read: true }
+];
+const inboxListeners = new Set<(snap: InboxSnapshot) => void>();
+const inboxSnap = (): InboxSnapshot => ({ items: mockInbox, unread: mockInbox.filter(i => !i.read).length });
+const inboxEmit = () => { const snap = inboxSnap(); inboxListeners.forEach(fn => fn(snap)); return snap; };
+
 const handlers: Record<string, unknown> = {
   cli,
   prepare: async (question: string) => ({ prompt: `[prompt giả] ${question}`, included: ['package.json', 'src/App.tsx'], totalFiles: files.length, truncated: false, characters: 1200 }),
@@ -274,6 +284,20 @@ const handlers: Record<string, unknown> = {
     open: async () => true, reveal: async () => true, save: async () => 'C:/Users/demo/Downloads/gemini-image.svg'
   },
   uploadSource: async () => ({ ok: true, id: 'ua_1' }),
+  // Cập nhật + hộp thông báo giả: một bản mới đã tải xong và vài thông báo cũ.
+  updates: {
+    get: async () => mockUpdate,
+    check: async () => mockUpdate,
+    install: async () => { alert('(giả) Khởi động lại để cập nhật lên ' + mockUpdate.latest); return { ok: true }; },
+    onChange: () => noop
+  },
+  inbox: {
+    get: async () => inboxSnap(),
+    markRead: async (id?: string) => { mockInbox = mockInbox.map(i => (!id || i.id === id ? { ...i, read: true } : i)); return inboxEmit(); },
+    remove: async (id: string) => { mockInbox = mockInbox.filter(i => i.id !== id); return inboxEmit(); },
+    clear: async () => { mockInbox = []; return inboxEmit(); },
+    onChange: (fn: (snap: InboxSnapshot) => void) => { inboxListeners.add(fn); return () => inboxListeners.delete(fn); }
+  },
   // Lịch sử chat giả: lưu trong localStorage của trang dev (bản thật ghi vào userData qua main).
   chatHistory: {
     load: () => { try { const raw = localStorage.getItem('gps.mockChatHistory'); return { data: raw ? JSON.parse(raw) : null }; } catch (err) { return { error: String(err) }; } },

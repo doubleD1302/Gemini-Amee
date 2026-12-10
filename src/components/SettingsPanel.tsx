@@ -2,6 +2,7 @@ import { RemotePanel } from './RemotePanel';
 import { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, RefreshCw, RotateCcw } from 'lucide-react';
 import type { AppSettings, SettingsPayload, UpdateResult } from '../types';
+import { useUpdates } from './UpdateInbox';
 import { getUiLanguage, t, type UiLanguage } from '../i18n';
 import { ShortcutSettings } from './ShortcutSettings';
 import type { ShortcutOverrides } from '../utils/shortcuts';
@@ -147,16 +148,50 @@ export function SettingsPanel({ onUiLanguage, shortcuts, onShortcutsChange, onOp
       </div>
       {msg && <div className="agent-rules-status trusted" role="status">{t(msg)}</div>}
       {err && <div className="agent-step error">{err}</div>}
-      <div className="settings-update">
-        <button className="agent-btn" disabled={busy} onClick={check}><RefreshCw size={13} /> {t("Kiểm tra bản cập nhật")}</button>
-        {update && (
-          <div className={`agent-rules-status ${update.status === 'update' ? 'review' : 'trusted'}`}>
-            {update.message}
-            {update.status === 'update' && <> <button className="agent-link" onClick={() => void window.studio.settings.openRelease(update.url)}>{t("Mở trang tải về")}</button></>}
-          </div>
-        )}
-        <small className="agent-rules-note">{t("Chỉ chạy khi bạn bấm; hỏi GitHub Releases, không gửi dữ liệu của bạn, không tự tải hay cài.")}</small>
-      </div>
+      <UpdateSettings
+        autoUpdate={data.settings.autoUpdate !== false}
+        label={data.labels.autoUpdate || 'Tự kiểm tra và tải bản mới từ GitHub'}
+        disabled={busy}
+        onAutoUpdate={value => act(async () => { setData(await window.studio.settings.set({ autoUpdate: value })); })}
+        legacyCheck={check}
+        legacy={update}
+      />
     </div>
+  );
+}
+
+/** Cập nhật: công tắc tự kiểm tra/tải (áp dụng ngay) + nút kiểm tra ngay. Chỉ CÀI khi người dùng bấm "Khởi động lại để cập nhật". */
+function UpdateSettings({ autoUpdate, label, disabled, onAutoUpdate, legacyCheck, legacy }: {
+  autoUpdate: boolean; label: string; disabled: boolean; onAutoUpdate: (value: boolean) => void; legacyCheck: () => void; legacy: UpdateResult | null;
+}) {
+  const state = useUpdates();
+  const api = window.studio.updates;
+  const checking = state?.status === 'checking';
+  return (
+    <section className="settings-section settings-update" aria-labelledby="settings-update">
+      <h5 id="settings-update">{t('Cập nhật')}</h5>
+      <label className="settings-row settings-toggle" title={t('Khi bật, Amee tự hỏi GitHub Releases khi mở và mỗi 6 giờ, tải ngầm bản mới và kiểm tra mã băm. Bản mới chỉ được cài khi bạn bấm "Khởi động lại để cập nhật".')}>
+        <span>{t(label)}</span>
+        <input type="checkbox" checked={autoUpdate} disabled={disabled} onChange={e => onAutoUpdate(e.target.checked)} />
+      </label>
+      <div className="agent-row">
+        <button className="agent-btn" disabled={disabled || checking || state?.status === 'downloading'} onClick={() => { if (api) void api.check(); else legacyCheck(); }}>
+          <RefreshCw size={13} /> {checking ? t('Đang kiểm tra…') : t('Kiểm tra bản cập nhật')}
+        </button>
+        {state && (state.status === 'available' || state.status === 'ready' || state.status === 'downloading') && (
+          <button className="agent-link" onClick={() => void window.studio.settings.openRelease(state.url)}>{t('Xem ghi chú phát hành')}</button>
+        )}
+      </div>
+      {state && state.message && (
+        <div className={`agent-rules-status ${state.status === 'error' ? 'review' : 'trusted'}`} role="status">{t(state.message)}</div>
+      )}
+      {!api && legacy && (
+        <div className={`agent-rules-status ${legacy.status === 'update' ? 'review' : 'trusted'}`}>
+          {legacy.message}
+          {legacy.status === 'update' && <> <button className="agent-link" onClick={() => void window.studio.settings.openRelease(legacy.url)}>{t("Mở trang tải về")}</button></>}
+        </div>
+      )}
+      <small className="agent-rules-note">{t('Chỉ hỏi GitHub Releases của Amee, không gửi dữ liệu của bạn. Bộ cài được kiểm tra mã băm SHA-256 do GitHub công bố trước khi cài.')}</small>
+    </section>
   );
 }

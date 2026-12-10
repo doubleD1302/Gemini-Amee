@@ -70,3 +70,24 @@ test('shortcut overrides are persisted, reserve aliases and recover from conflic
   saveShortcuts({});
   assert.deepEqual(combosFor('search', loadShortcuts()), ['Ctrl+K', 'Ctrl+P']);
 });
+
+test('first launch follows the language chosen in the installer; a saved choice always wins', () => {
+  const prev = globalThis.window;
+  try {
+    globalThis.window = { studio: { installLanguage: () => 'en' } };
+    let ui = loadUiModules();
+    assert.equal(ui.load('i18n').getUiLanguage(), 'en');
+    assert.equal(ui.storage.get('gps.uiLang'), 'en', 'remembered like a normal choice');
+    ui = loadUiModules();
+    ui.storage.set('gps.uiLang', 'vi');
+    assert.equal(ui.load('i18n').getUiLanguage(), 'vi');
+    globalThis.window = { studio: { installLanguage: () => 'fr' } };
+    ui = loadUiModules();
+    assert.equal(ui.load('i18n').getUiLanguage(), 'vi', 'unknown value ⇒ Vietnamese');
+    globalThis.window = { studio: {} };
+    ui = loadUiModules();
+    assert.equal(ui.load('i18n').getUiLanguage(), 'vi', 'source/portable builds have no installer language');
+  } finally {
+    if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+  }
+});

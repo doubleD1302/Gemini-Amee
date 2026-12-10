@@ -188,11 +188,35 @@ export interface AgentApi {
   worktreeApply?(): Promise<{ applied: number; paths: string[]; milestoneId: string }>;
   onState(fn: (state: AgentState) => void): () => void;
 }
-export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; }
+export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; autoUpdate?: boolean; }
 export interface SettingsPayload {
   settings: AppSettings; defaults: AppSettings; ranges: Record<string, [number, number]>; labels: Record<string, string>; restartKeys: string[];
   languages?: { id: string; label: string }[];
   version: string; checkpointDirInUse: string; restartRequired?: string[];
+}
+/** Trạng thái tự cập nhật (desktop/updater.cjs). `canInstall` = đã tải + xác minh xong và bản đang chạy là bản đã cài. */
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'ready' | 'error';
+  current: string; latest: string; notes: string; url: string; progress: number; message: string; canInstall: boolean; checkedAt: number;
+}
+export interface UpdatesApi {
+  get(): Promise<UpdateState>;
+  check(): Promise<UpdateState>;
+  install(): Promise<{ ok: boolean; message?: string }>;
+  onChange(callback: (state: UpdateState) => void): () => void;
+}
+/** Một thông báo trong hộp thông báo của app (desktop/inbox.cjs). */
+export interface InboxItem {
+  id: string; at: number; title: string; body: string; kind: 'update' | 'agent' | 'cli' | 'chat' | 'info';
+  key: string; action: '' | 'install' | 'release'; version: string; read: boolean;
+}
+export interface InboxSnapshot { items: InboxItem[]; unread: number }
+export interface InboxApi {
+  get(): Promise<InboxSnapshot>;
+  markRead(id?: string): Promise<InboxSnapshot>;
+  remove(id: string): Promise<InboxSnapshot>;
+  clear(): Promise<InboxSnapshot>;
+  onChange(callback: (snap: InboxSnapshot) => void): () => void;
 }
 export interface UpdateResult { status: 'latest'|'update'|'unknown'; current: string; latest: string; url: string; message: string; }
 export interface SettingsApi {
@@ -321,6 +345,9 @@ export interface StudioApi {
   cli: CliApi;
   remote: RemoteApi;
   projects?: ProjectsApi;
+  updates?: UpdatesApi;
+  inbox?: InboxApi;
+  installLanguage?: () => string;
   chatHistory?: { load(): { data?: unknown; error?: string }; save(ids: string[], changed: ChatSession[]): { ok?: boolean; error?: string } };
   init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;restoreWarning?:string}>;
   chooseFolder():Promise<WorkspaceInfo|null>;

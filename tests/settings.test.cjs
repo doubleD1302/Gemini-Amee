@@ -207,7 +207,7 @@ test('packaging config: only app code is bundled, nothing is auto-published, nam
   assert.equal(pkg.dependencies, undefined, 'no runtime dependencies at all: the UI is bundled by vite, so electron-builder packs no node_modules');
   for (const lib of ['react', 'react-dom', 'lucide-react']) assert.ok(pkg.devDependencies[lib], lib + ' is a build-time dependency');
   const doc = read('docs/PACKAGING.md');
-  for (const needle of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'Get-AuthenticodeSignature', 'không tự cập nhật', 'PROTOCOL']) assert.ok(doc.includes(needle), needle);
+  for (const needle of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'Get-AuthenticodeSignature', 'Khởi động lại để cập nhật', 'digest', 'gh release create', 'PROTOCOL']) assert.ok(doc.includes(needle), needle);
   assert.ok(!/BEGIN (RSA |EC )?PRIVATE KEY|\.pfx['"]?\s*:\s*['"][A-Za-z0-9+/=]{40,}/.test(doc), 'no secrets in the docs');
   const main = read('desktop/main.cjs');
   assert.match(main, /require\('\.\.\/package\.json'\)\.version/);
@@ -225,8 +225,9 @@ test('installer: full NSIS setup with a shortcut page (Desktop / Start menu) tha
   assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM so NSIS reads the Vietnamese text as Unicode');
   const nsh = raw.toString('utf8');
   for (const macro of ['customInit', 'customPageAfterChangeDir', 'customInstall', 'customUnInstall']) assert.match(nsh, new RegExp('!macro ' + macro + '\\b'));
-  assert.match(nsh, /NSD_CreateCheckbox[^\n]*Desktop/);
-  assert.match(nsh, /NSD_CreateCheckbox[^\n]*menu Start/);
+  assert.match(nsh, /NSD_CreateCheckbox[^\n]*\$\(AmeeShortcutDesktop\)/);
+  assert.match(nsh, /NSD_CreateCheckbox[^\n]*\$\(AmeeShortcutStart\)/);
+  assert.match(nsh, /LangString AmeeShortcutDesktop \$\{LANG_VIETNAMESE\} "Tạo lối tắt trên màn hình Desktop"/);
   // Shortcuts carry the app id so Windows notifications show Amee's name and icon.
   assert.equal((nsh.match(/WinShell::SetLnkAUMI/g) || []).length, 2);
   // An update keeps the shortcuts; only a real uninstall removes them.
@@ -234,6 +235,28 @@ test('installer: full NSIS setup with a shortcut page (Desktop / Start menu) tha
   // Page functions live inside the page macro: the include is read before MUI2 is loaded.
   const page = nsh.slice(nsh.indexOf('!macro customPageAfterChangeDir'), nsh.indexOf('!macroend', nsh.indexOf('!macro customPageAfterChangeDir')));
   assert.match(page, /Function AmeeShortcutPage\b[\s\S]*MUI_HEADER_TEXT/);
+  // Language picker (Vietnamese / English) when the installer starts; the shortcut page follows the chosen language.
+  assert.equal(nsis.multiLanguageInstaller, true);
+  assert.equal(nsis.displayLanguageSelector, true);
+  assert.deepEqual(nsis.installerLanguages, ['vi_VN', 'en_US']);
+  for (const name of ['AmeeShortcutTitle', 'AmeeShortcutSub', 'AmeeShortcutNote', 'AmeeShortcutDesktop', 'AmeeShortcutStart']) {
+    assert.match(nsh, new RegExp(`LangString ${name} \\$\\{LANG_VIETNAMESE\\} "`), name + ' vi');
+    assert.match(nsh, new RegExp(`LangString ${name} \\$\\{LANG_ENGLISH\\} "`), name + ' en');
+    assert.ok(page.includes(`$(${name})`), name + ' used on the page');
+  }
+  // LangStrings sit in customHeader (inserted after the languages are loaded) and only in the installer build.
+  assert.match(nsh, /!macro customHeader\s+!ifndef BUILD_UNINSTALLER\s+LangString/);
+  // The chosen language is recorded for the app's first launch.
+  assert.match(nsh, /\$LANGUAGE == \$\{LANG_ENGLISH\}[\s\S]*FileOpen \$1 "\$INSTDIR\\resources\\install-language" w/);
+});
+
+test('autoUpdate setting: on by default (user decision 2026-12-10), boolean only, can be turned off', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-autoupd-'));
+  const store = new SettingsStore(path.join(dir, 'settings.json'));
+  assert.equal(store.get().autoUpdate, true);
+  assert.throws(() => store.set({ autoUpdate: 'yes' }), /bật\/tắt/);
+  store.set({ autoUpdate: false });
+  assert.equal(new SettingsStore(path.join(dir, 'settings.json')).get().autoUpdate, false);
 });
 
 test('context budget is set in TOKENS; an old character-based value is migrated and the meter gets tokens × 3.5 characters', () => {

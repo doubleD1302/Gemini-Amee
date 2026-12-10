@@ -9,6 +9,8 @@ const { Bridge, loadOrCreateState, saveState } = require('./bridge.cjs');
 const { SettingsStore, budgetCharsFromSettings, DEFAULTS: SETTING_DEFAULTS, RANGES: SETTING_RANGES, RESTART_KEYS, LABELS: SETTING_LABELS, validateCheckpointDir } = require('./settings.cjs');
 const { REPLY_LANGUAGES } = require('./language.cjs');
 const { checkForUpdate, safeReleaseUrl, RELEASES_URL } = require('./update-check.cjs');
+const { UpdateManager } = require('./updater.cjs');
+const { Inbox } = require('./inbox.cjs');
 const APP_VERSION = require('../package.json').version;
 const { CheckpointStore } = require('./checkpoints.cjs');
 const { AgentRunner } = require('./agent.cjs');
@@ -106,7 +108,23 @@ let lastChatReplyLanguage = 'auto';
 let chatGeneration = 0;
 const chatJobs = new Map();       // jobId -> { question, activePath, priorMessages, retried }
 // Thông báo hệ thống khi cửa sổ không được focus (Gemini trả lời xong, Agent cần duyệt/hỏi/xong).
-const notifier = new Notifier({ Notification, getWindow: () => mainWindow });
+// Mỗi thông báo có `kind` cũng được ghi vào hộp thông báo trong app (chuông trên thanh trên cùng) để xem lại.
+let inbox = null;
+let updater = null;
+const notifier = new Notifier({ Notification, getWindow: () => mainWindow, record: item => { if (inbox) inbox.add(item); } });
+
+/** Bản đã cài bằng bộ cài NSIS (có trình gỡ cài bên cạnh exe) — chỉ bản này tự cập nhật được. */
+function isInstalledBuild() {
+  if (process.platform !== 'win32' || !app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return false;
+  try { return fs.readdirSync(path.dirname(process.execPath)).some(name => /^Uninstall .+\.exe$/i.test(name)); } catch { return false; }
+}
+/** Ngôn ngữ người dùng chọn trong bộ cài ('vi' | 'en' | '') — app dùng làm ngôn ngữ giao diện ở lần mở đầu tiên. */
+function installLanguage() {
+  try {
+    const v = fs.readFileSync(path.join(process.resourcesPath || '', 'install-language'), 'utf8').trim();
+    return v === 'vi' || v === 'en' ? v : '';
+  } catch { return ''; }
+}
 const CONV_RE = /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[A-Za-z0-9_-]+/;
 
 function publicBridgeInfo() {
@@ -305,6 +323,18 @@ app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   // Token + cổng được lưu lại: không phải ghép nối lại extension mỗi lần mở app.
   settingsStore = new SettingsStore(path.join(userData, 'settings.json'));
+  inbox = new Inbox(path.join(userData, 'notifications.json'), { onChange: snap => send('studio:inbox', snap) });
+  inbox.retireUpdateActions();   // nút "cài" của lần chạy trước không còn hiệu lực; bản đã tải sẽ được xác minh lại
+  updater = new UpdateManager({
+    current: APP_VERSION,
+    dir: path.join(userData, 'updates'),
+    canInstall: isInstalledBuild,
+    enabled: () => settingsStore.get().autoUpdate,
+    onChange: snap => send('studio:update', snap),
+    onEvent: event => notifier.update(event),
+    quit: () => app.quit()
+  });
+  if (app.isPackaged) updater.start();   // chạy từ mã nguồn/test: không tự hỏi GitHub
   projects = new ProjectStore(path.join(userData, 'projects.json'));
   try {
     const root = projects.restore();
@@ -688,6 +718,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('settings:set', (_event, patch) => {
     const r = settingsStore.set(patch, { projectRoot: currentRoot });
     applyLiveSettings(r.settings);
+    if (patch && patch.autoUpdate === true && app.isPackaged) void updater.check({ manual: false });
     return settingsPayload({ restartRequired: r.restartRequired });
   });
   ipcMain.handle('settings:reset', () => { settingsStore.reset(); applyLiveSettings(settingsStore.get()); return settingsPayload({ restartRequired: RESTART_KEYS }); });
@@ -696,6 +727,16 @@ app.whenReady().then(async () => {
     return result.canceled || !result.filePaths[0] ? '' : result.filePaths[0];
   });
   ipcMain.handle('app:check-update', () => checkForUpdate(APP_VERSION));
+  // ----- Tự cập nhật qua GitHub Releases: kiểm tra/tải ngầm, CHỈ cài khi người dùng bấm "Khởi động lại để cập nhật" -----
+  ipcMain.handle('update:get', () => updater.snapshot());
+  ipcMain.handle('update:check', () => updater.check({ manual: true }));
+  ipcMain.handle('update:install', () => updater.installAndRestart());
+  // ----- Hộp thông báo trong app -----
+  ipcMain.handle('inbox:get', () => inbox.snapshot());
+  ipcMain.handle('inbox:read', (_event, id) => inbox.markRead(typeof id === 'string' ? id : undefined));
+  ipcMain.handle('inbox:remove', (_event, id) => inbox.remove(String(id || '')));
+  ipcMain.handle('inbox:clear', () => inbox.clear());
+  ipcMain.on('app:install-language', event => { event.returnValue = installLanguage(); });
   ipcMain.handle('app:open-release', (_event, url) => {
     const safe = safeReleaseUrl(url) || RELEASES_URL;
     shell.openExternal(safe);
@@ -850,4 +891,4 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 });
 app.on('window-all-closed', () => { if(process.platform!=='darwin') app.quit(); });
-app.on('before-quit', () => { if (remote) remote.stop().catch(() => {}); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });
+app.on('before-quit', () => { if (updater) updater.stop(); if (remote) remote.stop().catch(() => {}); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });

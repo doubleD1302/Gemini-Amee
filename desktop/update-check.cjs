@@ -1,6 +1,7 @@
 'use strict';
 /**
- * Kiểm tra bản cập nhật (Giai đoạn 3, mục 7) — CHỈ khi người dùng bấm, không chạy nền.
+ * Kiểm tra bản cập nhật thủ công (IPC `app:check-update`, giữ cho tương thích). Tự cập nhật nằm ở desktop/updater.cjs,
+ * file này cung cấp các hàm dùng chung (parseVersion/compareVersions/safeReleaseUrl).
  *  - Hỏi GitHub Releases API của repo công khai; không gửi dữ liệu nào về người dùng/project (chỉ User-Agent chung).
  *  - Ứng dụng KHÔNG tự tải hay chạy bất cứ file cài đặt nào (không tự cập nhật): chỉ báo có bản mới và mở TRANG phát hành
  *    trên GitHub bằng trình duyệt, nơi người dùng tự tải và kiểm tra. Tự cập nhật có chữ ký cần hạ tầng phát hành có ký (xem docs/PACKAGING.md).
