@@ -147,6 +147,11 @@ contextBridge.exposeInMainWorld('studio', {
       return () => ipcRenderer.removeListener('studio:inbox', listener);
     }
   },
+  assistant: {
+    welcome: opts => invoke('assistant:welcome', opts),
+    picked: kind => invoke('assistant:picked', kind),
+    related: (query, exclude) => invoke('assistant:related', query, exclude)
+  },
   installLanguage: () => { try { return ipcRenderer.sendSync('app:install-language'); } catch { return ''; } },
   preview: {
     status: () => invoke('preview:status'),

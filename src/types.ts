@@ -218,6 +218,17 @@ export interface InboxApi {
   clear(): Promise<InboxSnapshot>;
   onChange(callback: (snap: InboxSnapshot) => void): () => void;
 }
+/** Trợ lý gợi ý cục bộ (desktop/local-assistant.cjs): chạy trên máy, không gọi mạng. */
+export interface AssistantSuggestion { id: string; label: string; prompt: string; mode: 'chat' | 'agent'; why: string }
+export interface AssistantWelcome {
+  greeting: { title: string; subtitle: string };
+  stack: string[]; suggestions: AssistantSuggestion[]; project: string; fileCount: number; local: true;
+}
+export interface AssistantApi {
+  welcome(opts: { recentQuestions?: string[]; lang?: 'vi' | 'en' }): Promise<AssistantWelcome | null>;
+  picked(kind: string): Promise<boolean>;
+  related(query: string, exclude?: string[]): Promise<string[]>;
+}
 export interface UpdateResult { status: 'latest'|'update'|'unknown'; current: string; latest: string; url: string; message: string; }
 export interface SettingsApi {
   get(): Promise<SettingsPayload>;
@@ -347,6 +358,7 @@ export interface StudioApi {
   projects?: ProjectsApi;
   updates?: UpdatesApi;
   inbox?: InboxApi;
+  assistant?: AssistantApi;
   installLanguage?: () => string;
   chatHistory?: { load(): { data?: unknown; error?: string }; save(ids: string[], changed: ChatSession[]): { ok?: boolean; error?: string } };
   init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;restoreWarning?:string}>;

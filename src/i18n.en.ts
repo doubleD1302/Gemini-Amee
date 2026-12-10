@@ -503,6 +503,11 @@ export const en: Record<string, string> = {
   "Đang có phiên Agent/CLI hoặc câu hỏi Gemini chưa xong. Khởi động lại sẽ dừng chúng. Vẫn cập nhật?": "An Agent/CLI session or a Gemini question is still running. Restarting will stop it. Update anyway?",
   "Tự kiểm tra và tải bản mới từ GitHub": "Check for and download new versions from GitHub",
   // Giao diện gọn 2026-12-10
+  "Phân tích ngay trên máy bạn — không gửi gì cho Gemini cho tới khi bạn bấm Gửi": "Analysed on your computer — nothing goes to Gemini until you press Send",
+  "Gợi ý cho thư mục này": "Suggestions for this folder",
+  "File có thể liên quan": "Possibly related files",
+  "Có thể liên quan:": "Possibly related:",
+  "Ghim {path} vào câu hỏi": "Pin {path} to the question",
   "Đang mở": "Working in",
   "Chọn một thư mục mã nguồn để bắt đầu.": "Choose a source folder to get started.",
   "{count} file": "{count} files",

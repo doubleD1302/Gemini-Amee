@@ -67,24 +67,23 @@ for (let n = 0; n < 256; n++) {
   CRC_TABLE[n] = c >>> 0;
 }
 
-// ---- Logo Amee (bộ nhận diện 2026-12-10): chữ "a" hình học (bát tròn liền thân) + tia sáng, trắng trên ô Iris. ----
+// ---- Logo Amee (2026-12-10, bản 2): chữ "A" đầu tròn hình vòm cầu, xanh chanh trên ô gần đen. ----
 // Toạ độ trong khung 128×128 — phải khớp SVG bên dưới và src/components/AmeeLogo.tsx.
-const TILE = [115, 102, 240];      // #7366F0
-const INK = [255, 255, 255];       // #FFFFFF
+const TILE = [17, 17, 19];         // #111113
+const INK = [200, 241, 105];       // #C8F169
 function insideLogo(px, py) {
-  // ô nền: hình chữ nhật bo góc 6..122, bán kính 32
-  const qx = Math.abs(px - 64) - (58 - 32), qy = Math.abs(py - 64) - (58 - 32);
-  const tileD = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 32;
+  // ô nền: hình chữ nhật bo góc 6..122, bán kính 28
+  const qx = Math.abs(px - 64) - (58 - 28), qy = Math.abs(py - 64) - (58 - 28);
+  const tileD = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 28;
   if (tileD > 0) return 0;
-  // bát chữ a: tâm (56,72), bán kính giữa 20, nét 15
-  const ring = Math.abs(Math.hypot(px - 56, py - 72) - 20) <= 7.5;
-  // thân: đoạn (76,52)-(76,92), bán kính 7.5 (đầu tròn) — mép phải trùng mép ngoài của bát
-  const cy = Math.min(92, Math.max(52, py));
-  const stem = Math.hypot(px - 76, py - cy) <= 7.5;
-  // tia sáng 4 cánh: sqrt|x|+sqrt|y| <= 1 quanh (98,32), bán kính 12
-  const sx = Math.abs(px - 98) / 12, sy = Math.abs(py - 32) / 12;
-  const spark = sx <= 1 && sy <= 1 && Math.sqrt(sx) + Math.sqrt(sy) <= 1;
-  return ring || stem || spark ? 2 : 1;
+  // vòm: chân x 30..98 từ y 58 xuống 96, đỉnh nửa tròn tâm (64,58) bán kính 34; lòng vòm bán kính 18, chân trong x 46..82
+  const d = Math.hypot(px - 64, py - 58);
+  const outer = py <= 96 && (py >= 58 ? px >= 30 && px <= 98 : d <= 34);
+  const inner = py >= 58 ? px > 46 && px < 82 : d < 18;
+  const arch = outer && !inner;
+  // thanh ngang: x 46..82, y 66..78
+  const bar = px >= 46 && px <= 82 && py >= 66 && py <= 78;
+  return arch || bar ? 2 : 1;
 }
 function renderBrandPixel(x, y, w, h) {
   // siêu lấy mẫu 4×4 để khử răng cưa
@@ -157,10 +156,9 @@ fs.writeFileSync(path.join(buildDir, 'icon.ico'), icoBuffer);
 fs.writeFileSync(path.join(publicDir, 'icon.ico'), icoBuffer);
 
 const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
-  <rect x="6" y="6" width="116" height="116" rx="32" fill="#7366F0"/>
-  <circle cx="56" cy="72" r="20" fill="none" stroke="#FFFFFF" stroke-width="15"/>
-  <line x1="76" y1="52" x2="76" y2="92" stroke="#FFFFFF" stroke-width="15" stroke-linecap="round"/>
-  <path d="M98 20 Q98 32 110 32 Q98 32 98 44 Q98 32 86 32 Q98 32 98 20 Z" fill="#FFFFFF"/>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="#111113"/>
+  <path d="M30 96 V58 A34 34 0 0 1 98 58 V96 H82 V58 A18 18 0 0 0 46 58 V96 Z" fill="#C8F169"/>
+  <rect x="46" y="66" width="36" height="12" fill="#C8F169"/>
 </svg>`;
 
 fs.writeFileSync(path.join(extIconDir, 'icon.svg'), svgContent, 'utf8');

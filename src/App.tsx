@@ -15,7 +15,7 @@ import type {
   BridgeConnection, ChatMessage, ChatSession, GeminiModelState,
   GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
-import type { LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
+import type { AssistantSuggestion, AssistantWelcome, LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { OnboardingModal, type ModelOption, type ModeOption, type TabType } from './components/OnboardingModal';
 import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
@@ -195,7 +195,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
 }
 
 function MainApp() {
-  const [, setLanguage] = useState(getUiLanguage);
+  const [uiLangTick, setLanguage] = useState(getUiLanguage);
   const [shortcuts, setShortcuts] = useState(loadShortcuts);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const shortcutHint = (id: ShortcutId) => combosFor(id, shortcuts).map(formatCombo).join(' / ');
@@ -543,6 +543,32 @@ function MainApp() {
     () => visibleSessions.filter(s => s.messages.length > 0 && s.id !== activeSession?.id).slice(0, 4),
     [visibleSessions, activeSession]
   );
+
+  // ---- Trợ lý gợi ý cục bộ: lời chào + gợi ý riêng cho thư mục (phân tích trên máy, không gửi đi đâu) ----
+  const [assistantWelcome, setAssistantWelcome] = useState<AssistantWelcome | null>(null);
+  const recentQuestionsKey = useMemo(() => {
+    const qs: string[] = [];
+    for (const sess of visibleSessions) {
+      for (let i = sess.messages.length - 1; i >= 0 && qs.length < 20; i--) {
+        const m = sess.messages[i];
+        if (m.role === 'user' && typeof m.text === 'string' && m.text.trim()) qs.push(m.text.slice(0, 300));
+      }
+      if (qs.length >= 20) break;
+    }
+    return JSON.stringify(qs);
+  }, [visibleSessions]);
+  const welcomeVisible = !agentMode && messages.length === 0 && !!workspace;
+  useEffect(() => {
+    const api = window.studio.assistant;
+    if (!welcomeVisible || !api) { if (!workspace) setAssistantWelcome(null); return; }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      api.welcome({ recentQuestions: JSON.parse(recentQuestionsKey) as string[], lang: getUiLanguage() === 'en' ? 'en' : 'vi' })
+        .then(res => { if (alive) setAssistantWelcome(res); })
+        .catch(() => { if (alive) setAssistantWelcome(null); });
+    }, 150);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [welcomeVisible, workspace?.root, workspace?.files.length, recentQuestionsKey, uiLangTick]);
 
   const updateActiveSessionMessages = useCallback((updater: (prev: Message[]) => Message[]) => {
     setSessions(prevSessions => {
@@ -1288,6 +1314,24 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     setQuestion(prev => removeMention(prev, path));
   }, []);
 
+  // File có thể liên quan tới câu đang gõ (BM25 cục bộ); bấm để ghim bằng @đường/dẫn.
+  const [relatedFiles, setRelatedFiles] = useState<string[]>([]);
+  useEffect(() => {
+    const api = window.studio.assistant;
+    const text = question.trim();
+    if (!api || !workspace || mention || text.length < 12 || editingFromId) { setRelatedFiles([]); return; }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      api.related(text, pinnedMentions).then(list => { if (alive) setRelatedFiles(Array.isArray(list) ? list.slice(0, 3) : []); }).catch(() => { if (alive) setRelatedFiles([]); });
+    }, 650);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [question, workspace, mention, editingFromId, pinnedMentions]);
+  const pinRelated = useCallback((path: string) => {
+    setQuestion(prev => `${prev.replace(/\s+$/, '')} @${path} `);
+    setRelatedFiles(list => list.filter(p => p !== path));
+    requestAnimationFrame(() => { const el = textAreaRef.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  }, []);
+
   const handleComposerKey = useCallback((event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mention && mentionResults.length > 0) {
       if (event.key === 'ArrowDown') { event.preventDefault(); setMentionIndex(i => (i + 1) % mentionResults.length); return; }
@@ -1799,6 +1843,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     setQuestion(prompt);
     textAreaRef.current?.focus();
   }, []);
+  /** Gợi ý của trợ lý cục bộ: chỉ điền vào khung nhập (người dùng vẫn phải bấm Gửi), ghi nhận lượt bấm để học. */
+  const pickAssistantSuggestion = useCallback((s: AssistantSuggestion) => {
+    void window.studio.assistant?.picked(s.id).catch(() => false);
+    if (s.mode === 'agent' && !agentMode) setAgentMode(true);
+    setQuestion(s.prompt);
+    requestAnimationFrame(() => textAreaRef.current?.focus());
+  }, [agentMode, setAgentMode]);
 
   const connected = connection.connected;
   const editorLines = useMemo(() => editorContent.split('\n').length, [editorContent]);
@@ -2343,10 +2394,14 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               <div className="welcome welcome-plain">
                 <div className="wp-hero">
                   <AmeeLogo size={44} className="wp-logo" />
-                  <h1 className="wp-greeting">{greeting()}</h1>
+                  <h1 className="wp-greeting">{assistantWelcome?.greeting.title || greeting()}</h1>
                   <p className="wp-sub">
                     {workspace ? <>{t('Đang mở')} <b>{activeProject?.name || workspace.name}</b></> : t('Chọn một thư mục mã nguồn để bắt đầu.')}
+                    {workspace && assistantWelcome?.stack.length ? <span className="wp-stack">{assistantWelcome.stack.join(' · ')}</span> : null}
                   </p>
+                  {workspace && assistantWelcome?.greeting.subtitle && (
+                    <p className="wp-insight" title={t('Phân tích ngay trên máy bạn — không gửi gì cho Gemini cho tới khi bạn bấm Gửi')}>{assistantWelcome.greeting.subtitle}</p>
+                  )}
                 </div>
                 <div className="wp-status">
                   <button type="button" className="wp-chip" onClick={chooseWorkspace} title={workspace ? `${workspace.root} · ${t('Đổi')}` : t('Chọn thư mục')}>
@@ -2367,11 +2422,22 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <span>{t("Mở phiên CLI")}</span>
                   </button>
                 </div>
+                {assistantWelcome && assistantWelcome.suggestions.length > 0 ? (
+                  <div className="wp-prompts" aria-label={t('Gợi ý cho thư mục này')}>
+                    {assistantWelcome.suggestions.map(sg => (
+                      <button type="button" key={sg.id} onClick={() => pickAssistantSuggestion(sg)} title={sg.prompt}>
+                        <span className="wp-prompt-label">{sg.label}</span>
+                        {sg.mode === 'agent' && <span className="wp-prompt-mode">Agent</span>}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
                 <div className="wp-prompts">
                   <button type="button" data-prompt={t("Hãy giải thích tổng quan dự án này làm gì, kiến trúc chính gồm các thành phần nào và luồng hoạt động ra sao.")} onClick={handleSuggested}>{t("Dự án này làm gì và được tổ chức ra sao?")}</button>
                   <button type="button" data-prompt={t("Hãy hướng dẫn tôi cách cài đặt môi trường và các lệnh chạy thử, kiểm thử dự án này từng bước.")} onClick={handleSuggested}>{t("Cài đặt, chạy và test dự án thế nào?")}</button>
                   <button type="button" data-prompt={t("Phân tích các lỗi tiềm ẩn, rủi ro bảo mật và các điểm chưa tối ưu trong project này kèm giải pháp khắc phục cụ thể.")} onClick={handleSuggested}>{t("Có lỗi tiềm ẩn hay chỗ nào cần sửa?")}</button>
                 </div>
+                )}
 
                 {recentSessions.length > 0 && (
                   <section className="wp-recent" aria-label={t('Gần đây')}>
@@ -2566,6 +2632,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       <X size={12} />
                     </button>
                   </div>
+                </div>
+              )}
+              {relatedFiles.length > 0 && (
+                <div className="composer-context-strip related" aria-label={t('File có thể liên quan')}>
+                  <span className="related-label">{t('Có thể liên quan:')}</span>
+                  {relatedFiles.map(p => (
+                    <button type="button" className="related-chip" key={p} onClick={() => pinRelated(p)} title={t('Ghim {path} vào câu hỏi', { path: p })}>
+                      <Plus size={11} /><span>{p}</span>
+                    </button>
+                  ))}
                 </div>
               )}
               {pinnedMentions.length > 0 && (

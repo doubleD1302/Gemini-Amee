@@ -80,7 +80,7 @@
   min-width: 0;
   margin: 3px 6px;
   padding: 4px 7px;
-  border: 1px solid var(--border-active, #a69eff);
+  border: 1px solid var(--border-active, #c8f169);
   border-radius: 6px;
   background: var(--bg-input, #262523);
   color: var(--text-main, #ecebe6);

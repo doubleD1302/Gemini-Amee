@@ -284,6 +284,22 @@ const handlers: Record<string, unknown> = {
     open: async () => true, reveal: async () => true, save: async () => 'C:/Users/demo/Downloads/gemini-image.svg'
   },
   uploadSource: async () => ({ ok: true, id: 'ua_1' }),
+  // Trợ lý gợi ý cục bộ giả (dáng giống desktop/local-assistant.cjs).
+  assistant: {
+    welcome: async () => ({
+      greeting: { title: 'Chào buổi chiều', subtitle: '3 file đang thay đổi, chưa commit' },
+      stack: ['Electron', 'React', 'TypeScript'],
+      suggestions: [
+        { id: 'resume-plan', label: 'Tiếp tục: Thêm test cho bộ đếm', prompt: 'Tiếp tục kế hoạch đang dở…', mode: 'agent' as const, why: 'plan' },
+        { id: 'review-changes', label: 'Review 3 thay đổi chưa commit', prompt: 'Hãy review các thay đổi chưa commit…\n- @src/App.tsx', mode: 'chat' as const, why: 'git' },
+        { id: 'split-big', label: 'Tách App.tsx (3347 dòng)', prompt: 'File @src/App.tsx dài 3347 dòng…', mode: 'chat' as const, why: 'size' },
+        { id: 'stack:electron', label: 'Rà soát bảo mật IPC và preload', prompt: 'Rà soát bảo mật Electron…', mode: 'chat' as const, why: 'stack' }
+      ],
+      project: 'demo', fileCount: 42, local: true as const
+    }),
+    picked: async () => true,
+    related: async (q: string) => (q.length > 12 ? ['src/App.tsx', 'src/utils/mentions.ts'] : [])
+  },
   // Cập nhật + hộp thông báo giả: một bản mới đã tải xong và vài thông báo cũ.
   updates: {
     get: async () => mockUpdate,

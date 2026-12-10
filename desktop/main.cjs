@@ -11,6 +11,7 @@ const { REPLY_LANGUAGES } = require('./language.cjs');
 const { checkForUpdate, safeReleaseUrl, RELEASES_URL } = require('./update-check.cjs');
 const { UpdateManager } = require('./updater.cjs');
 const { Inbox } = require('./inbox.cjs');
+const { LocalAssistant } = require('./local-assistant.cjs');
 const APP_VERSION = require('../package.json').version;
 const { CheckpointStore } = require('./checkpoints.cjs');
 const { AgentRunner } = require('./agent.cjs');
@@ -110,6 +111,7 @@ const chatJobs = new Map();       // jobId -> { question, activePath, priorMessa
 // Thông báo hệ thống khi cửa sổ không được focus (Gemini trả lời xong, Agent cần duyệt/hỏi/xong).
 // Mỗi thông báo có `kind` cũng được ghi vào hộp thông báo trong app (chuông trên thanh trên cùng) để xem lại.
 let inbox = null;
+let assistant = null;   // trợ lý gợi ý cục bộ (lời chào + gợi ý riêng cho thư mục), không gọi mạng
 let updater = null;
 const notifier = new Notifier({ Notification, getWindow: () => mainWindow, record: item => { if (inbox) inbox.add(item); } });
 
@@ -392,6 +394,7 @@ app.whenReady().then(async () => {
     history.save(wt?.path === root ? wt.mainRoot : root, 'agent', slot, root, data);
   });
   // CLI (Codex / Antigravity): profile lưu ở userData; mỗi profile một thư mục đăng nhập riêng trong thư mục người dùng.
+  assistant = new LocalAssistant({ workspace, git, sessions: sessionStore, statsFile: path.join(userData, 'assistant.json') });
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
   cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, attachDir: path.join(userData, 'cli-attachments'), sessionDir: path.join(userData, 'cli-sessions'),
     onSave: (root, slot, data) => history.save(root, 'cli', slot, root, data) });
@@ -733,6 +736,22 @@ app.whenReady().then(async () => {
   ipcMain.handle('update:install', () => updater.installAndRestart());
   // ----- Hộp thông báo trong app -----
   ipcMain.handle('inbox:get', () => inbox.snapshot());
+  // Trợ lý gợi ý cục bộ: chỉ phân tích thư mục đang mở trên máy; không gửi gì đi đâu.
+  ipcMain.handle('assistant:welcome', async (_event, opts) => {
+    if (!currentRoot || !assistant) return null;
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const recent = Array.isArray(o.recentQuestions) ? o.recentQuestions.filter(q => typeof q === 'string').slice(0, 20) : [];
+    try { return await assistant.welcome(resolveFolder(currentRoot, true), { recentQuestions: recent, lang: o.lang === 'en' ? 'en' : 'vi' }); } catch { return null; }
+  });
+  ipcMain.handle('assistant:picked', (_event, kind) => {
+    if (!currentRoot || !assistant || typeof kind !== 'string') return false;
+    try { return assistant.picked(resolveFolder(currentRoot, true), kind.slice(0, 48)); } catch { return false; }
+  });
+  ipcMain.handle('assistant:related', (_event, query, exclude) => {
+    if (!currentRoot || !assistant || typeof query !== 'string') return [];
+    const skip = Array.isArray(exclude) ? exclude.filter(p => typeof p === 'string').slice(0, 16) : [];
+    try { return assistant.related(resolveFolder(currentRoot, true), query.slice(0, 2000), skip); } catch { return []; }
+  });
   ipcMain.handle('inbox:read', (_event, id) => inbox.markRead(typeof id === 'string' ? id : undefined));
   ipcMain.handle('inbox:remove', (_event, id) => inbox.remove(String(id || '')));
   ipcMain.handle('inbox:clear', () => inbox.clear());

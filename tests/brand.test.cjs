@@ -14,8 +14,8 @@ test('Amee: theme-amee.css is imported last and the old quiet theme is gone', ()
   assert.equal(imports[imports.length - 1], 'theme-amee.css');
   assert.ok(!fs.existsSync(path.join(root, 'src/theme-quiet.css')));
   const css = read('src/theme-amee.css');
-  assert.match(css, /--brand:\s*#7366f0/i);
-  assert.match(css, /--accent:\s*#a69eff/i);
+  assert.match(css, /--brand:\s*#c8f169/i);
+  assert.match(css, /--accent:\s*#c8f169/i);
   assert.doesNotMatch(css, /linear-gradient|radial-gradient/, 'no gradients in the Amee theme');
 });
 
@@ -32,7 +32,8 @@ test('Amee: user-facing names use Amee, while the package name (userData path) i
 });
 
 test('Amee: the React logo, generated SVG and icon generator draw the same mark', () => {
-  const shapes = ['rx="32"', 'fill="#7366F0"', 'cx="56" cy="72" r="20"', 'x1="76" y1="52" x2="76" y2="92"', 'M98 20 Q98 32 110 32'];
+  const shapes = ['rx="28" fill="#111113"', 'fill="#C8F169"', 'M30 96 V58 A34 34 0 0 1 98 58 V96 H82 V58 A18 18 0 0 0 46 58 V96 Z', 'x="46" y="66" width="36" height="12"'];
+  for (const cliche of ['M98 20 Q', 'Q100 32', '#7366F0', '#A5A3F2']) assert.ok(!read('src/components/AmeeLogo.tsx').includes(cliche), 'no sparkle / purple tile: ' + cliche);
   const react = read('src/components/AmeeLogo.tsx');
   const svg = read('public/favicon.svg');
   const gen = read('scripts/generate-icons.mjs');
