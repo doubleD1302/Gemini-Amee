@@ -22,6 +22,7 @@ import { ChatHistoryDrawer } from './components/ChatHistoryDrawer';
 import { AgentPanel } from './components/AgentPanel';
 import './components/AgentPanel.css';
 import { ComposerModelPicker } from './components/ComposerModelPicker';
+import { GeminiUsageCard } from './components/GeminiUsageCard';
 import { AmeeLogo } from './components/AmeeLogo';
 import { ThinkingSteps, SuggestionChips } from './components/ResponseExtras';
 import { ContextIndicator } from './components/ContextUsage';
@@ -1873,7 +1874,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   return (
     <div className="app-shell">
       {/* Unified Command Topbar */}
-      <header className="topbar">
+      <header className={window.studio.integratedTitlebar ? 'topbar integrated-titlebar' : 'topbar'}>
         <div className="topbar-left">
           <button
             type="button"
@@ -3209,6 +3210,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 </div>
 
                 {/* Live Model Sync Control Card */}
+                <GeminiUsageCard connected={connected} />
                 <ModelSyncCard
                   connected={connected}
                   modelState={modelState}

@@ -325,6 +325,9 @@ export interface CliProfile { id: string; kind: CliKind; kindLabel: string; name
 export interface CliModel { id: string; label: string; efforts: string[]; defaultEffort: string; speed: string; }
 export interface CliModels { models: CliModel[]; efforts: string[]; note?: string; }
 export interface CliQuotaWindow { label: string; usedPercent: number; resetsAt: number | null; group?: string; }
+export interface GeminiUsageWindow { used: number | null; reset: string }
+export type GeminiUsage = { session: GeminiUsageWindow; week: GeminiUsageWindow; checkedAt: number; zone: string }
+  | { error: 'offline' | 'timeout' | 'unavailable' };
 export interface CliQuota { windows: CliQuotaWindow[]; at: number | null; note?: string; source?: string; }
 export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: { path: string; kind: string }[]; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean }[]; }
 export interface CliQueuedPrompt { id: string; text: string; createdAt: number; }
@@ -353,6 +356,7 @@ export interface RemoteInfo { enabled: boolean; running: boolean; port: number; 
 export interface RemoteApi { info(): Promise<RemoteInfo>; rotate(): Promise<RemoteInfo>; onChange(fn: (info: RemoteInfo) => void): () => void; }
 
 export interface StudioApi {
+  integratedTitlebar?: boolean;
   cli: CliApi;
   remote: RemoteApi;
   projects?: ProjectsApi;
@@ -388,6 +392,7 @@ export interface StudioApi {
   settings: SettingsApi;
   model: ModelApi;
   received?: ReceivedApi;
+  geminiUsage?(language: 'vi' | 'en'): Promise<GeminiUsage>;
   uploadSource?(target:UploadSource):Promise<{ok:boolean;id?:string;error?:string}>;
   onUi?(fn:(ev:{id:string;ok:boolean;error:string})=>void):()=>void;
   onJob(fn:(job:Job)=>void):()=>void;

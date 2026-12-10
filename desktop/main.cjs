@@ -287,6 +287,10 @@ function createWindow() {
   const iconPath = path.join(__dirname, '../public/icon128.png');
   mainWindow = new BrowserWindow({
     width: 1480, height: 920, minWidth: 960, minHeight: 640,
+    ...(process.platform === 'win32' ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: '#101012', symbolColor: '#e8e8ea', height: 44 }
+    } : {}),
     backgroundColor: '#141416', title: 'Amee',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     show: false,
@@ -297,7 +301,7 @@ function createWindow() {
     }
   });
   if (process.platform !== 'darwin') mainWindow.removeMenu();
-  // Luôn mở phóng to toàn màn hình (vẫn giữ thanh tiêu đề + thanh tác vụ); thu nhỏ lại thì về 1480×920.
+  // Start maximized and keep the Windows taskbar accessible.
   mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -650,6 +654,7 @@ app.whenReady().then(async () => {
   });
   // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini (người dùng chọn tệp ở đó).
   ipcMain.handle('gemini:upload-source', (_event, target) => bridge.requestUiAction('upload', String(target || '')));
+  ipcMain.handle('gemini:usage', (_event, language) => bridge.checkUsage(language));
   ipcMain.handle('studio:cancel', (_event, id) => {
     chatJobs.delete(String(id || ''));
     return bridge.cancel(String(id || ''));

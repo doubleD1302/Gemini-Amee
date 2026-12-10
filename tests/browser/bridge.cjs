@@ -45,6 +45,39 @@ async function openFixture(t, conversation = 'https://gemini.google.com/app/fixt
   return { page, bridge, conversation, context };
 }
 
+test('Gemini usage reads both official rows in the paired account and preserves the open chat', { timeout: 35000 }, async t => {
+  const { page, bridge, conversation, context } = await openFixture(t, 'https://gemini.google.com/u/2/app/fixture');
+  await page.locator('textarea').fill('private draft');
+  let visits = 0;
+  await context.route(/\/u\/2\/usage\?hl=(vi|en)/, route => {
+    visits++;
+    const vi = route.request().url().includes('hl=vi');
+    const html = vi
+      ? '<li><div>Mức sử dụng hiện tại</div><div>Đã sử dụng 0%</div><div>Đặt lại lúc 14:43</div></li><li><div>Hạn mức hằng tuần</div><div>Đặt lại vào 11 thg 12 lúc 3:43</div><div>Đã sử dụng 2%</div></li>'
+      : '<li><div>Current usage</div><div>100% used</div><div>Resets at 2:43 PM</div></li><li><div>Weekly limit</div><div>5% used</div><div>Resets Dec 11 at 3:43 AM</div></li>';
+    return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<main><ul>' + html + '</ul></main>' });
+  });
+  await expect.poll(() => bridge.isConnected()).toBe(true);
+  const [vi, duplicate] = await Promise.all([bridge.checkUsage('vi'), bridge.checkUsage('vi')]);
+  assert.deepEqual(vi, duplicate);
+  assert.deepEqual(vi.session, { used: 0, reset: 'Đặt lại lúc 14:43' });
+  assert.deepEqual(vi.week, { used: 2, reset: 'Đặt lại vào 11 thg 12 lúc 3:43' });
+  const en = await bridge.checkUsage('en');
+  assert.deepEqual(en.session, { used: 100, reset: 'Resets at 2:43 PM' });
+  assert.deepEqual(en.week, { used: 5, reset: 'Resets Dec 11 at 3:43 AM' });
+  assert.equal(visits, 2);
+  assert.ok(en.zone && en.checkedAt >= vi.checkedAt);
+  await expect(page).toHaveURL(conversation);
+  await expect(page.locator('textarea')).toHaveValue('private draft');
+  assert.ok(!context.pages().some(p => p.url().includes('/usage')));
+  await page.locator('textarea').fill('');
+  const job = bridge.enqueue('q', 'q', [], { expectConversation: conversation });
+  await expect.poll(() => bridge.getJob(job.id).status).toBe('streaming');
+  const duringReply = await bridge.checkUsage('vi');
+  assert.deepEqual(duringReply.week, vi.week);
+  await expect.poll(() => bridge.getJob(job.id).status, { timeout: 8000 }).toBe('final');
+});
+
 test('five browser turns survive a reload, frozen tab and competing tab; an uncertain conversation stops', { timeout: 90000 }, async t => {
   const { page, bridge, conversation, context } = await openFixture(t);
   const start = prompt => bridge.enqueue(prompt, prompt, [], { session: 'main', expectConversation: conversation });
@@ -183,6 +216,58 @@ test('a deferred Quill paste inserts a multiline prompt once and preserves user 
   await expect.poll(() => bridge.getJob(interrupted.id).code).toBe('draft_present');
   await expect(editor).toHaveText('my draft');
   await expect(page.locator('user-query')).toHaveCount(1);
+});
+
+test('Amee stop clicks the owning Gemini turn during silent thinking, streaming and delayed Stop rendering', { timeout: 40000 }, async t => {
+  const { page, context, bridge, conversation } = await openFixture(t);
+  const other = await context.newPage();
+  for (const phase of ['thinking', 'streaming', 'starting']) {
+    await page.evaluate(phase => {
+      const button = document.querySelector('button[aria-label="Send message"]');
+      button.onclick = () => {
+        const box = document.querySelector('textarea');
+        const q = document.createElement('user-query');
+        q.textContent = box.value;
+        box.value = '';
+        const r = document.createElement('model-response');
+        if (phase === 'streaming') r.textContent = 'Partial reply';
+        document.querySelector('main').append(q, r);
+        const stop = document.createElement('div');
+        stop.setAttribute('role', 'button');
+        stop.setAttribute('aria-label', 'Ngừng tạo câu trả lời');
+        stop.textContent = 'Stop';
+        stop.onclick = () => { stop.replaceWith(button); r.dataset.stopped = 'yes'; };
+        if (phase === 'starting') setTimeout(() => button.replaceWith(stop), 900);
+        else button.replaceWith(stop);
+      };
+    }, phase);
+    const job = bridge.enqueue(phase, phase, [], { expectConversation: conversation });
+    await expect(page.locator('user-query').last()).toHaveText(phase);
+    if (phase === 'thinking') {
+      await other.goto(conversation + '-manual');
+      await other.locator('button[aria-label="Send message"]').evaluate(el => {
+        el.setAttribute('aria-label', 'Stop response');
+        el.onclick = () => { el.dataset.stopped = 'yes'; };
+      });
+    }
+    if (phase === 'streaming') await expect.poll(() => bridge.getJob(job.id).status).toBe('streaming');
+    assert.equal(bridge.cancel(job.id), true);
+    await expect(page.locator('model-response').last()).toHaveAttribute('data-stopped', 'yes', { timeout: 2500 });
+    assert.equal(bridge.getJob(job.id).status, 'cancelled');
+    assert.equal(await other.locator('[aria-label="Stop response"]').getAttribute('data-stopped'), null);
+  }
+});
+
+test('cancelling while Send is disabled prevents a late submission', { timeout: 12000 }, async t => {
+  const { page, bridge, conversation } = await openFixture(t);
+  const button = page.locator('button[aria-label="Send message"]');
+  await button.evaluate(el => { el.disabled = true; });
+  const job = bridge.enqueue('prep', 'Waiting to send', [], { expectConversation: conversation });
+  await expect(page.locator('textarea')).toHaveValue('Waiting to send');
+  bridge.cancel(job.id);
+  await button.evaluate(el => { el.disabled = false; });
+  await expect(page.locator('#gps-bridge-hud')).toContainText('huỷ');
+  await expect(page.locator('user-query')).toHaveCount(0);
 });
 
 test('a user edit during the wait for Send is not submitted', { timeout: 20000 }, async t => {

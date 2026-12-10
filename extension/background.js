@@ -83,7 +83,7 @@ async function getPairing() {
   return await savedPairing() || autoPair();
 }
 // Số giao thức khớp bridge.cjs (PROTOCOL). Amee dùng để cảnh báo extension cũ ở tab Bridge.
-const GPS_PROTOCOL = 4;
+const GPS_PROTOCOL = 5;
 // Thời gian giữ long-poll tối đa (khớp maxLongPollMs mặc định của bridge).
 const LONG_POLL_MS = 20000;
 async function authenticated(sendRequest) {
@@ -194,6 +194,46 @@ function stableClientId(tab) {
   }).catch(error => { browserSession = null; throw error; });
   return browserSession.then(instance => 'tab_' + instance + '_' + tab);
 }
+// Read the public usage page in the same browser profile and account slot as the chat.
+// Quota checks run independently of the chat poll so they cannot delay a Stop command.
+const usageTabs = new Set();
+async function checkUsage(action, sender) {
+  const clientId = await stableClientId(sender.tab.id);
+  const source = new URL(sender.url);
+  const account = source.pathname.match(/^\/u\/\d+(?=\/|$)/)?.[0] || '';
+  const url = new URL(account + '/usage', source.origin);
+  url.searchParams.set('hl', action.language === 'vi' ? 'vi' : 'en');
+  const authuser = source.searchParams.get('authuser');
+  if (authuser) url.searchParams.set('authuser', authuser);
+  url.hash = 'amee-usage';
+  let tab, viewed = false, data = {};
+  const activated = info => { if (info.tabId === tab?.id) viewed = true; };
+  try {
+    chrome.tabs.onActivated.addListener(activated);
+    tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId: sender.tab.windowId, openerTabId: sender.tab.id });
+    usageTabs.add(tab.id);
+    await chrome.tabs.update(tab.id, { url: url.href });
+    const deadline = Date.now() + 14000;
+    while (Date.now() < deadline) {
+      if (!await chrome.tabs.get(tab.id).catch(() => null)) break;
+      const snapshot = await chrome.tabs.sendMessage(tab.id, { type: 'AMEE_READ_USAGE' }).catch(() => null);
+      if (snapshot) data = snapshot;
+      if ([data.session, data.week].every(row => row && row.used !== null && row.reset)) break;
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  } finally {
+    if (tab) {
+      if (!viewed) await chrome.tabs.remove(tab.id).catch(() => {});
+      usageTabs.delete(tab.id);
+    }
+    chrome.tabs.onActivated.removeListener(activated);
+    await request('/v1/usage', 'POST', { ...data, id: action.id, clientId });
+  }
+}
+function dispatchUsage(data, sender) {
+  if (data?.usageAction) void checkUsage(data.usageAction, sender).catch(() => {});
+  return { data };
+}
 chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
   if (message?.type === 'GPS_SAVE_PAIRING') {
     if (sender.url !== chrome.runtime.getURL('popup.html')) return false;
@@ -202,13 +242,19 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
       .catch(error => sendResponse({ error: error.message }));
     return true;
   }
-  if (!message || !['GPS_RECOVER','GPS_POLL','GPS_REPORT','GPS_PING','GPS_WRITE_FILE','GPS_GET_WORKSPACE','GPS_MODEL_REPORT','GPS_MODEL_PASSIVE','GPS_FILE','GPS_UI_REPORT','GPS_FOCUS_TAB'].includes(message.type)) return false;
+  if (!message || !['GPS_RECOVER','GPS_WATCH_JOB','GPS_POLL','GPS_REPORT','GPS_PING','GPS_WRITE_FILE','GPS_GET_WORKSPACE','GPS_MODEL_REPORT','GPS_MODEL_PASSIVE','GPS_FILE','GPS_UI_REPORT','GPS_FOCUS_TAB'].includes(message.type)) return false;
   if (message.type!=='GPS_PING' && (!(sender.url || sender.tab?.url || '').startsWith('https://gemini.google.com/'))) {
     sendResponse({ error:'Only Gemini tabs can relay messages' });
     return false;
   }
   (async()=>{
     try {
+      if (message.type === 'GPS_WATCH_JOB') {
+        const clientId = await stableClientId(sender.tab.id);
+        const body = { id: message.id, lease: cleanLease(message.lease), clientId };
+        try { return dispatchUsage(await request('/v1/job-watch', 'POST', body, LONG_POLL_MS + 5000), sender); }
+        catch (error) { if (error.status === 404) return { data: { state: 'unsupported' } }; throw error; }
+      }
       if (message.type === 'GPS_RECOVER') {
         const clientId = await stableClientId(sender.tab.id);
         const data = await request('/v1/recover', 'POST', { clientId }).catch(error => {
@@ -218,6 +264,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         return { data: { clientId, recovery: data.recovery } };
       }
       if (message.type==='GPS_POLL') {
+        if (usageTabs.has(sender.tab?.id)) return { data: { job: null } };
         if (await checkForUpdate()) return { error: 'Extension đang tự cập nhật lên bản mới…' };
         const qs = new URLSearchParams();
         if (typeof message.currentModel === 'string' && message.currentModel.trim()) qs.set('currentModel', message.currentModel.trim().slice(0, 80));
@@ -228,7 +275,7 @@ chrome.runtime.onMessage.addListener((message,sender,sendResponse) => {
         const wait = Number.isInteger(message.wait) ? Math.min(Math.max(message.wait, 0), LONG_POLL_MS) : 0;
         if (wait) qs.set('wait', String(wait));
         const q = qs.toString();
-        return {data: await request('/v1/next' + (q ? '?' + q : ''), 'GET', undefined, wait ? wait + 5000 : 7000)};
+        return dispatchUsage(await request('/v1/next' + (q ? '?' + q : ''), 'GET', undefined, wait ? wait + 5000 : 7000), sender);
       }
       if (message.type==='GPS_PING') return {data: {...(await request('/v1/health')), extensionVersion: chrome.runtime.getManifest().version, extensionProtocol: GPS_PROTOCOL}};
       if (message.type==='GPS_GET_WORKSPACE') return {data: await request('/v1/workspace')};

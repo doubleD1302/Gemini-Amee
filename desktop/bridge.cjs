@@ -7,7 +7,7 @@ const { EventEmitter } = require('node:events');
 
 const VERSION = require('../package.json').version;
 // Số giao thức giữa Amee ↔ extension; tăng khi hợp đồng đổi (2: tệp đính kèm trong job; 3: công cụ menu "+", uiAction, nhận tệp /v1/file). Extension gửi kèm header mỗi lần gọi.
-const PROTOCOL = 4;
+const PROTOCOL = 5;
 const VERSION_RE = /^[0-9A-Za-z.+-]{1,24}$/;
 const DEFAULT_PORT = 47821;
 const TERMINAL = new Set(['final', 'error', 'cancelled']);
@@ -289,6 +289,8 @@ class Bridge extends EventEmitter {
   /** Lấy việc kế tiếp cho extension (job đang chờ, hoặc lệnh đồng bộ model). null = không có gì cho tab này. */
   takeNext(rawClientId = '', now = Date.now()) {
     const clientId = cleanClientId(rawClientId);
+    const usageAction = this.takeUsage(clientId);
+    if (usageAction) return { job: null, usageAction };
     const job = this.jobs.find(j => {
       if (j.status !== 'queued') return false;
       const owner = this.ownerForJob(j, now);
@@ -375,6 +377,8 @@ class Bridge extends EventEmitter {
     if (this.timer.unref) this.timer.unref();
   }
   async stop() {
+    this.usageRequest?.finish({ error: 'offline' });
+    this.emit('closing');
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     for (const w of [...this.waiters]) { clearTimeout(w.timer); this.waiters.delete(w); w.resolve({ job: null }); }
     if (!this.server) return;
@@ -619,8 +623,56 @@ class Bridge extends EventEmitter {
     // Job quay lại hàng đợi ⇒ lượt giao cũ hết hiệu lực: tab đã nhận nó trước đó (có thể đang bị Chrome đóng băng) không được báo kết quả nữa.
     if (patch.status === 'queued') patch = { ...patch, lease: '', claimed: false };
     Object.assign(job, patch, { updatedAt: Date.now() });
+    if (TERMINAL.has(job.status) || job.status === 'queued') this.emit('job-ended:' + job.id);
     this.emit('job', this.publicJob(job));
     if (patch.status === 'queued') this.wakeWaiters();
+  }
+  checkUsage(language) {
+    if (!this.isConnected()) return Promise.resolve({ error: 'offline' });
+    if (this.usageRequest) return this.usageRequest.promise;
+    const { promise, resolve } = Promise.withResolvers();
+    const request = {
+      id: crypto.randomUUID(), owner: this.primaryClientId(), language: language === 'en' ? 'en' : 'vi',
+      dispatchedTo: '', promise,
+      finish: result => {
+        clearTimeout(timer);
+        this.usageRequest = null;
+        resolve(result);
+      }
+    };
+    const timer = setTimeout(() => request.finish({ error: 'timeout' }), 22000);
+    this.usageRequest = request;
+    this.emit('usage-requested');
+    this.wakeWaiters();
+    return promise;
+  }
+  takeUsage(clientId) {
+    const r = this.usageRequest;
+    if (!r || !clientId || r.dispatchedTo || (r.owner && clientId !== r.owner)) return null;
+    r.dispatchedTo = clientId;
+    return { id: r.id, language: r.language };
+  }
+  watchJob(reqBody, res) {
+    const job = this.getJob(reqBody.id);
+    const state = () => !job || !job.lease || job.lease !== reqBody.lease || job.dispatchedTo !== reqBody.clientId
+      ? 'stale' : job.status;
+    if (!['dispatched', 'sent', 'streaming'].includes(state())) return this.json(res, 200, { state: state() });
+    const usageAction = this.takeUsage(reqBody.clientId);
+    if (usageAction) return this.json(res, 200, { state: state(), usageAction });
+    const event = 'job-ended:' + job.id;
+    const finish = () => {
+      clearTimeout(timer);
+      this.off(event, finish);
+      this.off('closing', finish);
+      this.off('usage-requested', finish);
+      res.off('close', finish);
+      if (!res.destroyed && !res.writableEnded) this.json(res, 200, { state: state(), usageAction: this.takeUsage(reqBody.clientId) || undefined });
+    };
+    const timer = setTimeout(finish, this.maxLongPollMs);
+    this.once(event, finish);
+    this.once('closing', finish);
+    this.once('usage-requested', finish);
+    res.once('close', finish);
   }
   cancel(id) {
     const job = this.getJob(id);
@@ -813,9 +865,27 @@ class Bridge extends EventEmitter {
           if (next.job) { const j = this.getJob(next.job.id); if (j && j.status === 'dispatched') { j.attempts = Math.max(0, j.attempts - 1); j.dispatchedTo = ''; this.setJob(j, { status: 'queued' }); } }
           else if (next.modelAction && this.model.pendingAction && this.model.pendingAction.id === next.modelAction.id) { this.model.pendingAction.dispatched = false; }
           else if (next.uiAction && this.uiAction && this.uiAction.id === next.uiAction.id) { this.uiAction.dispatched = false; }
+          else if (next.usageAction && this.usageRequest?.id === next.usageAction.id) { this.usageRequest.dispatchedTo = ''; this.wakeWaiters(); }
           return;
         }
         return this.json(res, 200, next);
+      }
+      if (req.method === 'POST' && route === '/v1/usage') {
+        const body = await this.body(req, 4096);
+        const r = this.usageRequest;
+        if (!r || body.id !== r.id || !r.dispatchedTo || body.clientId !== r.dispatchedTo) return this.json(res, 409, { error: 'Stale usage check' });
+        const row = value => {
+          const used = value?.used;
+          return { used: Number.isFinite(used) && used >= 0 && used <= 100 ? used : null, reset: cleanLine(value?.reset, 120) };
+        };
+        const session = row(body.session), week = row(body.week);
+        r.finish([session, week].some(w => w.used !== null || w.reset)
+          ? { session, week, checkedAt: Date.now(), zone: cleanLine(body.zone, 64) }
+          : { error: 'unavailable' });
+        return this.json(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && route === '/v1/job-watch') {
+        return this.watchJob(await this.body(req), res);
       }
       if (req.method === 'POST' && route === '/v1/recover') {
         const body = await this.body(req);

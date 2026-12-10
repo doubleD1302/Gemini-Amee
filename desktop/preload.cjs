@@ -43,6 +43,7 @@ function agentApi(sid) {
 }
 
 contextBridge.exposeInMainWorld('studio', {
+  integratedTitlebar: process.platform === 'win32',
   chatHistory: {
     load: () => ipcRenderer.sendSync('history:chats'),
     save: (ids, changed) => ipcRenderer.sendSync('history:save-chats', ids, changed)
@@ -102,6 +103,7 @@ contextBridge.exposeInMainWorld('studio', {
   },
   // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini; kết quả về qua onUi.
   uploadSource: target => invoke('gemini:upload-source', target),
+  geminiUsage: language => invoke('gemini:usage', language),
   onUi: callback => {
     const listener = (_event, ev) => callback(ev);
     ipcRenderer.on('studio:ui', listener);

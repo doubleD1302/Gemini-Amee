@@ -1263,6 +1263,11 @@ textarea, input, select { user-select: text; }
 }
 .connection-card > div { font-size: 12.5px; }
 .connection-card small { font-size: 11px; }
+.gemini-usage header, .gemini-usage .usage-window { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.bridge-pane .gemini-usage button { width: auto; margin: 0; }
+.gemini-usage .usage-details { display: grid; gap: 10px; margin-top: 8px; }
+.gemini-usage .usage-details:empty { display: none; }
+.gemini-usage .usage-window small { flex-basis: 100%; }
 
 .bridge-setup-box {
   padding: 12px;

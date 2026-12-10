@@ -1,6 +1,7 @@
 'use strict';
 /* DOM adapter for Gemini Web: best effort, no private endpoints and no credential access. */
 (() => {
+  if (/^\/(?:u\/\d+\/)?usage\/?$/.test(location.pathname) || location.hash === '#amee-usage') return;
   if (window.__gpsBridgeInjected) return;
   window.__gpsBridgeInjected = true;
   // Sau khi Reload extension mà chưa tải lại tab, HUD của bản cũ còn sót trên trang (script cũ không gọi được extension nữa).
@@ -875,9 +876,45 @@
     throw err;
   }
 
+  async function stopCancelledTurn(turn) {
+    if (active !== turn || turn.cancelled) return;
+    turn.cancelled = true;
+    const deadline = Date.now() + 5000;
+    let lastClick = 0;
+    while (turn.submitted && active === turn && Date.now() < deadline) {
+      if (turn.submittedUrl && !sameConversation(turn.submittedUrl)) break;
+      const queries = userQueries();
+      if ((turn.recoveredQuery && queries.at(-1) !== turn.recoveredQuery) || queries.length > turn.priorQueries + 1) break;
+      const button = S.findStopButton(document, { isVisible: visible })?.el;
+      if (!button && lastClick) break;
+      if (button && !isButtonDisabled(button) && Date.now() - lastClick >= 500) {
+        clickButton(button);
+        lastClick = Date.now();
+      }
+      await pause(100);
+    }
+    if (active === turn) {
+      active = null;
+      setBadge('Amee đã huỷ yêu cầu này', 'ready');
+    }
+  }
+
+  async function watchCancellation(turn) {
+    while (turn.lease && active === turn && !turn.cancelled) {
+      const reply = await api({ type: 'GPS_WATCH_JOB', id: turn.id, lease: turn.lease }).catch(() => null);
+      if (active !== turn) return;
+      const state = reply?.data?.state;
+      if (state === 'cancelled') return stopCancelledTurn(turn);
+      if (state && !['sent', 'streaming', 'dispatched'].includes(state)) return;
+      if (!state) await pause(1000);
+    }
+  }
+
   async function report(status, text, extra = {}) {
     if (!active) return;
+    const turn = active;
     const result = await api({ type: 'GPS_REPORT', id: active.id, ...(active.lease ? { lease: active.lease } : {}), status, text, ...(status === 'claim' ? { queries: userQueries().length } : {}), conversationUrl: conversationUrlNow(), clientId: CLIENT_ID, ...extra });
+    if (active !== turn || turn.cancelled) return 'cancelled';
     if (result?.error) throw new Error(result.error);
     // Job đã được Amee giao lại cho tab Gemini khác (tab này từng bị đóng băng/nằm nền): dừng hẳn, không báo gì thêm.
     if (result?.data?.stale) {
@@ -887,11 +924,7 @@
     }
     // Amee đã huỷ job này: dừng tạo trên Gemini (nếu đang chạy) và ngừng chờ câu trả lời.
     if (result?.data?.cancelled) {
-      const wasSent = active?.ready;
-      active = null;
-      const stopHit = S.findStopButton(document, { isVisible: visible });
-      if (wasSent && stopHit && stopHit.el) clickButton(stopHit.el);
-      setBadge('Amee đã huỷ yêu cầu này', 'ready');
+      await stopCancelledTurn(turn);
       return 'cancelled';
     }
     return result?.data;
@@ -1003,15 +1036,23 @@
 
       // Wait for Send button to appear and enable (handles large prompts up to 6 seconds; ảnh cần thời gian tải lên)
       const button = await waitForSendButton(hasImages ? 15000 : 6000);
+      // A stop may arrive while the composer is pasting or uploading attachments.
+      if (active.lease) {
+        await report('claim', '');
+        if (!active) return;
+      }
       if (getComposer() !== composer || composerText(composer) !== inserted) throw toolError(DRAFT_MESSAGE, 'draft_present');
       // A click can reach Gemini before its DOM changes. Dispatch one submission only.
+      active.submitted = true;
+      active.submittedUrl = conversationUrlNow();
       if (button && !isButtonDisabled(button)) {
         clickButton(button);
       } else if (composer) {
         triggerEnter(composer);
       }
+      void watchCancellation(active);
       const sent = await checkGenerationStarted(seenCount, 5000);
-      if (!active) return;
+      if (!active || active.cancelled) return;
       active.ready = true;
       if (!sent) {
         const dialog = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], mat-dialog-container')).find(visible);
@@ -1035,7 +1076,7 @@
   async function capture(force = false) {
     // Chỉ đọc câu trả lời khi job này đã gửi prompt (active.ready). Trước đó trang còn câu trả lời của lượt TRƯỚC
     // (nhất là lúc đang mở chat mới), đọc vào sẽ báo nhầm chữ cũ thành câu trả lời mới.
-    if (!active || !active.ready || active.completed || capturing) return;
+    if (!active || active.cancelled || !active.ready || active.completed || capturing) return;
     capturing = true;
     try { await captureOnce(force); } finally { capturing = false; }
   }
@@ -1159,10 +1200,12 @@
       let suggestions = S.findElicitations(lastResponseEl());
       if (!suggestions) { await pause(800); suggestions = S.findElicitations(lastResponseEl()); }
       const result = await report('final', text, { ...thinkingExtra(), ...(up.failed ? { fileErrors: up.failed } : {}), ...(suggestions ? { suggestions } : {}) });
+      if (result === 'cancelled' || !active || active.cancelled) return;
       if (result?.oversized) setBadge('Phản hồi quá dài. Cần chia thành nhiều lượt ngắn.', 'error');
       else if (active) setBadge(up.sent ? `Đã chuyển câu trả lời + ${up.sent} tệp về Amee ✓` : 'Đã chuyển câu trả lời về Amee ✓', 'done');
       active = null;
     } catch (err) {
+      if (!active || active.cancelled) return;
       active.completed = false;
       setBadge('Lỗi chuyển phản hồi: ' + String(err.message || err), 'error');
     }
@@ -1192,7 +1235,11 @@
           lastText = '';
           lastTextChangedAt = Date.now();
           active.recoveredQuery = q;
+          active.priorQueries = job.queries;
+          active.submitted = true;
+          active.submittedUrl = conversationUrlNow();
           active.ready = true;
+          void watchCancellation(active);
           await report('sent', 'Đã nối lại đúng lượt Gemini. Đang nhận câu trả lời.');
           return;
         }
@@ -1203,7 +1250,8 @@
     active = null;
   }
   async function poll() {
-    if (active || polling || Date.now() < navigatingUntil) return 'busy';
+    if (/^\/(?:u\/\d+\/)?usage\/?$/.test(location.pathname)) return 'busy';
+    if (active || polling || capturing || Date.now() < navigatingUntil) return 'busy';
     if (!CLIENT_ID) {
       polling = true;
       try { await reconnect(); }

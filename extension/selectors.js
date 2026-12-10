@@ -64,6 +64,11 @@
     stopButton: [
       // Đã xác nhận trên Gemini tiếng Việt: aria-label "Ngừng tạo câu trả lời".
       'button[aria-label*="Ngừng tạo" i]',
+      '[role="button"][aria-label*="Ngừng tạo" i]',
+      '[role="button"][aria-label*="Dừng tạo" i]',
+      '[role="button"][aria-label*="Stop response" i]',
+      '[role="button"][aria-label*="Stop generating" i]',
+      '[data-test-id="stop-button"]',
       'button[aria-label*="Stop" i]',
       'button[aria-label*="Dừng" i]',
       'button[title*="Stop" i]',

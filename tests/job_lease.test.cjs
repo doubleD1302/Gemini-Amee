@@ -20,6 +20,19 @@ async function harness(opts) {
   return { bridge, call };
 }
 
+test('only the owning tab and lease can observe a cancelled dispatch, including late subscribers', async () => {
+  const { bridge, call } = await harness();
+  try {
+    const { id } = bridge.enqueue('q', 'p', []);
+    const { lease } = (await call('/v1/next?client=tab_owner')).data.job;
+    bridge.cancel(id);
+    const watch = async (clientId, token) => (await call('/v1/job-watch', 'POST', { id, lease: token, clientId })).data.state;
+    assert.equal(await watch('tab_owner', 'old'), 'stale');
+    assert.equal(await watch('tab_other', lease), 'stale');
+    assert.equal(await watch('tab_owner', lease), 'cancelled');
+  } finally { await bridge.stop(); }
+});
+
 test('every dispatch carries a fresh lease; the lease never leaks into public job events', async () => {
   const { bridge, call } = await harness();
   const events = []; bridge.on('job', j => events.push(j));
@@ -144,7 +157,7 @@ test('extension reads answers only after its own prompt is sent and waits for a 
   assert.match(proc.slice(0, 600), /ready: false[\s\S]*seenCount = now\.length; preSendEls = new WeakSet\(now\)/);
   const readyAt = proc.indexOf('active.ready = true'), baseAt = proc.indexOf('preSendEls = new WeakSet(before)'), typeAt = proc.indexOf('insertPrompt(job.prompt)');
   assert(baseAt > 0 && typeAt > baseAt && readyAt > proc.indexOf('await checkGenerationStarted(seenCount'), 'capture starts after the single submission attempt');
-  assert.match(content, /async function capture\(force = false\) \{[\s\S]{0,400}if \(!active \|\| !active\.ready \|\| active\.completed \|\| capturing\) return;/);
+  assert.match(content, /async function capture\(force = false\) \{[\s\S]{0,400}if \(!active \|\| active\.cancelled \|\| !active\.ready \|\| active\.completed \|\| capturing\) return;/);
   assert.match(content, /async function captureOnce\(force\) \{\s*if \(!active \|\| !active\.ready \|\| active\.completed\) return;/);
   assert.match(proc, /await freshAndSettled\(\)/);
 });
