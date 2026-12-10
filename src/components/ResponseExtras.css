@@ -34,7 +34,7 @@
   background: var(--bg-surface-elevated); color: var(--text-main); font-size: 13.5px; line-height: 1.45; text-align: left; cursor: pointer;
 }
 .suggest-item svg { flex: 0 0 auto; color: var(--text-dim); transition: color .15s, transform .15s; }
-.suggest-item:hover:not(:disabled) { border-color: rgba(165, 163, 242, 0.45); background: var(--bg-elev-2, #2f2e2b); }
+.suggest-item:hover:not(:disabled) { border-color: rgba(166, 158, 255, 0.45); background: var(--bg-elev-2, #2f2e2b); }
 .suggest-item:hover:not(:disabled) svg { color: var(--accent); transform: translateX(2px); }
 .suggest-item:disabled { opacity: .55; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .think.live .think-ico, .think-steps li.now::before { animation: none; } }

@@ -14,7 +14,8 @@ test('Amee: theme-amee.css is imported last and the old quiet theme is gone', ()
   assert.equal(imports[imports.length - 1], 'theme-amee.css');
   assert.ok(!fs.existsSync(path.join(root, 'src/theme-quiet.css')));
   const css = read('src/theme-amee.css');
-  assert.match(css, /--accent:\s*#a5a3f2/i);
+  assert.match(css, /--brand:\s*#7366f0/i);
+  assert.match(css, /--accent:\s*#a69eff/i);
   assert.doesNotMatch(css, /linear-gradient|radial-gradient/, 'no gradients in the Amee theme');
 });
 
@@ -31,7 +32,7 @@ test('Amee: user-facing names use Amee, while the package name (userData path) i
 });
 
 test('Amee: the React logo, generated SVG and icon generator draw the same mark', () => {
-  const shapes = ['rx="30"', 'fill="#A5A3F2"', 'cx="56" cy="72" r="19"', 'x1="81" y1="47" x2="81" y2="97"', 'M100 22 Q100 32 110 32'];
+  const shapes = ['rx="32"', 'fill="#7366F0"', 'cx="56" cy="72" r="20"', 'x1="76" y1="52" x2="76" y2="92"', 'M98 20 Q98 32 110 32'];
   const react = read('src/components/AmeeLogo.tsx');
   const svg = read('public/favicon.svg');
   const gen = read('scripts/generate-icons.mjs');

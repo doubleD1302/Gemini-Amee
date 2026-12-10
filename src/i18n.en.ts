@@ -502,4 +502,17 @@ export const en: Record<string, string> = {
   "Chỉ hỏi GitHub Releases của Amee, không gửi dữ liệu của bạn. Bộ cài được kiểm tra mã băm SHA-256 do GitHub công bố trước khi cài.": "Only asks Amee's GitHub Releases and sends none of your data. The installer is checked against the SHA-256 hash GitHub publishes before it runs.",
   "Đang có phiên Agent/CLI hoặc câu hỏi Gemini chưa xong. Khởi động lại sẽ dừng chúng. Vẫn cập nhật?": "An Agent/CLI session or a Gemini question is still running. Restarting will stop it. Update anyway?",
   "Tự kiểm tra và tải bản mới từ GitHub": "Check for and download new versions from GitHub",
+  // Giao diện gọn 2026-12-10
+  "Đang mở": "Working in",
+  "Chọn một thư mục mã nguồn để bắt đầu.": "Choose a source folder to get started.",
+  "{count} file": "{count} files",
+  "Gemini chưa kết nối": "Gemini not connected",
+  "Bấm để quét lại model": "Click to rescan models",
+  "Bấm để kết nối extension": "Click to connect the extension",
+  "Gần đây": "Recent",
+  "Xem tất cả ({count})": "View all ({count})",
+  "Dùng Gemini Web thủ công (copy/paste)": "Use Gemini Web manually (copy/paste)",
+  "Thủ công (không cần extension)": "Manual (no extension needed)",
+  "Giao việc cho Agent… (@ để ghim file)": "Give the Agent a task… (@ to pin files)",
+  "Hỏi bất cứ điều gì về dự án… (@ để ghim file)": "Ask anything about the project… (@ to pin files)",
 };

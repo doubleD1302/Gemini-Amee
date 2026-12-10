@@ -12,7 +12,7 @@
   padding: 5px;
   border-radius: var(--radius-m, 12px);
   background: var(--bg-surface-elevated, #292826);
-  border: 1px solid var(--border-medium, rgba(240, 236, 226, 0.13));
+  border: 1px solid var(--border-medium, rgba(255, 255, 255, 0.13));
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 .smenu-sub { max-height: 320px; overflow-y: auto; }
@@ -52,7 +52,7 @@
   text-align: right;
 }
 .smenu-chev { flex: none; color: var(--text-dim, #85827b); }
-.smenu-sep { height: 1px; margin: 5px 4px; background: var(--border-subtle, rgba(240, 236, 226, 0.07)); }
+.smenu-sep { height: 1px; margin: 5px 4px; background: var(--border-subtle, rgba(255, 255, 255, 0.07)); }
 .smenu-empty { padding: 8px 10px; color: var(--text-dim, #85827b); font-size: 12.5px; }
 
 /* Nút "⋯" trên mỗi dòng phiên: hiện khi rê chuột, khi phiên đang chọn hoặc khi menu đang mở. */
@@ -80,7 +80,7 @@
   min-width: 0;
   margin: 3px 6px;
   padding: 4px 7px;
-  border: 1px solid var(--border-active, #a5a3f2);
+  border: 1px solid var(--border-active, #a69eff);
   border-radius: 6px;
   background: var(--bg-input, #262523);
   color: var(--text-main, #ecebe6);

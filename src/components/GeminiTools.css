@@ -8,7 +8,7 @@
 .gt-plus:hover:not(:disabled) { background: var(--bg-surface-hover); color: var(--text-main); border-color: var(--border-medium); }
 .gt-plus.open { background: var(--bg-elev-3, var(--bg-surface-hover)); color: var(--text-main); }
 .gt-plus.open svg { transform: rotate(45deg); transition: transform .2s; }
-.gt-plus.has-tool { color: var(--accent); border-color: rgba(165, 163, 242, 0.35); }
+.gt-plus.has-tool { color: var(--accent); border-color: rgba(166, 158, 255, 0.35); }
 .gt-plus:disabled { opacity: .45; cursor: default; }
 
 .gt-menu {
@@ -40,15 +40,15 @@
 .gt-switch { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--bg-surface); border: 1px solid var(--border-medium); flex: 0 0 auto; transition: background-color .15s; }
 .gt-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-dim); transition: transform .15s, background-color .15s; }
 .gt-toggle input:checked + .gt-switch { background: var(--accent); border-color: transparent; }
-.gt-toggle input:checked + .gt-switch::after { transform: translateX(14px); background: var(--accent-ink, #17162e); }
+.gt-toggle input:checked + .gt-switch::after { transform: translateX(14px); background: var(--accent-ink, #16142e); }
 .gt-toggle input:focus-visible + .gt-switch { box-shadow: var(--ring); }
 .gt-toggle input:disabled + .gt-switch { opacity: .5; }
 
 .gt-chip {
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 9px; border-radius: 999px;
-  border: 1px solid rgba(165, 163, 242, 0.3); background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
+  border: 1px solid rgba(166, 158, 255, 0.3); background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
 }
-.gt-chip:hover { background: rgba(165, 163, 242, 0.2); }
+.gt-chip:hover { background: rgba(166, 158, 255, 0.2); }
 .gt-chip-ico { display: inline-grid; place-items: center; }
 .gt-chip-x { opacity: .7; }
 .gt-chip:hover .gt-chip-x { opacity: 1; }

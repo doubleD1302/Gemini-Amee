@@ -13,28 +13,28 @@
 
   --border-subtle: rgba(222, 220, 209, 0.09);
   --border-medium: rgba(222, 220, 209, 0.16);
-  --border-active: #a5a3f2;
+  --border-active: #a69eff;
 
   --text-main: #f2f0e9;
   --text-muted: #c3c0b6;
   --text-dim: #8f8c84;
 
-  --accent: #a5a3f2;
-  --accent-strong: #bab8f7;
-  --accent-soft: rgba(165, 163, 242, 0.14);
-  --primary-gradient: linear-gradient(135deg, #a5a3f2, #bab8f7);
+  --accent: #a69eff;
+  --accent-strong: #bdb7ff;
+  --accent-soft: rgba(166, 158, 255, 0.14);
+  --primary-gradient: linear-gradient(135deg, #a69eff, #bdb7ff);
   --accent-cyan: #e3a07f;
 
   --radius-s: 8px;
   --radius-m: 12px;
   --radius-l: 18px;
-  --ring: 0 0 0 2px rgba(165, 163, 242, 0.45);
+  --ring: 0 0 0 2px rgba(166, 158, 255, 0.45);
   --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.28);
   --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(222, 220, 209, 0.12);
 }
 
 body { background: var(--bg-app); color: var(--text-main); }
-::selection { background: rgba(165, 163, 242, 0.35); }
+::selection { background: rgba(166, 158, 255, 0.35); }
 
 /* ---- Thanh trên: phẳng, tối giản ---- */
 .topbar {
@@ -243,7 +243,7 @@ body { background: var(--bg-app); color: var(--text-main); }
 }
 .agent-pane-transcript .agent-intro svg { color: var(--accent); }
 .agent-pane-transcript .agent-step { font-size: 13.5px; }
-.agent-pane-transcript .agent-approval { border-radius: var(--radius-m); padding: 12px 14px; background: rgba(165, 163, 242, 0.06); border-color: rgba(165, 163, 242, 0.4); }
+.agent-pane-transcript .agent-approval { border-radius: var(--radius-m); padding: 12px 14px; background: rgba(166, 158, 255, 0.06); border-color: rgba(166, 158, 255, 0.4); }
 .agent-pane-transcript .agent-question {
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
@@ -266,9 +266,9 @@ body { background: var(--bg-app); color: var(--text-main); }
   border: 1px solid var(--border-medium);
   box-shadow: 0 4px 22px rgba(0, 0, 0, 0.3);
 }
-.composer:focus-within { border-color: rgba(165, 163, 242, 0.55); box-shadow: 0 0 0 1px rgba(165, 163, 242, 0.25), 0 4px 22px rgba(0, 0, 0, 0.3); }
+.composer:focus-within { border-color: rgba(166, 158, 255, 0.55); box-shadow: 0 0 0 1px rgba(166, 158, 255, 0.25), 0 4px 22px rgba(0, 0, 0, 0.3); }
 .composer.is-agent-mode { border-color: var(--border-medium); }
-.composer.is-agent-mode:focus-within { border-color: rgba(165, 163, 242, 0.55); box-shadow: 0 0 0 1px rgba(165, 163, 242, 0.25); }
+.composer.is-agent-mode:focus-within { border-color: rgba(166, 158, 255, 0.55); box-shadow: 0 0 0 1px rgba(166, 158, 255, 0.25); }
 .composer textarea { font-size: 15px; line-height: 1.6; padding: 14px 16px 6px; background: transparent; }
 .composer-context-strip { border-radius: 20px 20px 0 0; background: transparent; }
 .composer-actions { padding: 6px 10px 10px; }
@@ -361,7 +361,7 @@ body { background: var(--bg-app); color: var(--text-main); }
   color: var(--text-muted);
 }
 .cmp-level:hover { background: rgba(0, 0, 0, 0.2); color: var(--text-main); }
-.cmp-level.on { border-color: rgba(165, 163, 242, 0.55); background: var(--accent-soft); color: #cfcdfa; }
+.cmp-level.on { border-color: rgba(166, 158, 255, 0.55); background: var(--accent-soft); color: #cfcdfa; }
 .cmp-empty { padding: 8px 10px 10px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
 .cmp-error { display: flex; gap: 6px; align-items: flex-start; margin: 6px 4px 2px; padding: 8px; border-radius: 8px; font-size: 11.5px; color: #f2b8b5; background: rgba(229, 115, 115, 0.1); }
 
@@ -374,7 +374,7 @@ body { background: var(--bg-app); color: var(--text-main); }
 .primary-button:hover:not(:disabled), .agent-btn.primary:hover:not(:disabled) { background: var(--accent-strong); }
 .mention-item.active { background: var(--accent-soft); }
 .mention-item svg, .composer-pin-chip svg { color: var(--accent); }
-.mention-chip { background: var(--accent-soft); border-color: rgba(165, 163, 242, 0.3); }
+.mention-chip { background: var(--accent-soft); border-color: rgba(166, 158, 255, 0.3); }
 .pin-file-link { color: #cfcdfa; }
 .inline-code { background: rgba(0, 0, 0, 0.25); color: #d6d4fb; }
 .spin { animation: cmp-spin 0.9s linear infinite; }

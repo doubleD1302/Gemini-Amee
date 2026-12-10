@@ -2,7 +2,7 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState } from 're
 import type { ChangeEvent, ErrorInfo, FormEvent, KeyboardEvent, MouseEvent, ReactNode, UIEvent } from 'react';
 import {
   ArrowUp, Bot, BrainCircuit,
-  Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCopy, Clock,
+  Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCopy,
   Code2, Copy, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder, Image as ImageIcon,
   FolderOpen, Globe2, HelpCircle, History, KeyRound, Layers3,
   Lightbulb, LoaderCircle, LockKeyhole, MessageSquare, PanelLeft, PanelRight, Pin, PlugZap, Plus, RefreshCw, Save, Search,
@@ -285,6 +285,7 @@ function MainApp() {
   const [activeCliId, setActiveCliId] = useState<string>('cli1');
   const [cliStates, setCliStates] = useState<Record<string, CliSessionState>>({});
   const [showModeMenu, setShowModeMenu] = useState(false);
+  const [showManualMenu, setShowManualMenu] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   // Thanh bên trái kiểu app Claude: danh sách phiên (Chat + Agent) hoặc cây file
   const [sidebarView, setSidebarViewState] = useState<'sessions' | 'files' | 'projects'>(() => {
@@ -582,6 +583,15 @@ function MainApp() {
       return next;
     });
   }, [activeSessionId, workspace, selectedModel, analysisMode]);
+
+  useEffect(() => {
+    if (!showManualMenu) return;
+    const close = () => setShowManualMenu(false);
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('click', close); window.removeEventListener('keydown', onKey); };
+  }, [showManualMenu]);
 
   useEffect(() => {
     if (!showModeMenu) return;
@@ -1829,23 +1839,19 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             <span className="brand-text">Amee</span>
           </div>
 
-          <span className="topbar-sep" />
-
           <button
             type="button"
             className={`topbar-project-pill ${workspace ? 'has-ws' : 'empty'}`}
             onClick={() => window.studio.projects && projectLibrary.projects.length ? setProjectManager({ id: activeProject?.id }) : void chooseWorkspace()}
-            title={workspace ? t('{path} · Bấm để đổi dự án', { path: workspace.root }) : t('Chọn thư mục mã nguồn dự án')}
+            title={workspace ? `${t('{path} · Bấm để đổi dự án', { path: workspace.root })} · ${t('{count} file', { count: files.length })}` : t('Chọn thư mục mã nguồn dự án')}
           >
-            <FolderOpen size={14} />
+            <span className="topbar-slash" aria-hidden="true">/</span>
             <span className="topbar-project-name">{activeProject?.name || workspace?.name || t("Mở thư mục dự án…")}</span>
-            {workspace && <span className="topbar-project-count">{files.length}</span>}
+            <ChevronDown size={12} className="topbar-project-caret" />
           </button>
         </div>
 
-        <div className="topbar-center">
-          <span className="topbar-context">{cliMode ? `CLI · ${(cliStates[activeCliId]?.items.find(it => it.role === 'user')?.text || t("phiên mới")).slice(0, 60)}` : agentMode ? `Agent · ${activeAgent?.goal ? activeAgent.goal.slice(0, 60) : t("phiên mới")}` : (activeSession?.title || '')}</span>
-        </div>
+        <div className="topbar-center" />
 
         {/* Right: Connection, Gemini Web, Guide & Inspector Toggle */}
         <div className="top-actions">
@@ -1857,18 +1863,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             title={`${t(connected ? t("Bridge đã kết nối Extension") : t("Đang ở chế độ thủ công · Bấm để kết nối Extension"))} (${shortcutHint('bridge')})`}
           >
             <span className="status-light" />
-            <span>{connected ? t("Đã kết nối Web") : t("Thủ công")}</span>
+            <span>{connected ? 'Gemini' : t("Thủ công")}</span>
           </button>
 
           <button
             type="button"
-            className="ghost-button compact"
+            className="ghost-button compact icon-only"
             onClick={() => openGemini('default')}
             title={t("Mở tab gemini.google.com trong trình duyệt")}
+            aria-label={t("Mở tab gemini.google.com trong trình duyệt")}
           >
-            <Globe2 size={14} />
-            <span>Gemini Web</span>
-            <ExternalLink size={11} />
+            <Globe2 size={15} />
           </button>
 
           <NotificationBell snap={inboxSnap} update={updateState} onInstall={installUpdate} />
@@ -2255,7 +2260,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     </span>
                   )}
                 </div>
-              ) : activeSession && (
+              ) : activeSession && messages.length > 0 && (
                 <div className="active-session-chip">
                   <MessageSquare size={14} className="session-chip-ico" />
                   {isEditingHeaderTitle ? (
@@ -2298,23 +2303,22 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             <div className="chat-session-nav">
               <button
                 type="button"
-                className="new-chat-btn"
+                className="new-chat-btn icon-only"
                 onClick={handleNewChat}
                 title={`${t('Cuộc trò chuyện mới')} (${shortcutHint('newChat')})`}
+                aria-label={t('Cuộc trò chuyện mới')}
               >
-                <Plus size={14} />
-                <span>{t("Cuộc trò chuyện mới")}</span>
+                <Plus size={16} />
               </button>
 
               <button
                 type="button"
-                className="history-toggle-btn"
+                className="history-toggle-btn icon-only"
                 onClick={() => setHistoryDrawerOpen(true)}
-                title={`${t('Lịch sử trò chuyện')} (${shortcutHint('history')})`}
+                title={`${t('Lịch sử trò chuyện')} (${shortcutHint('history')})${sessions.length ? ` · ${sessions.length}` : ''}`}
+                aria-label={t('Lịch sử trò chuyện')}
               >
-                <History size={14} />
-                <span>{t("Lịch sử")}</span>
-                {sessions.length > 0 && <span className="history-badge">{sessions.length}</span>}
+                <History size={16} />
               </button>
             </div>
           </div>
@@ -2337,89 +2341,52 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </div>
             ) : messages.length === 0 ? (
               <div className="welcome welcome-plain">
-                <div className="wp-hello"><AmeeLogo size={36} className="wp-logo" /><span>{greeting()}</span></div>
-                <h2 className="wp-title">{activeProject?.name || workspace?.name || t("Chưa mở dự án")}</h2>
-                <dl className="wp-status">
-                  <div>
-                    <dt>{t("Dự án")}</dt>
-                    <dd>
-                      {workspace ? <>{t('{count} file đã lập chỉ mục', { count: files.length })} · <span className="wp-path">{workspace.root}</span></> : t('Chọn thư mục mã nguồn để bắt đầu.')}
-                      <button type="button" className="wp-link" onClick={chooseWorkspace}>{workspace ? t("Đổi") : t("Chọn thư mục")}</button>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Gemini Web</dt>
-                    <dd>
-                      {connected ? <>{t('Đã kết nối')} · {effectiveModelDisplay}{modelState.thinkingCurrent ? ` · ${modelState.thinkingCurrent}` : ''}</> : t('Chưa kết nối extension · đang ở chế độ copy/paste')}
-                      <button type="button" className="wp-link" onClick={() => (connected ? handleScanModels() : openInspectorTab('bridge'))}>{connected ? t("Quét model") : t("Kết nối")}</button>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>CLI</dt>
-                    <dd>
-                      {t("Codex / Antigravity chạy thẳng trong thư mục dự án")}
-                      <button type="button" className="wp-link" disabled={!workspace} onClick={() => setCliMode(true)}>{t("Mở phiên CLI")}</button>
-                    </dd>
-                  </div>
-                </dl>
+                <div className="wp-hero">
+                  <AmeeLogo size={44} className="wp-logo" />
+                  <h1 className="wp-greeting">{greeting()}</h1>
+                  <p className="wp-sub">
+                    {workspace ? <>{t('Đang mở')} <b>{activeProject?.name || workspace.name}</b></> : t('Chọn một thư mục mã nguồn để bắt đầu.')}
+                  </p>
+                </div>
+                <div className="wp-status">
+                  <button type="button" className="wp-chip" onClick={chooseWorkspace} title={workspace ? `${workspace.root} · ${t('Đổi')}` : t('Chọn thư mục')}>
+                    <FolderOpen size={13} />
+                    <span>{workspace ? t('{count} file', { count: files.length }) : t('Chọn thư mục')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`wp-chip ${connected ? 'ok' : 'warn'}`}
+                    onClick={() => (connected ? handleScanModels() : openInspectorTab('bridge'))}
+                    title={connected ? t('Bấm để quét lại model') : t('Bấm để kết nối extension')}
+                  >
+                    <span className="wp-dot" />
+                    <span>{connected ? `${effectiveModelDisplay}${modelState.thinkingCurrent ? ` · ${modelState.thinkingCurrent}` : ''}` : t('Gemini chưa kết nối')}</span>
+                  </button>
+                  <button type="button" className="wp-chip" disabled={!workspace} onClick={() => setCliMode(true)} title={t("Codex / Antigravity chạy thẳng trong thư mục dự án")}>
+                    <TerminalSquare size={13} />
+                    <span>{t("Mở phiên CLI")}</span>
+                  </button>
+                </div>
                 <div className="wp-prompts">
-                  <div className="wp-label">{t("Thử hỏi")}</div>
                   <button type="button" data-prompt={t("Hãy giải thích tổng quan dự án này làm gì, kiến trúc chính gồm các thành phần nào và luồng hoạt động ra sao.")} onClick={handleSuggested}>{t("Dự án này làm gì và được tổ chức ra sao?")}</button>
                   <button type="button" data-prompt={t("Hãy hướng dẫn tôi cách cài đặt môi trường và các lệnh chạy thử, kiểm thử dự án này từng bước.")} onClick={handleSuggested}>{t("Cài đặt, chạy và test dự án thế nào?")}</button>
                   <button type="button" data-prompt={t("Phân tích các lỗi tiềm ẩn, rủi ro bảo mật và các điểm chưa tối ưu trong project này kèm giải pháp khắc phục cụ thể.")} onClick={handleSuggested}>{t("Có lỗi tiềm ẩn hay chỗ nào cần sửa?")}</button>
                 </div>
 
-                {/* Recent Conversations */}
                 {recentSessions.length > 0 && (
-                  <div className="recent-sessions-block">
-                    <div className="recent-sessions-header">
-                      <div className="recent-sessions-title">
-                        <History size={14} />
-                        <span>{t("Tiếp tục trò chuyện gần đây")}</span>
-                      </div>
-                      <button className="view-all-history-btn" onClick={() => setHistoryDrawerOpen(true)}>
-                        {t('Xem tất cả ({count}) →', { count: sessions.length })}
+                  <section className="wp-recent" aria-label={t('Gần đây')}>
+                    <div className="wp-recent-head">
+                      <span>{t('Gần đây')}</span>
+                      <button type="button" className="wp-link" onClick={() => setHistoryDrawerOpen(true)}>{t('Xem tất cả ({count})', { count: sessions.length })}</button>
+                    </div>
+                    {recentSessions.map(sess => (
+                      <button type="button" key={sess.id} className="wp-recent-row" onClick={() => handleSelectSession(sess.id)} title={t("Bấm để mở lại cuộc trò chuyện này")}>
+                        <MessageSquare size={13} />
+                        <span className="wp-recent-title">{sess.title}</span>
+                        <span className="wp-recent-time">{formatRelativeTime(sess.updatedAt || sess.createdAt)}</span>
                       </button>
-                    </div>
-
-                    <div className="recent-sessions-cards">
-                      {recentSessions.map(sess => {
-                        const lastMsg = sess.messages[sess.messages.length - 1];
-                        const firstUser = sess.messages.find(m => m.role === 'user');
-                        const snippet = lastMsg ? lastMsg.text : firstUser ? firstUser.text : t("Chưa có tin nhắn");
-                        return (
-                          <div
-                            key={sess.id}
-                            className="recent-session-card"
-                            onClick={() => handleSelectSession(sess.id)}
-                            title={t("Bấm để mở lại cuộc trò chuyện này")}
-                          >
-                            <div className="recent-card-top">
-                              <div className="recent-card-icon">
-                                <MessageSquare size={13} />
-                              </div>
-                              <strong className="recent-card-title">{sess.title}</strong>
-                            </div>
-                            <p className="recent-card-snippet">
-                              {snippet.slice(0, 96)}{snippet.length > 96 ? '…' : ''}
-                            </p>
-                            <div className="recent-card-footer">
-                              <span className="recent-card-time">
-                                <Clock size={11} />
-                                {formatRelativeTime(sess.updatedAt || sess.createdAt)}
-                              </span>
-                              <span className="recent-card-count">{sess.messages.length} tin</span>
-                              {sess.workspaceName && (
-                                <span className="recent-card-ws" title={sess.workspaceRoot}>
-                                  <Folder size={11} /> {sess.workspaceName}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
+                    ))}
+                  </section>
                 )}
               </div>
             ) : (
@@ -2690,8 +2657,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   !workspace
                     ? t("Hãy mở một thư mục dự án ở góc trên bên trái để bắt đầu…")
                     : agentMode
-                    ? t('Giao mục tiêu cho Agent ({model}) — tự đọc code, lập kế hoạch, đề xuất Diff & chạy kiểm tra…', { model: effectiveModelDisplay })
-                    : t('Hỏi Gemini ({model}) về kiến trúc, lỗi, hoặc yêu cầu viết code cho dự án…', { model: effectiveModelDisplay })
+                    ? t('Giao việc cho Agent… (@ để ghim file)')
+                    : t('Hỏi bất cứ điều gì về dự án… (@ để ghim file)')
                 }
                 disabled={!workspace || busy}
                 value={question}
@@ -2833,28 +2800,46 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     onScan={handleScanModels}
                   />
                   {!agentMode && (
-                    <button
-                      type="button"
-                      className="toolbar-action subtle icon-only"
-                      onClick={openManual}
-                      title={t("Dán câu trả lời thủ công từ Gemini Web")}
-                      aria-label={t("Dán câu trả lời thủ công")}
-                    >
-                      <ClipboardCopy size={14} />
-                    </button>
-                  )}
-
-                  {!agentMode && (
-                    <button
-                      type="button"
-                      className="toolbar-action subtle icon-only"
-                      onClick={prepareDraft}
-                      disabled={!workspace || !question.trim() || busy}
-                      title={t("Soạn prompt kèm ngữ cảnh các file liên quan và copy vào clipboard")}
-                      aria-label={t("Soạn context")}
-                    >
-                      <WandSparkles size={14} />
-                    </button>
+                    <div className="chip-dropdown-wrapper">
+                      <button
+                        type="button"
+                        className="toolbar-action subtle icon-only"
+                        onClick={e => { e.stopPropagation(); setShowManualMenu(v => !v); }}
+                        title={t("Dùng Gemini Web thủ công (copy/paste)")}
+                        aria-label={t("Dùng Gemini Web thủ công (copy/paste)")}
+                        aria-expanded={showManualMenu}
+                      >
+                        <ClipboardCopy size={14} />
+                      </button>
+                      {showManualMenu && (
+                        <div className="chip-dropdown-menu composer-menu-up manual-menu" onClick={e => e.stopPropagation()}>
+                          <div className="dropdown-menu-header">{t("Thủ công (không cần extension)")}</div>
+                          <button
+                            type="button"
+                            className="dropdown-menu-item"
+                            disabled={!workspace || !question.trim() || busy}
+                            onClick={() => { setShowManualMenu(false); void prepareDraft(); }}
+                          >
+                            <WandSparkles size={14} />
+                            <div className="item-text">
+                              <strong>{t("Soạn context")}</strong>
+                              <small>{t("Soạn prompt kèm ngữ cảnh các file liên quan và copy vào clipboard")}</small>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            className="dropdown-menu-item"
+                            onClick={() => { setShowManualMenu(false); openManual(); }}
+                          >
+                            <ClipboardCopy size={14} />
+                            <div className="item-text">
+                              <strong>{t("Dán câu trả lời thủ công")}</strong>
+                              <small>{t("Dán câu trả lời thủ công từ Gemini Web")}</small>
+                            </div>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
 
                   {inFlightChatMsg && !agentMode && (
@@ -2913,12 +2898,6 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               </div>
             </div>
 
-            <div className="composer-note">
-              <span>{t('Enter gửi · Shift+Enter xuống dòng · @ ghim file')} · <button type="button" className="agent-link" onClick={() => setShortcutsOpen(true)}>{t('Phím tắt ({keys})', { keys: shortcutHint('shortcuts') })}</button></span>
-              <span className="composer-model-hint">
-                Model: <b>{effectiveModelDisplay}</b> {connected && modelState.current ? t("(đồng bộ Web)") : ''}
-              </span>
-            </div>
           </div>
           </>)}
         </main>

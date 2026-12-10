@@ -285,7 +285,7 @@ function createWindow() {
   const iconPath = path.join(__dirname, '../public/icon128.png');
   mainWindow = new BrowserWindow({
     width: 1480, height: 920, minWidth: 960, minHeight: 640,
-    backgroundColor: '#1f1e1d', title: 'Amee',
+    backgroundColor: '#141416', title: 'Amee',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     show: false,
     webPreferences: {

@@ -67,22 +67,22 @@ for (let n = 0; n < 256; n++) {
   CRC_TABLE[n] = c >>> 0;
 }
 
-// ---- Logo Amee: chữ "a" (vòng + thân) màu mực trên ô bo góc màu dừa cạn dịu, kèm một tia sáng nhỏ. ----
-// Toạ độ trong khung 128×128 — phải khớp SVG bên dưới.
-const TILE = [165, 163, 242];      // #A5A3F2
-const INK = [26, 24, 56];          // #1A1838
+// ---- Logo Amee (bộ nhận diện 2026-12-10): chữ "a" hình học (bát tròn liền thân) + tia sáng, trắng trên ô Iris. ----
+// Toạ độ trong khung 128×128 — phải khớp SVG bên dưới và src/components/AmeeLogo.tsx.
+const TILE = [115, 102, 240];      // #7366F0
+const INK = [255, 255, 255];       // #FFFFFF
 function insideLogo(px, py) {
-  // ô nền: hình chữ nhật bo góc 8..120, bán kính 30
-  const qx = Math.abs(px - 64) - (56 - 30), qy = Math.abs(py - 64) - (56 - 30);
-  const tileD = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 30;
+  // ô nền: hình chữ nhật bo góc 6..122, bán kính 32
+  const qx = Math.abs(px - 64) - (58 - 32), qy = Math.abs(py - 64) - (58 - 32);
+  const tileD = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 32;
   if (tileD > 0) return 0;
-  // vòng chữ a: tâm (56,72), bán kính giữa 19, nét 12
-  const ring = Math.abs(Math.hypot(px - 56, py - 72) - 19) <= 6;
-  // thân: đoạn (81,47)-(81,97), bán kính 6 (đầu tròn)
-  const cy = Math.min(97, Math.max(47, py));
-  const stem = Math.hypot(px - 81, py - cy) <= 6;
-  // tia sáng 4 cánh: sqrt|x|+sqrt|y| <= 1 quanh (100,32), bán kính 10
-  const sx = Math.abs(px - 100) / 10, sy = Math.abs(py - 32) / 10;
+  // bát chữ a: tâm (56,72), bán kính giữa 20, nét 15
+  const ring = Math.abs(Math.hypot(px - 56, py - 72) - 20) <= 7.5;
+  // thân: đoạn (76,52)-(76,92), bán kính 7.5 (đầu tròn) — mép phải trùng mép ngoài của bát
+  const cy = Math.min(92, Math.max(52, py));
+  const stem = Math.hypot(px - 76, py - cy) <= 7.5;
+  // tia sáng 4 cánh: sqrt|x|+sqrt|y| <= 1 quanh (98,32), bán kính 12
+  const sx = Math.abs(px - 98) / 12, sy = Math.abs(py - 32) / 12;
   const spark = sx <= 1 && sy <= 1 && Math.sqrt(sx) + Math.sqrt(sy) <= 1;
   return ring || stem || spark ? 2 : 1;
 }
@@ -157,10 +157,10 @@ fs.writeFileSync(path.join(buildDir, 'icon.ico'), icoBuffer);
 fs.writeFileSync(path.join(publicDir, 'icon.ico'), icoBuffer);
 
 const svgContent = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="100%" height="100%">
-  <rect x="8" y="8" width="112" height="112" rx="30" fill="#A5A3F2"/>
-  <circle cx="56" cy="72" r="19" fill="none" stroke="#1A1838" stroke-width="12"/>
-  <line x1="81" y1="47" x2="81" y2="97" stroke="#1A1838" stroke-width="12" stroke-linecap="round"/>
-  <path d="M100 22 Q100 32 110 32 Q100 32 100 42 Q100 32 90 32 Q100 32 100 22 Z" fill="#1A1838"/>
+  <rect x="6" y="6" width="116" height="116" rx="32" fill="#7366F0"/>
+  <circle cx="56" cy="72" r="20" fill="none" stroke="#FFFFFF" stroke-width="15"/>
+  <line x1="76" y1="52" x2="76" y2="92" stroke="#FFFFFF" stroke-width="15" stroke-linecap="round"/>
+  <path d="M98 20 Q98 32 110 32 Q98 32 98 44 Q98 32 86 32 Q98 32 98 20 Z" fill="#FFFFFF"/>
 </svg>`;
 
 fs.writeFileSync(path.join(extIconDir, 'icon.svg'), svgContent, 'utf8');
