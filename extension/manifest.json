@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Amee Bridge",
   "description": "Cầu nối dự án mã nguồn an toàn giữa Amee và Gemini Web (Tương thích hoàn hảo cả Google Chrome và Microsoft Edge).",
-  "version": "0.13.11",
+  "version": "0.13.12",
   "permissions": [
     "storage"
   ],

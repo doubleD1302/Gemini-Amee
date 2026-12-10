@@ -2592,7 +2592,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                             <button className="primary-button compact" onClick={() => copyPrepared(msg.preparedPrompt)}>
                               <Copy size={13} /> {t("1. Copy lại prompt")}
                             </button>
-                            <button className="ghost-button compact" onClick={() => openGemini('default')}>
+                            <button className="outline-button compact" onClick={() => openGemini('default')}>
                               <ExternalLink size={13} /> {t("2. Mở Gemini Web ↗")}
                             </button>
                             <button className="primary-button compact highlight" onClick={openManual}>

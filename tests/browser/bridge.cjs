@@ -139,6 +139,52 @@ test('existing textarea, rich-text and attachment drafts survive new chat, navig
   await expect(page.locator('uploader-file-preview')).toHaveCount(1);
 });
 
+test('a deferred Quill paste inserts a multiline prompt once and preserves user edits while pending', { timeout: 30000 }, async t => {
+  const { page, bridge, conversation } = await openFixture(t);
+  await page.evaluate(() => {
+    const editor = document.createElement('div');
+    editor.contentEditable = 'true';
+    editor.innerHTML = '<p><br></p>';
+    document.querySelector('textarea').replaceWith(editor);
+    editor.addEventListener('paste', event => {
+      event.preventDefault();
+      editor.dataset.pasting = 'true';
+      if (editor.dataset.pause) return;
+      const lines = event.clipboardData.getData('text/plain').split('\n');
+      setTimeout(() => {
+        if (!editor.textContent) editor.replaceChildren();
+        for (const line of lines) {
+          const p = document.createElement('p');
+          p.append(line || document.createElement('br'));
+          editor.append(p);
+        }
+      }, 100);
+    });
+    document.querySelector('button').onclick = () => {
+      const query = document.createElement('user-query');
+      query.textContent = [...editor.children].map(p => p.textContent).join('\n');
+      const response = document.createElement('model-response');
+      response.textContent = 'OK';
+      document.querySelector('main').append(query, response);
+      editor.replaceChildren();
+      delete editor.dataset.pasting;
+    };
+  });
+  const prompt = 'Hỏi Gemini\n\n  giữ thụt dòng';
+  const start = () => bridge.enqueue('deferred paste', prompt, [], { expectConversation: conversation });
+  const job = start();
+  await expect.poll(() => bridge.getJob(job.id).status, { timeout: 12000 }).toBe('final');
+  assert.deepEqual(await page.locator('user-query').allTextContents(), [prompt]);
+  const editor = page.locator('[contenteditable="true"]');
+  await editor.evaluate(el => { el.dataset.pause = 'true'; });
+  const interrupted = start();
+  await expect(editor).toHaveAttribute('data-pasting', 'true');
+  await editor.pressSequentially('my draft');
+  await expect.poll(() => bridge.getJob(interrupted.id).code).toBe('draft_present');
+  await expect(editor).toHaveText('my draft');
+  await expect(page.locator('user-query')).toHaveCount(1);
+});
+
 test('a user edit during the wait for Send is not submitted', { timeout: 20000 }, async t => {
   const { page, bridge, conversation } = await openFixture(t);
   await page.locator('button[aria-label="Send message"]').evaluate(el => { el.disabled = true; });

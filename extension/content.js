@@ -732,7 +732,7 @@
     return blocks.join('') || '<p><br></p>';
   }
 
-  function insertPrompt(text) {
+  async function insertPrompt(text) {
     const composer = getComposer();
     if (!composer) throw new Error('Không tìm thấy ô nhập Gemini. Hãy mở chat mới trên tab gemini.google.com hoặc dùng copy/paste thủ công.');
     composer.focus();
@@ -760,6 +760,7 @@
     } catch (_) {}
 
     let injected = false;
+    let pasteHandled = false;
 
     // Method 1: Synthetic ClipboardEvent text/plain paste (Quill preserves exact newlines, blank lines & indentation)
     try {
@@ -770,11 +771,32 @@
         cancelable: true,
         clipboardData: dt
       });
-      composer.dispatchEvent(pasteEvt);
+      pasteHandled = !composer.dispatchEvent(pasteEvt);
       if (composer.textContent && composer.textContent.trim().length > 0) {
         injected = true;
       }
     } catch (_) {}
+
+    // Quill cancels the paste event and can render its paragraphs on a later turn.
+    // A second insertion here would append the same prompt to the pending paste.
+    if (pasteHandled) {
+      let userEdited = false;
+      const onEdit = event => { if (event.isTrusted) userEdited = true; };
+      composer.addEventListener('beforeinput', onEdit);
+      composer.addEventListener('input', onEdit);
+      try {
+        const deadline = Date.now() + 6000;
+        while (!composer.textContent.trim() && !userEdited && composer.isConnected && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+        if (userEdited || getComposer() !== composer) throw toolError(DRAFT_MESSAGE, 'draft_present');
+        if (!composer.textContent.trim()) throw toolError('Gemini chưa điền xong prompt. Hãy kiểm tra ô nhập trước khi thử lại.', 'paste_timeout');
+        return composer;
+      } finally {
+        composer.removeEventListener('beforeinput', onEdit);
+        composer.removeEventListener('input', onEdit);
+      }
+    }
 
     // Method 2: document.execCommand('insertHTML') fallback with preserved indentation & blank lines
     if (!injected || !composer.textContent.trim()) {
@@ -971,7 +993,7 @@
       lastText = '';
       lastTextChangedAt = Date.now();
       active.started = Date.now();
-      const composer = insertPrompt(job.prompt);
+      const composer = await insertPrompt(job.prompt);
       const inserted = composerText(composer);
       const hasImages = Array.isArray(job.attachments) && job.attachments.length > 0;
       if (hasImages) {
