@@ -98,6 +98,7 @@ contextBridge.exposeInMainWorld('studio', {
   // Tệp Gemini tạo ra (chỉ theo id; byte đọc qua read để tạo blob URL trong giao diện).
   received: {
     read: id => invoke('received:read', id),
+    info: id => invoke('received:info', id),
     open: id => invoke('received:open', id),
     reveal: id => invoke('received:reveal', id),
     save: id => invoke('received:save', id)

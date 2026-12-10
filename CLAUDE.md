@@ -31,8 +31,9 @@ Giao diện mặc định bằng **tiếng Việt**, có thể đổi phần gia
     - Cần token; job phải còn sống, không bị huỷ, chốt chưa quá 5 phút.
     - ≤8 tệp/job, ≤64MB/tệp.
     - Gửi TRƯỚC khi báo final; tệp lỗi đếm vào `fileErrors`.
-  - **Lưu trữ** (`desktop/received.cjs`, `ReceivedStore`):
-    - Lưu `userData/received/<id 16 hex>/<tên sạch>`, NGOÀI dự án, ghi nguyên tử.
+  - **Lưu trữ** (`desktop/received.cjs`, `ReceivedStore`; quyết định của người dùng 2026-12-11):
+    - Nhận về ⇒ thư mục TẠM `userData/media-temp/<id 16 hex>/<tên sạch>`, tự xoá khi quá 24 giờ (`purge` lúc mở app + mỗi giờ; quá hạn mà chưa dọn thì `get` đã trả null). Chỉ khi người dùng Lưu xong (`received:save`, sau hộp thoại, không tính khi huỷ) mới `keep` ⇒ chuyển sang `userData/received/<id>/`, không bao giờ tự xoá. Tệp cũ sẵn trong `received/` coi là đã lưu. Cả hai NGOÀI dự án, ghi nguyên tử; `purge` không đi theo symlink/junction.
+    - `received:info` trả `{kept, expiresAt}` (không có đường dẫn) hoặc null khi đã tự xoá; UI hiện "Đã lưu", dòng "Tệp tạm, tự xoá sau …", và "Đã tự xoá (quá 24 giờ, chưa lưu)".
     - Loại tệp xác định bằng magic bytes: png/jpg/gif/webp, mp4/mov/m4a/webm/mp3/wav/ogg/flac, pdf, docx/xlsx/pptx/zip; txt/md/csv/json chỉ khi là UTF-8 không có NUL. Loại khác ⇒ 415.
     - `cleanName` bỏ đường dẫn và tên dành riêng của Windows, ép đuôi thật.
     - `job.files` chỉ chứa metadata `{id,name,mime,size,kind}`: không byte, không đường dẫn.

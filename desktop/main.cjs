@@ -393,8 +393,11 @@ app.whenReady().then(async () => {
     notifyStatus();
   });
   // Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu): kiểm tra loại bằng magic bytes, lưu ngoài dự án; giao diện chỉ thấy metadata.
-  received = new ReceivedStore(path.join(userData, 'received'));
+  // Nhận về vào thư mục tạm media-temp (tự xoá sau 24 giờ); chỉ tệp người dùng bấm Lưu mới chuyển sang received và được giữ.
+  received = new ReceivedStore(path.join(userData, 'received'), { tempDir: path.join(userData, 'media-temp') });
   bridge.onReceiveFile = ({ name, data }) => received.save({ name, data });
+  try { received.purge(); } catch { /* thử lại ở lượt dọn sau */ }
+  setInterval(() => { try { received.purge(); } catch { /* thử lại lần sau */ } }, 60 * 60 * 1000).unref();
   bridge.on('ui', ev => send('studio:ui', ev));
   await bridge.start();
   state.fallbackPort = bridge.portFallback ? bridge.port : undefined;
@@ -671,8 +674,10 @@ app.whenReady().then(async () => {
   ipcMain.handle('received:read', (_event, id) => {
     const r = received && received.read(String(id || ''));
     if (!r) throw new Error('Không tìm thấy tệp (có thể đã bị xoá).');
-    return { id: r.id, name: r.name, mime: r.mime, kind: r.kind, size: r.size, data: new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength) };
+    return { id: r.id, name: r.name, mime: r.mime, kind: r.kind, size: r.size, kept: r.kept, expiresAt: r.expiresAt, data: new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength) };
   });
+  // null = tệp tạm đã tự xoá (quá 24 giờ) hoặc không còn.
+  ipcMain.handle('received:info', (_event, id) => (received ? received.info(String(id || '')) : null));
   ipcMain.handle('received:open', async (_event, id) => { const err = await shell.openPath(receivedOrThrow(id).path); if (err) throw new Error(err); return true; });
   ipcMain.handle('received:reveal', (_event, id) => { shell.showItemInFolder(receivedOrThrow(id).path); return true; });
   ipcMain.handle('received:save', async (_event, id) => {
@@ -680,6 +685,8 @@ app.whenReady().then(async () => {
     const res = await dialog.showSaveDialog(mainWindow, { title: 'Lưu tệp từ Gemini', defaultPath: path.join(app.getPath('downloads'), meta.name) });
     if (res.canceled || !res.filePath) return null;
     fs.copyFileSync(meta.path, res.filePath);
+    // Đã Lưu ⇒ giữ cả bản trong Amee (không tự xoá) để tin nhắn vẫn hiển thị được tệp này.
+    try { received.keep(meta.id); } catch { /* bản người dùng chọn đã chép xong */ }
     return res.filePath;
   });
   // Mở bộ chọn Drive/Photos/Sổ ghi chú/Nhập mã trong tab Gemini (người dùng chọn tệp ở đó).

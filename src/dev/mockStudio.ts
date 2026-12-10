@@ -128,12 +128,18 @@ type MockFile = { id: string; name: string; mime: string; size: number; kind: 'i
 type MockJob = { id: string; question: string; included: string[]; status: string; answer?: string; files?: MockFile[]; tool?: string; thoughts?: string[]; thinkingMs?: number; suggestions?: { title: string; items: string[] } };
 // Ảnh giả (SVG) cho công cụ "Tạo hình ảnh" — chỉ để xem trình xem ảnh/lưới trong trình duyệt.
 const mockSvg = (hue: number, label: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},55%,62%)"/><stop offset="1" stop-color="hsl(${hue + 40},45%,30%)"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#g)"/><circle cx="512" cy="470" r="210" fill="rgba(255,255,255,.18)"/><text x="512" y="860" font-family="Segoe UI, sans-serif" font-size="64" fill="#fff" text-anchor="middle">${label}</text></svg>`;
-const mockBlobs: Record<string, { mime: string; data: string }> = {};
-function mockFile(kind: MockFile['kind'], name: string, mime: string, data: string): MockFile {
+// expiresAt giống ReceivedStore: tệp tạm tự xoá sau 24 giờ; kept = đã bấm Lưu; expired = đã tự xoá (xem trạng thái "Đã tự xoá").
+const mockBlobs: Record<string, { mime: string; data: string; name: string; kind: MockFile['kind']; expiresAt: number; kept: boolean; expired?: boolean }> = {};
+function mockFile(kind: MockFile['kind'], name: string, mime: string, data: string, opts: { expired?: boolean } = {}): MockFile {
   const id = Math.random().toString(16).slice(2, 10).padEnd(16, '0');
-  mockBlobs[id] = { mime, data };
+  mockBlobs[id] = { mime, data, name, kind, expiresAt: Date.now() + 24 * 3600 * 1000, kept: false, expired: opts.expired };
   return { id, name, mime, size: data.length, kind };
 }
+const mockInfo = (id: string) => {
+  const b = mockBlobs[id];
+  if (!b || b.expired) return null;
+  return { id, name: b.name, mime: b.mime, kind: b.kind, size: b.data.length, kept: b.kept, expiresAt: b.kept ? null : b.expiresAt };
+};
 const jobListeners = new Set<(job: MockJob) => void>();
 let mockJobSeq = 0;
 const MOCK_ANSWER = '## Kiến trúc (dữ liệu giả)\n\nĐây là **câu trả lời giả lập** từ `mockStudio.ts` để xem giao diện.\n\n- `src/App.tsx` – giao diện chính\n- `src/auth/login.ts` – đăng nhập\n\n```ts\nexport async function loginUser(name: string) {\n  return createSession(name);\n}\n```\n';
@@ -150,7 +156,7 @@ function simulateJob(job: MockJob) {
     i = Math.min(MOCK_ANSWER.length, i + 40);
     if (i >= MOCK_ANSWER.length) {
       clearInterval(timer);
-      if (job.tool === 'image') emit({ status: 'final', answer: 'Đây là 2 phương án hình ảnh (dữ liệu giả).', files: [mockFile('image', 'gemini-image.svg', 'image/svg+xml', mockSvg(250, 'Amee · phương án 1')), mockFile('image', 'gemini-image-2.svg', 'image/svg+xml', mockSvg(20, 'Amee · phương án 2'))] });
+      if (job.tool === 'image') emit({ status: 'final', answer: 'Đây là 2 phương án hình ảnh (dữ liệu giả).', files: [mockFile('image', 'gemini-image.svg', 'image/svg+xml', mockSvg(250, 'Amee · phương án 1')), mockFile('image', 'gemini-image-2.svg', 'image/svg+xml', mockSvg(20, 'Amee · phương án 2')), mockFile('image', 'gemini-image-cu.svg', 'image/svg+xml', mockSvg(140, 'Amee · cũ'), { expired: true })] });
       else if (job.tool === 'canvas') emit({ status: 'final', answer: 'Đã tạo tài liệu (dữ liệu giả).', files: [mockFile('file', 'Bao-cao-du-an.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'PK')], });
       else emit({ status: 'final', answer: MOCK_ANSWER, thinkingMs: 3600, suggestions: { title: 'Bạn có thể làm tiếp theo một trong các hướng sau:', items: ['Viết test cho loginUser', 'Thêm kiểm tra mật khẩu rỗng', 'Giải thích luồng tạo session'] } });
     }
@@ -289,8 +295,10 @@ const handlers: Record<string, unknown> = {
   },
   onJob: (fn: (job: MockJob) => void) => { jobListeners.add(fn); return () => jobListeners.delete(fn); },
   received: {
-    read: async (id: string) => { const b = mockBlobs[id]; if (!b) throw new Error('Không tìm thấy tệp (giả).'); const data = new TextEncoder().encode(b.data); return { id, name: id, mime: b.mime, kind: 'image', size: data.length, data }; },
-    open: async () => true, reveal: async () => true, save: async () => 'C:/Users/demo/Downloads/gemini-image.svg'
+    read: async (id: string) => { const b = mockBlobs[id]; if (!b || b.expired) throw new Error('Không tìm thấy tệp (giả).'); const data = new TextEncoder().encode(b.data); return { id, name: b.name, mime: b.mime, kind: b.kind, size: data.length, kept: b.kept, expiresAt: b.kept ? null : b.expiresAt, data }; },
+    info: async (id: string) => mockInfo(id),
+    open: async () => true, reveal: async () => true,
+    save: async (id: string) => { const b = mockBlobs[id]; if (!b || b.expired) throw new Error('Không tìm thấy tệp (giả).'); b.kept = true; return 'C:/Users/demo/Downloads/' + b.name; }
   },
   uploadSource: async () => ({ ok: true, id: 'ua_1' }),
   // Trợ lý gợi ý cục bộ giả (dáng giống desktop/local-assistant.cjs).

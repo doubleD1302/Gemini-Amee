@@ -184,6 +184,61 @@ test('ReceivedStore saves outside any project, validates ids and refuses unknown
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('ReceivedStore: received files are temporary, purged after 24h, and only Saved ones are kept', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-recv-'));
+  try {
+    let clock = Date.now();
+    const H = 3600 * 1000;
+    const keptDir = path.join(dir, 'received'), tempDir = path.join(dir, 'media-temp');
+    const store = new ReceivedStore(keptDir, { tempDir, now: () => clock });
+    const a = store.save({ name: 'a.png', data: PNG });
+    const b = store.save({ name: 'b.png', data: PNG });
+    // Nhận về ⇒ thư mục tạm, có hạn 24 giờ.
+    assert.ok(store.get(a.id).path.startsWith(tempDir));
+    assert.equal(fs.existsSync(path.join(keptDir, a.id)), false);
+    const ia = store.info(a.id);
+    assert.equal(ia.kept, false);
+    assert.ok(Math.abs(ia.expiresAt - (clock + 24 * H)) < 5000);
+    assert.equal('path' in ia, false, 'info không lộ đường dẫn');
+    // Lưu ⇒ chuyển sang thư mục giữ lâu dài, không còn hạn.
+    const kept = store.keep(a.id);
+    assert.equal(kept.kept, true);
+    assert.equal(kept.expiresAt, null);
+    assert.ok(kept.path.startsWith(keptDir));
+    assert.equal(fs.existsSync(path.join(tempDir, a.id)), false);
+    assert.deepEqual(store.read(a.id).data, PNG);
+    assert.equal(store.keep(a.id).kept, true, 'Lưu lần nữa vẫn ổn');
+    // Chưa tới 24 giờ: dọn không xoá gì.
+    clock += 23 * H;
+    assert.equal(store.purge(), 0);
+    assert.ok(store.get(b.id));
+    // Quá 24 giờ: tệp tạm coi như đã xoá ngay cả trước lượt dọn, rồi bị dọn khỏi đĩa; tệp đã Lưu còn nguyên.
+    clock += 2 * H;
+    assert.equal(store.get(b.id), null);
+    assert.equal(store.info(b.id), null);
+    assert.equal(store.keep(b.id), null, 'không giữ được tệp đã hết hạn');
+    assert.equal(store.purge(), 1);
+    assert.equal(fs.existsSync(path.join(tempDir, b.id)), false);
+    assert.deepEqual(store.read(a.id).data, PNG);
+    clock += 1000 * H;
+    store.purge();
+    assert.ok(store.get(a.id), 'tệp đã Lưu không bao giờ tự xoá');
+    // Tệp nhận về trước khi có thư mục tạm (nằm thẳng trong received) được coi là đã lưu.
+    const legacyId = '0123456789abcdef';
+    fs.mkdirSync(path.join(keptDir, legacyId));
+    fs.writeFileSync(path.join(keptDir, legacyId, 'old.png'), PNG);
+    assert.equal(store.info(legacyId).kept, true);
+    // Dọn không đi theo liên kết ra ngoài thư mục tạm.
+    const outside = path.join(dir, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'keep.png'), PNG);
+    try { fs.symlinkSync(outside, path.join(tempDir, 'fedcba9876543210'), 'junction'); } catch { /* không tạo được liên kết: bỏ phần này */ }
+    store.purge();
+    assert.ok(fs.existsSync(path.join(outside, 'keep.png')), 'không xoá dữ liệu ngoài thư mục tạm');
+    assert.equal(store.get('fedcba9876543210'), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // ---------- Bridge: tool/personal, /v1/file, /v1/ui ----------
 async function harness(opts) {
   const bridge = new Bridge(opts); await bridge.start();
@@ -296,13 +351,18 @@ test('ui action (open Drive picker): needs a connection, delivered once via /v1/
 // ---------- main + preload + UI ----------
 test('main/preload wire received:* and gemini:upload-source; media tools send only the description', () => {
   const main = read('desktop/main.cjs');
-  for (const ch of ['received:read', 'received:open', 'received:reveal', 'received:save', 'gemini:upload-source']) {
+  for (const ch of ['received:read', 'received:info', 'received:open', 'received:reveal', 'received:save', 'gemini:upload-source']) {
     assert.ok(main.includes(`'${ch}'`), `main thiếu ${ch}`);
   }
-  assert.match(main, /new ReceivedStore\(path\.join\(userData,\s*'received'\)\)/, 'tệp nhận về nằm trong userData');
+  // Cả thư mục giữ lâu dài lẫn thư mục tạm đều nằm trong userData (ngoài dự án).
+  assert.match(main, /new ReceivedStore\(path\.join\(userData,\s*'received'\),\s*\{\s*tempDir:\s*path\.join\(userData,\s*'media-temp'\)\s*\}\)/, 'tệp nhận về nằm trong userData');
+  assert.match(main, /received\.purge\(\)[\s\S]{0,200}setInterval\(\(\) => \{ try \{ received\.purge\(\);/, 'dọn tệp tạm lúc mở app và định kỳ');
+  const save = main.slice(main.indexOf("ipcMain.handle('received:save'"), main.indexOf("ipcMain.handle('gemini:upload-source'"));
+  assert.ok(save.indexOf('copyFileSync') > 0 && save.indexOf('received.keep(meta.id)') > save.indexOf('copyFileSync'), 'chỉ giữ tệp khi người dùng đã Lưu xong');
+  assert.ok(save.indexOf('if (res.canceled') < save.indexOf('received.keep'), 'huỷ hộp thoại Lưu thì không giữ');
   assert.match(main, /isMediaTool\(opts\)\s*\n?\s*\?\s*\{\s*prompt:\s*String\(question\)/);
   const preload = read('desktop/preload.cjs');
-  for (const ch of ['received:read', 'received:open', 'received:reveal', 'received:save', 'gemini:upload-source', 'studio:ui']) assert.ok(preload.includes(`'${ch}'`), `preload thiếu ${ch}`);
+  for (const ch of ['received:read', 'received:info', 'received:open', 'received:reveal', 'received:save', 'gemini:upload-source', 'studio:ui']) assert.ok(preload.includes(`'${ch}'`), `preload thiếu ${ch}`);
   const app = read('src/App.tsx');
   assert.match(app, /<ReceivedFiles files=\{msg\.files\}/);
   assert.match(app, /<GeminiToolsMenu/);

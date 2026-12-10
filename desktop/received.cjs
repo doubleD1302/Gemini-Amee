@@ -2,7 +2,8 @@
 /**
  * Tệp Gemini tạo ra (ảnh/video/nhạc/tài liệu) mà extension gửi về qua bridge /v1/file.
  * - Loại tệp nhận diện bằng MAGIC BYTES (không tin tên/đuôi do trang web đặt); loại lạ bị từ chối.
- * - Lưu ở userData/received/<id>/<tên> (NGOÀI dự án; bất biến 5), ghi nguyên tử. id = 16 ký tự hex ngẫu nhiên.
+ * - Nhận về ⇒ userData/media-temp/<id>/<tên> (tạm, tự xoá sau 24 giờ); người dùng bấm Lưu ⇒ chuyển sang userData/received/<id>/
+ *   và giữ lâu dài. Cả hai NGOÀI dự án (bất biến 5), ghi nguyên tử. id = 16 ký tự hex ngẫu nhiên.
  * - Giao diện chỉ nhận metadata { id, name, mime, size, kind }; byte chỉ đọc qua IPC received:read theo id đã kiểm tra.
  */
 const fs = require('node:fs');
@@ -72,13 +73,24 @@ function cleanName(raw, ext) {
   return `${base}.${ext}`;
 }
 
+const TEMP_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Hai thư mục, cả hai NGOÀI dự án:
+ * - tempDir (userData/media-temp): mọi tệp vừa nhận về để HIỂN THỊ. Tự xoá khi quá ttlMs (24 giờ) kể từ lúc nhận (`purge`).
+ * - dir (userData/received): tệp người dùng đã bấm Lưu (`keep` chuyển thư mục sang đây). Không bao giờ tự xoá.
+ *   Tệp nhận về trước khi có thư mục tạm vẫn nằm ở đây nên được giữ như trước.
+ */
 class ReceivedStore {
   constructor(dir, opts = {}) {
     this.dir = path.resolve(dir);
+    this.tempDir = path.resolve(opts.tempDir || `${this.dir}-temp`);
     this.maxBytes = opts.maxBytes || MAX_FILE_BYTES;
+    this.ttlMs = opts.ttlMs || TEMP_TTL_MS;
+    this.now = typeof opts.now === 'function' ? opts.now : Date.now;
   }
 
-  /** Lưu tệp đã kiểm tra. Ném lỗi (err.status 413/415) khi quá lớn hoặc loại không hỗ trợ. */
+  /** Lưu tệp đã kiểm tra vào thư mục TẠM. Ném lỗi (err.status 413/415) khi quá lớn hoặc loại không hỗ trợ. */
   save({ name, data }) {
     if (!Buffer.isBuffer(data) || !data.length) throw Object.assign(new Error('Tệp rỗng.'), { status: 400 });
     if (data.length > this.maxBytes) throw Object.assign(new Error('Tệp quá lớn.'), { status: 413 });
@@ -86,19 +98,20 @@ class ReceivedStore {
     if (!type) throw Object.assign(new Error('Loại tệp không được hỗ trợ.'), { status: 415 });
     const id = crypto.randomBytes(8).toString('hex');
     const fileName = cleanName(name, type.ext);
-    const folder = path.join(this.dir, id);
+    const folder = path.join(this.tempDir, id);
     fs.mkdirSync(folder, { recursive: true });
     const target = path.join(folder, fileName);
     const tmp = path.join(folder, `.tmp-${process.pid}-${Date.now()}`);
     fs.writeFileSync(tmp, data);
     fs.renameSync(tmp, target);
+    const at = this.now();
+    try { fs.utimesSync(target, at / 1000, at / 1000); } catch { /* mtime của hệ thống vẫn dùng được */ }
     return { id, name: fileName, mime: type.mime, size: data.length, kind: type.kind };
   }
 
-  /** Đường dẫn + metadata theo id (null nếu id sai định dạng/không có/không nằm trong thư mục received). */
-  get(id) {
-    if (typeof id !== 'string' || !ID_RE.test(id)) return null;
-    const folder = path.join(this.dir, id);
+  /** Tệp trong một thư mục gốc theo id; kiểm tra realpath nằm trong gốc, không theo symlink. */
+  _find(root, id) {
+    const folder = path.join(root, id);
     let entries;
     try { entries = fs.readdirSync(folder, { withFileTypes: true }); } catch { return null; }
     const file = entries.find(e => e.isFile() && !e.name.startsWith('.tmp-'));
@@ -106,21 +119,84 @@ class ReceivedStore {
     const full = path.join(folder, file.name);
     try {
       const real = fs.realpathSync(full);
-      const root = fs.realpathSync(this.dir);
-      if (path.relative(root, real).startsWith('..') || path.isAbsolute(path.relative(root, real))) return null;
+      const rel = path.relative(fs.realpathSync(root), real);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
       const st = fs.lstatSync(full);
       if (!st.isFile()) return null;
       const t = info(extOf(file.name));
       if (!t) return null;
-      return { id, name: file.name, mime: t.mime, kind: t.kind, size: st.size, path: real };
+      return { name: file.name, mime: t.mime, kind: t.kind, size: st.size, path: real, mtimeMs: st.mtimeMs };
     } catch { return null; }
+  }
+
+  /**
+   * Đường dẫn + metadata theo id (null nếu id sai định dạng/không có/đã hết hạn).
+   * kept = đã Lưu (không tự xoá); expiresAt = thời điểm tự xoá của tệp tạm (null khi kept).
+   */
+  get(id) {
+    if (typeof id !== 'string' || !ID_RE.test(id)) return null;
+    const kept = this._find(this.dir, id);
+    if (kept) return { id, name: kept.name, mime: kept.mime, kind: kept.kind, size: kept.size, path: kept.path, kept: true, expiresAt: null };
+    const temp = this._find(this.tempDir, id);
+    if (!temp) return null;
+    const expiresAt = temp.mtimeMs + this.ttlMs;
+    if (expiresAt <= this.now()) return null;   // quá hạn nhưng chưa tới lượt dọn: coi như đã xoá
+    return { id, name: temp.name, mime: temp.mime, kind: temp.kind, size: temp.size, path: temp.path, kept: false, expiresAt };
+  }
+
+  /** Metadata cho giao diện (không có đường dẫn). */
+  info(id) {
+    const m = this.get(id);
+    return m ? { id: m.id, name: m.name, mime: m.mime, kind: m.kind, size: m.size, kept: m.kept, expiresAt: m.expiresAt } : null;
   }
 
   read(id) {
     const meta = this.get(id);
     if (!meta) return null;
-    return { id: meta.id, name: meta.name, mime: meta.mime, kind: meta.kind, size: meta.size, data: fs.readFileSync(meta.path) };
+    return { id: meta.id, name: meta.name, mime: meta.mime, kind: meta.kind, size: meta.size, kept: meta.kept, expiresAt: meta.expiresAt, data: fs.readFileSync(meta.path) };
+  }
+
+  /** Người dùng đã Lưu: chuyển tệp tạm sang thư mục giữ lâu dài. Trả metadata mới, null nếu không còn. */
+  keep(id) {
+    const meta = this.get(id);
+    if (!meta) return null;
+    if (meta.kept) return meta;
+    const from = path.join(this.tempDir, id);
+    const to = path.join(this.dir, id);
+    fs.mkdirSync(this.dir, { recursive: true });
+    try { fs.renameSync(from, to); }
+    catch {
+      // Khác ổ đĩa/thư mục đang bị khoá: chép rồi mới xoá bản tạm.
+      fs.mkdirSync(to, { recursive: true });
+      fs.copyFileSync(meta.path, path.join(to, meta.name));
+      try { fs.rmSync(from, { recursive: true, force: true }); } catch { /* lần dọn sau sẽ xoá */ }
+    }
+    return this.get(id);
+  }
+
+  /** Xoá tệp tạm quá hạn (và thư mục dở/lạ trong thư mục tạm). Không đụng tới thư mục đã Lưu. Trả số mục đã xoá. */
+  purge() {
+    let entries;
+    try { entries = fs.readdirSync(this.tempDir, { withFileTypes: true }); } catch { return 0; }
+    const now = this.now();
+    let removed = 0;
+    for (const e of entries) {
+      const full = path.join(this.tempDir, e.name);
+      try {
+        if (e.isSymbolicLink()) { fs.unlinkSync(full); removed++; continue; }   // không bao giờ đi theo liên kết
+        let newest = fs.lstatSync(full).mtimeMs;
+        if (e.isDirectory() && ID_RE.test(e.name)) {
+          for (const f of fs.readdirSync(full, { withFileTypes: true })) {
+            if (f.isFile() && !f.name.startsWith('.tmp-')) newest = fs.lstatSync(path.join(full, f.name)).mtimeMs;
+          }
+        }
+        if (now - newest < this.ttlMs) continue;
+        fs.rmSync(full, { recursive: true, force: true });
+        removed++;
+      } catch { /* tệp đang mở (Windows): thử lại lần sau */ }
+    }
+    return removed;
   }
 }
 
-module.exports = { ReceivedStore, sniff, cleanName, MAX_FILE_BYTES };
+module.exports = { ReceivedStore, sniff, cleanName, MAX_FILE_BYTES, TEMP_TTL_MS };

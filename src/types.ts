@@ -48,8 +48,12 @@ export interface Suggestions { title:string; items:string[]; }
 /** Công cụ của menu "+" trên Gemini Web (khớp TOOL_IDS ở desktop/bridge.cjs). */
 export type GeminiTool = 'search'|'image'|'video'|'music'|'canvas'|'deep_research'|'guided';
 export type UploadSource = 'drive'|'photos'|'notebook'|'code';
+/** Trạng thái lưu trữ: tệp tạm tự xoá lúc expiresAt (24 giờ sau khi nhận); kept = người dùng đã Lưu, không tự xoá. */
+export interface ReceivedInfo { id:string; name:string; mime:string; kind:ReceivedFile['kind']; size:number; kept:boolean; expiresAt:number|null; }
 export interface ReceivedApi {
-  read(id:string):Promise<{id:string;name:string;mime:string;kind:ReceivedFile['kind'];size:number;data:Uint8Array}>;
+  read(id:string):Promise<{id:string;name:string;mime:string;kind:ReceivedFile['kind'];size:number;kept?:boolean;expiresAt?:number|null;data:Uint8Array}>;
+  /** null = tệp tạm đã tự xoá hoặc không còn. Có thể vắng ở bản cũ. */
+  info?(id:string):Promise<ReceivedInfo|null>;
   open(id:string):Promise<boolean>;
   reveal(id:string):Promise<boolean>;
   save(id:string):Promise<string|null>;
