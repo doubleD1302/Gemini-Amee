@@ -172,11 +172,15 @@ export interface CheckpointInfo {
   at: number; source: string; note: string; milestoneId?: string; milestoneLabel?: string; undone: boolean;
 }
 export interface MilestoneUndoResult { milestoneId: string; label: string; count: number; paths: string[]; }
+/** Lịch sử Chat mang sang khi chuyển Chat → Agent (chỉ chữ; main lọc và kẹp lại). */
+export interface AgentChatHistory { title: string; messages: { role: 'user' | 'assistant'; text: string }[] }
+export interface AgentSendOptions { chatHistory?: AgentChatHistory }
+
 export interface AgentApi {
   setRequirements(text: string, runId: string|null): Promise<AgentState>;
   state(): Promise<AgentState>;
-  start(goal: string): Promise<AgentState>;
-  reply(text: string): Promise<AgentState>;
+  start(goal: string, opts?: AgentSendOptions): Promise<AgentState>;
+  reply(text: string, opts?: AgentSendOptions): Promise<AgentState>;
   queue?(text: string, opts?: { startIfIdle?: boolean }): Promise<AgentState>;
   unqueue?(id: string): Promise<AgentState>;
   clearQueue?(): Promise<AgentState>;

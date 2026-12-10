@@ -354,3 +354,12 @@ body, .agent-composer { background: var(--bg-app); }
 .project-button.primary:not(:disabled):hover { color: var(--cta-ink); }
 .chat-scroll:not(.is-agent):has(> .welcome-plain) { display: flex; flex-direction: column; }
 .welcome.welcome-plain { flex: 1 0 auto; justify-content: center; padding: 40px 0 48px; }
+
+/* "Chạy Agent bằng": Gemini Web / Codex / Antigravity / OpenCode (khung nhập Agent và khung CLI) */
+.agent-backend { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 4px 0 9px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11.5px; background: transparent; }
+.agent-backend:hover { border-color: var(--border-medium); color: var(--text-main); }
+.agent-backend.cli { border-color: rgba(200, 241, 105, 0.35); color: var(--accent); }
+.agent-backend select { appearance: auto; background: transparent; border: 0; color: inherit; font: inherit; padding: 0 2px; cursor: pointer; outline: none; }
+.agent-backend select:focus-visible { box-shadow: var(--ring); border-radius: 6px; }
+.agent-backend select option { background: var(--bg-elev-2, #1b1b1e); color: var(--text-main); }
+.agent-backend select:disabled { cursor: default; opacity: .6; }

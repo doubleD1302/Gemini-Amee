@@ -30,6 +30,9 @@ import { GeminiUsageCard } from './components/GeminiUsageCard';
 import { AmeeLogo } from './components/AmeeLogo';
 import { ThinkingSteps, SuggestionChips } from './components/ResponseExtras';
 import { ContextIndicator } from './components/ContextUsage';
+import { carryOnSwitch, chatHistoryForAgent } from './utils/chatCarry';
+import { AgentBackendPicker } from './components/AgentBackendPicker';
+import { isCliBackend, type AgentBackend, type CliKindId } from './utils/agentBackend';
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { CliWorkspace } from './components/CliWorkspace';
@@ -283,6 +286,8 @@ function MainApp() {
   composerFilesRef.current = composerFiles;
   const planAutoOpenedRef = useRef('');
   const [agentCtx, setAgentCtx] = useState<{ context: AgentState['context']; status: AgentState['status'] } | null>(null);
+  // Cuộc trò chuyện Chat sẽ được mang sang lần giao việc kế tiếp cho Agent (chip trong khung nhập, bỏ được).
+  const [chatCarryId, setChatCarryId] = useState<string | null>(null);
   // Phiên CLI (Codex / Antigravity / OpenCode) chạy thẳng trong thư mục project; danh sách id phiên nhớ trong localStorage.
   const [cliMode, setCliModeState] = useState<boolean>(() => readBoolPref('gps.cliMode', false));
   const [cliIds, setCliIds] = useState<string[]>(() => {
@@ -538,6 +543,26 @@ function MainApp() {
   );
 
   const messages = useMemo(() => activeSession?.messages || [], [activeSession]);
+  // Chuyển Chat → Agent: giữ lịch sử Chat để Agent tiếp tục từ đó thay vì bắt đầu trắng.
+  const switchToAgent = useCallback(() => {
+    setChatCarryId(carryOnSwitch(agentMode, activeSession));
+    setAgentMode(true);
+  }, [agentMode, activeSession, setAgentMode]);
+  useEffect(() => { if (!agentMode) setChatCarryId(null); }, [agentMode]);
+  const carrySession = useMemo(() => (chatCarryId ? sessions.find(s => s.id === chatCarryId) || null : null), [chatCarryId, sessions]);
+  const carryHistory = useMemo(() => chatHistoryForAgent(carrySession), [carrySession]);
+  // "Chạy Agent bằng": Gemini Web (Agent của Amee) hoặc một CLI chạy trong thư mục dự án.
+  // Chọn CLI ⇒ mở khung CLI với loại đó; lịch sử Chat đang kèm + chữ đang gõ được điền sẵn vào khung CLI (không tự gửi).
+  const [cliKindRequest, setCliKindRequest] = useState<{ id: string; kind: CliKindId } | null>(null);
+  const chooseAgentBackend = useCallback((b: AgentBackend) => {
+    if (!isCliBackend(b)) { setAgentMode(true); return; }
+    const typed = question.trim();
+    const parts = [carrySession && carryHistory ? chatHandoffText(carrySession) : '', typed ? (carryHistory ? `Yêu cầu của tôi:\n${typed}` : typed) : ''].filter(Boolean);
+    if (parts.length) { setCliHandoff({ id: `ho_${Date.now()}`, text: parts.join('\n\n') }); setQuestion(''); }
+    setChatCarryId(null);
+    setCliKindRequest({ id: `k_${Date.now()}`, kind: b });
+    setCliMode(true);
+  }, [question, carrySession, carryHistory, setAgentMode, setCliMode]);
   const transcriptKey = agentMode
     ? `agent-${workspace?.root}-${activeAgentId}`
     : `${activeSession?.id}/${messages.at(-1)?.id || ''}`;
@@ -1202,9 +1227,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           for (const id of addedIds) await ag.detach(id).catch(() => undefined);
           throw e;
         }
-        if (!st.id || st.status === 'idle') await ag.start(rawText);
-        else if (st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error') await ag.reply(rawText);
+        const agentOpts = carryHistory ? { chatHistory: carryHistory } : undefined;
+        if (!st.id || st.status === 'idle') await ag.start(rawText, agentOpts);
+        else if (st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error') await ag.reply(rawText, agentOpts);
         else throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
+        if (agentOpts) setChatCarryId(null);
         setQuestion('');
         setMention(null);
         if (files.length) clearComposerFiles();
@@ -1278,7 +1305,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     } finally {
       setBusy(false);
     }
-  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, geminiTool, personalIntel, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles]);
+  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, geminiTool, personalIntel, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles, carryHistory]);
 
   const handleCancelChatJob = useCallback(async (jobId?: string) => {
     const id = jobId || inFlightChatMsg?.jobId;
@@ -1807,7 +1834,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         case 'sidebar': toggleLeftSidebar(); break;
         case 'inspector': toggleRightInspector(); break;
         case 'agentMode':
-          setAgentMode(!agentMode);
+          if (agentMode) setAgentMode(false); else switchToAgent();
           inform(t(agentMode ? 'Đã chuyển sang chế độ Chat (chỉ đọc)' : 'Đã chuyển sang chế độ Agent'));
           break;
         case 'shortcuts': setShortcutsOpen(open => !open); break;
@@ -1816,7 +1843,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [shortcuts, shortcutsOpen, onboardingOpen, manualOpen, projectManager, handleNewChat, leftSidebarOpen, setSidebarView, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, inform, openInspectorTab]);
+  }, [shortcuts, shortcutsOpen, onboardingOpen, manualOpen, projectManager, handleNewChat, leftSidebarOpen, setSidebarView, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, switchToAgent, inform, openInspectorTab]);
 
   const pasteFromClipboard = useCallback(async () => {
     try {
@@ -2052,7 +2079,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   type="button"
                   className="session-new agent"
                   disabled={!workspace}
-                  onClick={() => { setAgentMode(true); textAreaRef.current?.focus(); }}
+                  onClick={() => { switchToAgent(); textAreaRef.current?.focus(); }}
                   title={t("Giao việc cho Agent: tự đọc code, tạo/sửa file, chạy kiểm tra")}
                 >
                   <Bot size={15} /> <span>{t("Giao việc cho Agent")}</span>
@@ -2322,6 +2349,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               onConsumeHandoff={() => setCliHandoff(null)}
               onToast={inform}
               onFilesChanged={refreshWorkspace}
+              preferKind={cliKindRequest}
+              onConsumePreferKind={() => setCliKindRequest(null)}
+              onUseGemini={() => setAgentMode(true)}
             />
           ) : (<>
           <div className="chat-header">
@@ -2750,6 +2780,22 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   })}
                 </div>
               )}
+              {agentMode && carryHistory && (
+                <div className="composer-tool-row">
+                  <button
+                    type="button"
+                    className="gt-chip chat-carry-chip"
+                    onClick={() => setChatCarryId(null)}
+                    aria-label={t('Bỏ kèm lịch sử Chat')}
+                    title={t('Lần giao việc kế tiếp sẽ gửi kèm {n} tin nhắn của cuộc trò chuyện này để Agent tiếp tục từ đó. Bấm để bỏ.', { n: carryHistory.messages.length })}
+                  >
+                    <span className="gt-chip-ico"><MessageSquare size={13} /></span>
+                    <span className="chat-carry-label">{t('Kèm lịch sử Chat: {title}', { title: carryHistory.title || t('Cuộc trò chuyện chưa đặt tên') })}</span>
+                    <span className="chat-carry-count">{t('{n} tin nhắn', { n: carryHistory.messages.length })}</span>
+                    <X size={12} className="gt-chip-x" />
+                  </button>
+                </div>
+              )}
               {!agentMode && geminiTool && (
                 <div className="composer-tool-row">
                   <GeminiToolChip tool={geminiTool} onClear={() => setGeminiTool('')} />
@@ -2800,7 +2846,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     <button
                       type="button"
                       className={agentMode ? 'on agent' : ''}
-                      onClick={() => setAgentMode(true)}
+                      onClick={switchToAgent}
                       title={`${t('Agent: Đọc file, lập kế hoạch, sửa file và chạy lệnh')} (${shortcutHint('agentMode')})`}
                     >
                       <Bot size={13} />
@@ -2848,6 +2894,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     </div>
                   ) : (
                     <>
+                      <AgentBackendPicker value="gemini" onChange={chooseAgentBackend} disabled={!workspace} />
                       <label
                         className="auto-edit"
                         title={t("Khi bật, các thao tác tạo/sửa/xoá file của Agent được tự áp dụng (có lưu checkpoint hoàn tác).")}

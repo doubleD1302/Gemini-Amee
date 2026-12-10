@@ -32,8 +32,12 @@ let seq = 0;
 const uid = p => `${p}_${Date.now().toString(36)}_${(++seq).toString(36)}`;
 
 /** Đoạn dữ liệu được phép chuyển sang tệp .txt (file ghim, tệp người dùng đính kèm). */
-function dataSections(pins, attText) {
-  return [pins && { label: 'File đã ghim', text: pins }, attText && { label: 'Tệp người dùng đính kèm', text: attText }].filter(Boolean);
+function dataSections(pins, attText, chatText) {
+  return [
+    pins && { label: 'File đã ghim', text: pins },
+    attText && { label: 'Tệp người dùng đính kèm', text: attText },
+    chatText && { label: 'Lịch sử cuộc trò chuyện Chat', text: chatText }
+  ].filter(Boolean);
 }
 
 class AgentRunner extends EventEmitter {
@@ -105,6 +109,7 @@ class AgentRunner extends EventEmitter {
     this._checked = new Map();
     this.run.requirements = '';
     this._sentRequirements = '';
+    this._chatHistoryText = '';
   }
 
   _newMilestone(label) {
@@ -232,15 +237,18 @@ class AgentRunner extends EventEmitter {
     const ledgerText = this.ledger.render(this.run.plan, { root: this._runRoot || this.getRoot() });
     const follow = String(followUp || '');
     // Phần dữ liệu của bản tóm tắt (sổ tiến độ + bản đồ mã, việc cần xử lý ngay) — dùng khi phải gửi bản tóm tắt bằng tệp .txt.
+    // Lịch sử Chat mang sang (nếu có) đi theo mọi lần mở chat mới của lượt chạy này, để Gemini không mất bối cảnh ban đầu.
+    const chatText = this._chatHistoryText || '';
     this._recapData = [
       ledgerText && { label: 'Sổ tiến độ và bản đồ mã', text: ledgerText },
-      follow && { label: 'Việc cần xử lý ngay', text: follow.length <= 24000 ? follow : protocol.clip(follow, 24000) }
+      follow && { label: 'Việc cần xử lý ngay', text: follow.length <= 24000 ? follow : protocol.clip(follow, 24000) },
+      chatText && { label: 'Lịch sử cuộc trò chuyện Chat', text: chatText }
     ].filter(Boolean);
     return protocol.buildRecap({
       systemPrompt: this._systemPrompt, goal: this._stageGoal && this._stageGoal !== this.run.goal
         ? `${this.run.goal}\n\nChặng hiện tại: ${this._stageGoal}` : this.run.goal, steps: this._digest,
       ledgerText, followUp, maxFollowUp: 24000, reason
-    });
+    }) + chatText;
   }
   _makeSystemPrompt(root) {
     const index = this.ws.scanProject(root);
@@ -426,6 +434,16 @@ class AgentRunner extends EventEmitter {
     return this.attachments.length !== n;
   }
   /** Lấy (và xoá) tệp đính kèm chờ gửi: phần chữ nhúng vào prompt, ảnh đi qua extension. */
+  /** Định dạng lịch sử Chat mang sang, ghi một dòng vào transcript và giữ lại cho các lần mở chat mới (recap) của lượt chạy. */
+  _takeChatHistory(history) {
+    const h = protocol.normalizeChatHistory(history);
+    if (!h) return '';
+    const text = protocol.formatChatHistory(h);
+    this._chatHistoryText = text;
+    const n = h.messages.length;
+    this.pushStep({ type: 'info', text: `Đã mang theo lịch sử Chat${h.title ? ` "${h.title}"` : ''} (${n} tin nhắn${h.total > n ? ` gần nhất trong ${h.total}` : ''}) làm ngữ cảnh cho Agent.` });
+    return text;
+  }
   _takeAttachments() {
     const list = this.attachments;
     this.attachments = [];
@@ -464,7 +482,10 @@ class AgentRunner extends EventEmitter {
     if (!text.includes('@')) return '';
     return this.ws.buildContext(root, text, { pinsOnly: true }).prompt;
   }
-  start(goal) {
+  /**
+   * @param opts.chatHistory { title, messages:[{role,text}] } — lịch sử Chat người dùng mang sang khi chuyển Chat → Agent (dữ liệu không tin cậy).
+   */
+  start(goal, opts = {}) {
     if (this._running) throw new Error('Agent đang chạy. Hãy dừng phiên hiện tại trước.');
     const text = String(goal || '').trim();
     if (!text) throw new Error('Hãy nhập mục tiêu cho agent.');
@@ -501,13 +522,14 @@ class AgentRunner extends EventEmitter {
     this.pushStep({ type: 'info', text: `Mục tiêu: ${text}` });
     this._noteRules(built.rulesInfo);
     if (checks.length) this.pushStep({ type: 'info', text: `Lệnh kiểm tra gợi ý cho agent: ${checks.map(c => c.command).join(' · ')}` });
+    const chat = this._takeChatHistory(opts && opts.chatHistory);
     const att = this._takeAttachments();
-    const kickoff = protocol.buildKickoff({ systemPrompt, goal: text }) + pins + att.text;
-    this._loop(kickoff, { newChat: true, attachments: att.images, parts: this._withSystem(kickoff, 'user', { attachments: att.text.length }), data: dataSections(pins, att.text) });
+    const kickoff = protocol.buildKickoff({ systemPrompt, goal: text }) + pins + att.text + chat;
+    this._loop(kickoff, { newChat: true, attachments: att.images, parts: this._withSystem(kickoff, 'user', { attachments: att.text.length }), data: dataSections(pins, att.text, chat) });
     return this.snapshot();
   }
   /** Gửi tin nhắn tiếp theo (trả lời câu hỏi của agent hoặc giao thêm việc). */
-  reply(text) {
+  reply(text, opts = {}) {
     const t = String(text || '').trim();
     if (!t) throw new Error('Tin nhắn trống.');
     if (this._running) throw new Error('Agent đang xử lý, hãy chờ hoặc dừng trước.');
@@ -526,9 +548,10 @@ class AgentRunner extends EventEmitter {
     if (!question) this._newMilestone(t);
     this.pushStep({ type: 'user', text: t });
     this.ledger.recordUser(t);
+    const chat = this._takeChatHistory(opts && opts.chatHistory);
     const att = this._takeAttachments();
     const msg = question ? `Câu hỏi đang chờ của Agent:\n${question}\n\nTrả lời của người dùng:\n${t}` : `Tin nhắn mới từ người dùng:\n${t}`;
-    this._loop(msg + pins + att.text, { newChat: false, attachments: att.images, parts: { user: msg.length, attachments: att.text.length + pins.length }, data: dataSections(pins, att.text) });
+    this._loop(msg + pins + att.text + chat, { newChat: false, attachments: att.images, parts: { user: msg.length + chat.length, attachments: att.text.length + pins.length }, data: dataSections(pins, att.text, chat) });
     return this.snapshot();
   }
   /**

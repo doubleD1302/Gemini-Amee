@@ -53,6 +53,9 @@
 .gt-chip-x { opacity: .7; }
 .gt-chip:hover .gt-chip-x { opacity: 1; }
 .composer-tool-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; }
+.chat-carry-chip { max-width: 100%; min-width: 0; }
+.chat-carry-label { min-width: 0; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-carry-count { color: var(--text-dim); font-weight: 400; white-space: nowrap; }
 
 /* ---------- Tệp nhận về trong tin nhắn ---------- */
 .rf { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }

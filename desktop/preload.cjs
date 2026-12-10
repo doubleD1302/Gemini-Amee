@@ -7,8 +7,8 @@ function agentApi(sid) {
   return {
     state: () => invoke('agent:state', sid),
     setRequirements: (text, runId) => invoke('agent:set-requirements', text, runId, sid),
-    start: goal => invoke('agent:start', goal, sid),
-    reply: text => invoke('agent:reply', text, sid),
+    start: (goal, opts) => invoke('agent:start', goal, opts, sid),
+    reply: (text, opts) => invoke('agent:reply', text, opts, sid),
     queue: (text, opts) => invoke('agent:queue', text, opts, sid),
     unqueue: id => invoke('agent:unqueue', id, sid),
     clearQueue: () => invoke('agent:clear-queue', sid),

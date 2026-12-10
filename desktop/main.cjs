@@ -854,8 +854,12 @@ app.whenReady().then(async () => {
   // ----- Agent -----
   ipcMain.handle('agent:state', (_event, sid) => R(sid).snapshot());
   ipcMain.handle('agent:set-requirements', (_event, text, runId, sid) => R(sid).setRequirements(text, runId));
-  ipcMain.handle('agent:start', (_event, goal, sid) => R(sid).start(goal));
-  ipcMain.handle('agent:reply', (_event, text, sid) => R(sid).reply(text));
+  // (text, opts, sid); kiểu cũ (text, sid) vẫn nhận. opts chỉ mang lịch sử Chat mang sang Agent (runner tự lọc/kẹp).
+  const agentArgs = (opts, sid) => (typeof opts === 'string' && sid === undefined)
+    ? [{}, opts]
+    : [opts && typeof opts === 'object' && opts.chatHistory ? { chatHistory: opts.chatHistory } : {}, sid];
+  ipcMain.handle('agent:start', (_event, goal, opts, sid) => { const [o, s] = agentArgs(opts, sid); return R(s).start(goal, o); });
+  ipcMain.handle('agent:reply', (_event, text, opts, sid) => { const [o, s] = agentArgs(opts, sid); return R(s).reply(text, o); });
   ipcMain.handle('agent:queue', (_event, text, opts, sid) => R(sid).enqueuePrompt(text, opts && typeof opts === 'object' ? opts : {}));
   ipcMain.handle('agent:unqueue', (_event, qid, sid) => R(sid).removeQueued(qid));
   ipcMain.handle('agent:clear-queue', (_event, sid) => R(sid).clearQueue());

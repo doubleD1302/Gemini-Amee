@@ -8,6 +8,8 @@ import { useFollowOutput } from './useFollowOutput';
 import { t } from '../i18n';
 import { AttachButton, AttachmentStrip, DropOverlay } from './ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from '../utils/attachments';
+import { AgentBackendPicker } from './AgentBackendPicker';
+import { pickProfileForKind } from '../utils/agentBackend';
 import './CliWorkspace.css';
 
 interface Prefs { profileId: string; model: Record<string, string>; effort: Record<string, string>; speed: Record<string, boolean>; }
@@ -209,7 +211,7 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
   );
 }
 
-export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, onConsumeHandoff, onToast, onFilesChanged }: {
+export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, onConsumeHandoff, onToast, onFilesChanged, preferKind, onConsumePreferKind, onUseGemini }: {
   sessionId: string;
   state: CliSessionState | undefined;
   workspaceOpen: boolean;
@@ -217,6 +219,11 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   onConsumeHandoff?: () => void;
   onToast: (msg: string) => void;
   onFilesChanged: () => void;
+  /** Đổi sang CLI loại này (chọn từ "Chạy Agent bằng" ở khung nhập Agent). */
+  preferKind?: { id: string; kind: CliKind } | null;
+  onConsumePreferKind?: () => void;
+  /** Có ⇒ hiện bộ chọn "Chạy Agent bằng"; chọn Gemini Web thì quay về Agent của Amee. */
+  onUseGemini?: () => void;
 }) {
   const [profiles, setProfiles] = useState<CliProfile[]>([]);
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
@@ -265,6 +272,19 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
       if (state.profileId) loadQuota(state.profileId, true);
     }
   }, [state, onFilesChanged, loadQuota]);
+
+  // Chọn loại CLI: giữ profile đang chọn nếu đúng loại, không thì profile đã đăng nhập đầu tiên của loại đó.
+  const chooseKind = useCallback((kind: CliKind) => {
+    const id = pickProfileForKind(profiles, kind, profileId);
+    if (id) { if (id !== profileId) updatePrefs(p => ({ ...p, profileId: id })); return; }
+    onToast(t('Chưa có profile {kind} nào — thêm và đăng nhập trong bảng Profile.', { kind: KIND_NAME[kind] }));
+    setPanelOpen(true);
+  }, [profiles, profileId, updatePrefs, onToast]);
+  useEffect(() => {
+    if (!preferKind || !profiles.length) return;
+    chooseKind(preferKind.kind);
+    onConsumePreferKind?.();
+  }, [preferKind, profiles, chooseKind, onConsumePreferKind]);
 
   useEffect(() => {
     if (!handoffPrompt) return;
@@ -449,6 +469,13 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
           disabled={!workspaceOpen}
         />
         <div className="cli-controls">
+          {onUseGemini && (
+            <AgentBackendPicker
+              value={profile?.kind || preferKind?.kind || 'codex'}
+              disabled={running}
+              onChange={b => { if (b === 'gemini') onUseGemini(); else chooseKind(b); }}
+            />
+          )}
           <select value={profileId} onChange={e => updatePrefs(p => ({ ...p, profileId: e.target.value }))} aria-label="Profile" title="Profile (tài khoản)">
             {KINDS.map(k => (
               <optgroup key={k} label={`${KIND_NAME[k]} CLI`}>
