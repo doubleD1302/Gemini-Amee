@@ -2898,7 +2898,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       disabled={!workspace || busy}
                     />
                   )}
-                  {agentMode && agentCtx && agentCtx.context.chatIndex > 0 && (
+                  {/* Luôn hiện ở chế độ Agent (0% khi chưa mở chat Gemini nào, ví dụ ngay sau khi app khởi động lại) để vòng % không biến mất. */}
+                  {agentMode && agentCtx && (
                     <ContextIndicator
                       context={agentCtx.context}
                       canRotate={agentCtx.status !== 'running' && agentCtx.status !== 'waiting_approval'}

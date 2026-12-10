@@ -110,9 +110,12 @@ export function ContextIndicator({ context, canRotate, onRotate, placement = 'up
   const pct = Math.round(ratio * 100);
   const level = ratio >= 0.85 ? 'high' : ratio >= 0.6 ? 'mid' : 'low';
   const r = 6, circ = 2 * Math.PI * r;
+  const title = context.chatIndex > 0
+    ? `Ngữ cảnh chat Gemini: ${pct}% ngân sách ước lượng — bấm để xem chi tiết`
+    : 'Ngữ cảnh: chưa mở chat Gemini nào cho phiên Agent này — bấm để xem chi tiết';
   return (
     <div className="ctx-indicator" ref={ref}>
-      <button type="button" className={`ctx-chip ${level}`} onClick={() => setOpen(o => !o)} aria-expanded={open} title={`Ngữ cảnh chat Gemini: ${pct}% ngân sách ước lượng — bấm để xem chi tiết`}>
+      <button type="button" className={`ctx-chip ${level}`} onClick={() => setOpen(o => !o)} aria-expanded={open} title={title}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
           <circle cx="8" cy="8" r={r} className="ctx-ring-bg" />
           <circle cx="8" cy="8" r={r} className="ctx-ring-fg" strokeDasharray={`${circ * ratio} ${circ}`} transform="rotate(-90 8 8)" />

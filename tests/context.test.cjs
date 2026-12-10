@@ -292,3 +292,18 @@ test('e2e: chuyển chat thì phân bổ đặt lại và phần tóm tắt tín
   assert.equal(ctx.parts.user, 0, 'tin nhắn của chat cũ không còn được tính');
   assert.equal(sumParts(ctx.parts), ctx.chars);
 });
+
+test('UI: vòng % ngữ cảnh luôn hiện ở chế độ Agent, kể cả khi chưa mở chat Gemini nào (vd. ngay sau khi app khởi động lại)', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+  const at = app.indexOf('<ContextIndicator');
+  assert.ok(at > 0, 'App phải dựng ContextIndicator trong khung nhập');
+  const cond = app.slice(app.lastIndexOf('{agentMode', at), at);
+  assert.match(cond, /agentMode && agentCtx && \($/m);
+  assert.doesNotMatch(cond, /chatIndex/, 'không ẩn vòng % khi chatIndex = 0');
+  // Phiên mới sau khi khởi động lại: meter về 0 nhưng bảng chi tiết vẫn đọc được.
+  const fresh = new ContextMeter().snapshot();
+  assert.deepEqual([fresh.chatIndex, fresh.chars, fresh.ratio], [0, 0, 0]);
+  const ui = fs.readFileSync(path.join(__dirname, '../src/components/ContextUsage.tsx'), 'utf8');
+  assert.match(ui, /chưa mở chat Gemini nào/);
+  assert.match(ui, /disabled=\{[^}]*c\.chatIndex === 0\}/, 'chưa có chat thì không bấm "Chat mới ở lượt sau"');
+});

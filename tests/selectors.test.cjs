@@ -221,8 +221,10 @@ test('standalone console snippet runs in a fresh context and copies a JSON repor
 });
 
 test('committed docs/diagnose-gemini-dom.js is up to date with selectors.js', () => {
+  // So nội dung, không so kiểu xuống dòng: với core.autocrlf, Git ghi các tệp ra đĩa bằng CRLF khi chuyển nhánh.
+  const lf = s => s.replace(/\r\n/g, '\n');
   const committed = fs.readFileSync(path.join(__dirname, '../docs/diagnose-gemini-dom.js'), 'utf8');
-  assert.equal(committed, build(), 'run: node scripts/make-diagnostic-snippet.cjs');
+  assert.equal(lf(committed), lf(build()), 'run: node scripts/make-diagnostic-snippet.cjs');
 });
 
 test('manifest loads selectors.js before content.js and content.js no longer hard-codes selectors', () => {
