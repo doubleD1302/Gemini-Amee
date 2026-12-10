@@ -262,7 +262,7 @@ function settingsPayload(): SettingsPayload {
 
 const mockUpdate: UpdateState = { status: 'ready', current: '0.5.0', latest: '0.6.0', notes: '- Menu phiên\n- Tự cập nhật', url: 'https://github.com/doubleD1302/Gemini-Amee/releases/tag/v0.6.0', progress: 1, message: 'Bản 0.6.0 đã sẵn sàng. Khởi động lại để cập nhật.', canInstall: true, checkedAt: Date.now() };
 let mockInbox: InboxItem[] = [
-  { id: 'n1', at: Date.now() - 2 * 60e3, title: 'Bản mới 0.6.0 đã sẵn sàng', body: 'Bấm "Khởi động lại để cập nhật" trên thanh trên cùng khi bạn rảnh.', kind: 'update', key: 'update:ready:0.6.0', action: 'install', version: '0.6.0', read: false },
+  { id: 'n1', at: Date.now() - 2 * 60e3, title: 'Bản mới 0.6.0 đã sẵn sàng', body: 'Bấm "Khởi động lại để cập nhật" trên thanh trên cùng khi bạn rảnh.', kind: 'update', release: { notes: mockUpdate.notes, publishedAt: '2026-12-10T06:18:39Z', url: mockUpdate.url }, key: 'update:ready:0.6.0', action: 'install', version: '0.6.0', read: false },
   { id: 'n2', at: Date.now() - 40 * 60e3, title: 'Agent đã xong', body: 'Sửa lỗi đăng nhập khi mật khẩu rỗng rồi chạy test', kind: 'agent', key: 'agentd:1', action: '', version: '', read: false },
   { id: 'n3', at: Date.now() - 26 * 3600e3, title: 'Phiên CLI đã chạy xong (Codex)', body: 'Phiên CLI đã chạy xong.', kind: 'cli', key: 'cli:1', action: '', version: '', read: true }
 ];
@@ -304,7 +304,7 @@ const handlers: Record<string, unknown> = {
   updates: {
     get: async () => mockUpdate,
     check: async () => mockUpdate,
-    install: async () => { alert('(giả) Khởi động lại để cập nhật lên ' + mockUpdate.latest); return { ok: true }; },
+    install: async () => ({ ok: false, message: 'Bản xem trước không thể cài đặt cập nhật.' }),
     onChange: () => noop
   },
   inbox: {

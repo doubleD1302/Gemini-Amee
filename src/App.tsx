@@ -1,7 +1,8 @@
+import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, ErrorInfo, FormEvent, KeyboardEvent, MouseEvent, ReactNode, UIEvent } from 'react';
 import {
-  ArrowUp, Bot, BrainCircuit,
+  ArrowUp, Bot, BrainCircuit, CircleAlert,
   Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCopy,
   Code2, Copy, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder, Image as ImageIcon,
   FolderOpen, Globe2, HelpCircle, History, KeyRound, Layers3,
@@ -196,6 +197,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
 }
 
 function MainApp() {
+  const confirm = useConfirm();
   const [uiLangTick, setLanguage] = useState(getUiLanguage);
   const [shortcuts, setShortcuts] = useState(loadShortcuts);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -846,10 +848,10 @@ function MainApp() {
     [activeFile, editorContent, fileContent]
   );
 
-  const confirmDiscardUnsaved = useCallback(() => {
+  const confirmDiscardUnsaved = useCallback(async () => {
     if (!hasUnsavedChanges) return true;
-    return window.confirm(`File "${activeFile}" có thay đổi chưa lưu trong trình soạn thảo. Bỏ các thay đổi này?`);
-  }, [hasUnsavedChanges, activeFile]);
+    return confirm('Bỏ thay đổi', t('Các thay đổi chưa lưu trong “{file}” sẽ bị mất.', { file: activeFile }), true);
+  }, [confirm, hasUnsavedChanges, activeFile]);
 
   const adoptWorkspace = useCallback((next: WorkspaceInfo | null, reset = false) => {
     const changed = !sameProjectFolder(workspaceRootRef.current, next?.root);
@@ -888,18 +890,18 @@ function MainApp() {
       inform(t('Hãy chờ thao tác hiện tại hoàn tất.'));
       return false;
     }
-    if (changing && !confirmDiscardUnsaved()) return false;
     projectTransition.current = true;
     try {
+      if (changing && !await confirmDiscardUnsaved()) return false;
       if (changing) {
         const running = inFlightChatMsg || agentSessions.some(item => item.status === 'running' || item.status === 'waiting_approval')
           || Object.values(cliStates).some(item => item.status === 'running')
           || (await window.studio.terminal.list()).some(process => process.status === 'running');
-        if (running && !window.confirm(t('Chuyển thư mục sẽ dừng các phiên đang chạy. Tiếp tục?'))) return false;
+        if (running && !await confirm('Chuyển thư mục', t('Chuyển thư mục sẽ dừng các phiên đang chạy. Tiếp tục?'))) return false;
       }
       return await action();
     } finally { projectTransition.current = false; }
-  }, [busy, isSavingFile, inFlightChatMsg, agentSessions, cliStates, confirmDiscardUnsaved, inform]);
+  }, [confirm, busy, isSavingFile, inFlightChatMsg, agentSessions, cliStates, confirmDiscardUnsaved, inform]);
 
   const chooseWorkspace = useCallback(async () => {
     try {
@@ -917,7 +919,7 @@ function MainApp() {
 
   const openFileAtLine = useCallback(async (p: string, line?: number, approved = false) => {
     if (!p) return;
-    if (!approved && (projectTransition.current || (p !== activeFile && !confirmDiscardUnsaved()))) return;
+    if (!approved && (projectTransition.current || (p !== activeFile && !await confirmDiscardUnsaved()))) return;
     const root = workspaceRootRef.current;
     try {
       const f = await window.studio.readFile(p);
@@ -938,7 +940,7 @@ function MainApp() {
     const project = projectLibrary.projects.find(item => item.id === id);
     if (!api || !project) throw new Error(t('Dự án không còn trong danh sách.'));
     const changing = !sameProjectFolder(root ?? project.folders[0], workspaceRootRef.current);
-    if (file && !changing && file.path !== activeFile && !confirmDiscardUnsaved()) return false;
+    if (file && !changing && file.path !== activeFile && !await confirmDiscardUnsaved()) return false;
     return runProjectTransition(async () => {
       const result = await api.open(id, root);
       setProjectLibrary(result.projects);
@@ -984,14 +986,14 @@ function MainApp() {
     const project = projectLibrary.projects.find(item => item.id === id);
     const api = window.studio.projects;
     if (!api || !project) return false;
-    if (!window.confirm(t('Gỡ {name} khỏi danh sách dự án? File và chat vẫn được lưu.', { name: project.name }))) return false;
+    if (!await confirm('Gỡ dự án', t('Gỡ {name} khỏi danh sách dự án? File và chat vẫn được lưu.', { name: project.name }))) return false;
     const active = projectLibrary.active?.projectId === id;
     return runProjectTransition(async () => {
       setProjectLibrary(await api.remove(id));
       if (active) adoptWorkspace(null);
       return true;
     }, active);
-  }, [projectLibrary, adoptWorkspace, runProjectTransition]);
+  }, [confirm, projectLibrary, adoptWorkspace, runProjectTransition]);
 
   const openProjectDock = useCallback((tab: 'rules' | 'terminal') => {
     setProjectManager(null);
@@ -1518,13 +1520,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     });
   }, [sessions]);
 
-  const moveProjectChat = useCallback((id: string, project: LocalProject) => {
+  const moveProjectChat = useCallback(async (id: string, project: LocalProject) => {
     const selected = sessions.find(chat => chat.id === id);
     if (!selected || selected.messages.some(message => message.jobId && isInFlightStatus(message.status))) {
       setError(t('Hãy đợi cuộc trò chuyện hoàn tất trước khi chuyển.'));
       return;
     }
-    if (!window.confirm(t('Chuyển chat này sang {name} và dùng ngữ cảnh dự án đó cho các lượt sau?', { name: project.name }))) return;
+    if (!await confirm('Chuyển cuộc trò chuyện', t('Chuyển chat này sang {name} và dùng ngữ cảnh dự án đó cho các lượt sau?', { name: project.name }))) return;
     setSessions(prev => {
       const next = prev.map(chat => chat.id === id ? {
         ...chat, workspaceRoot: project.folders[0], workspaceName: project.name,
@@ -1534,7 +1536,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       return next;
     });
     if (activeSessionId === id) void window.studio.resetChat();
-  }, [sessions, activeSessionId]);
+  }, [confirm, sessions, activeSessionId]);
 
   const handleDeleteSession = useCallback((id: string) => {
     setSessions(prev => {
@@ -1565,22 +1567,22 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     .map(project => ({ id: project.id, name: project.name })), [projectLibrary.projects]);
 
   // "Khởi động lại để cập nhật": chỉ chạy khi người dùng bấm; còn phiên đang chạy thì hỏi trước.
-  const installUpdate = useCallback(() => {
+  const installUpdate = useCallback(async () => {
     const busy = agentSessions.some(a => a.status === 'running' || a.status === 'waiting_approval')
       || Object.values(cliStates).some(c => c?.status === 'running')
       || sessions.some(chat => chat.messages.some(m => m.jobId && isInFlightStatus(m.status)));
-    if (busy && !window.confirm(t('Đang có phiên Agent/CLI hoặc câu hỏi Gemini chưa xong. Khởi động lại sẽ dừng chúng. Vẫn cập nhật?'))) return;
+    if (busy && !await confirm('Khởi động lại để cập nhật', t('Đang có phiên Agent/CLI hoặc câu hỏi Gemini chưa xong. Khởi động lại sẽ dừng chúng. Vẫn cập nhật?'))) return;
     window.studio.updates?.install()
       .then(r => { if (!r.ok && r.message) setError(r.message); })
       .catch(err => setError(normalizedError(err)));
-  }, [agentSessions, cliStates, sessions]);
+  }, [confirm, agentSessions, cliStates, sessions]);
 
-  const closeAgentSession = useCallback((id: string, busy: boolean) => {
-    if (busy && !window.confirm(t('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?'))) return;
+  const closeAgentSession = useCallback(async (id: string, busy: boolean) => {
+    if (busy && !await confirm('Đóng phiên', t('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?'), true)) return;
     window.studio.sessions.close(id).then(setAgentSessions).catch(err => setError(normalizedError(err)));
-  }, []);
+  }, [confirm]);
 
-  const handleSessionMenuAction = useCallback((action: SessionMenuAction) => {
+  const handleSessionMenuAction = useCallback(async (action: SessionMenuAction) => {
     const menu = sessionMenu;
     setSessionMenu(null);
     if (!menu) return;
@@ -1607,7 +1609,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         inform(t('Đã lưu trữ — xem lại trong Toàn bộ lịch sử'));
       } else if (action === 'delete') {
         if (chatBusy(chat)) return;
-        if (!window.confirm(t('Xoá vĩnh viễn cuộc trò chuyện "{title}"? Không thể hoàn tác.', { title: chat.title }))) return;
+        if (!await confirm('Xoá cuộc trò chuyện', t('“{title}” sẽ bị xoá vĩnh viễn. Bạn không thể hoàn tác thao tác này.', { title: chat.title }), true)) return;
         handleDeleteSession(chat.id);
         inform(t('Đã xoá cuộc trò chuyện'));
       }
@@ -1633,10 +1635,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     }
     if (menu.kind === 'cli' && action === 'close') {
       const busy = cliStates[menu.id]?.status === 'running';
-      if (busy && !window.confirm(t('Phiên CLI này đang chạy. Đóng sẽ dừng tiến trình. Tiếp tục?'))) return;
+      if (busy && !await confirm('Đóng phiên', t('Phiên CLI này đang chạy. Đóng sẽ dừng tiến trình. Tiếp tục?'), true)) return;
       closeCliSession(menu.id);
     }
-  }, [sessionMenu, sessions, agentSessions, cliStates, changeChatFlags, chatBusy, openRegisteredProject, delegateToCli, handleDeleteSession, closeAgentSession, closeCliSession, inform]);
+  }, [confirm, sessionMenu, sessions, agentSessions, cliStates, changeChatFlags, chatBusy, openRegisteredProject, delegateToCli, handleDeleteSession, closeAgentSession, closeCliSession, inform]);
 
   useEffect(() => {
     const id = pendingSelectRef.current;
@@ -2670,7 +2672,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       <button
                         type="button"
                         className="pin-remove-btn"
-                        onClick={() => { if (confirmDiscardUnsaved()) { setActiveFile(''); setFileContent(''); setEditorContent(''); } }}
+                        onClick={async () => { if (await confirmDiscardUnsaved()) { setActiveFile(''); setFileContent(''); setEditorContent(''); } }}
                         title={t("Bỏ ghim ưu tiên file này")}
                       >
                         <X size={12} />
@@ -3269,19 +3271,16 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         )}
       </div>
 
-      {/* Floating Notifications */}
-      {error && (
-        <div className="toast error" role="alert">
-          <span>{error}</span>
-          <button onClick={clearError} aria-label={t("Đóng lỗi")}><X size={16} /></button>
-        </div>
-      )}
-      {toast && (
-        <div className="toast success" role="status">
-          <CheckCircle2 size={16} />
-          <span>{toast}</span>
-        </div>
-      )}
+      <div className="toast-stack">
+        {error && <div className="toast error" role="alert">
+          <CircleAlert size={18} /><span>{error}</span>
+          <button onClick={clearError} aria-label={t('Đóng lỗi')}><X size={14} /></button>
+        </div>}
+        {toast && <div className="toast success" role="status">
+          <CheckCircle2 size={18} /><span>{toast}</span>
+          <button onClick={() => setToast('')} aria-label={t('Đóng thông báo')}><X size={14} /></button>
+        </div>}
+      </div>
 
       {/* Manual Reply Importer Modal */}
       {manualOpen && (
@@ -3418,7 +3417,7 @@ function greeting(now = new Date()): string {
 export default function App() {
   return (
     <ErrorBoundary>
-      <MainApp />
+      <ConfirmProvider><MainApp /></ConfirmProvider>
     </ErrorBoundary>
   );
 }

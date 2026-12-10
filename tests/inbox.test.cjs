@@ -87,3 +87,38 @@ test('Notifier records into the inbox even while the window is focused; successf
   assert.equal(recorded.at(-1).action, 'release');
   assert.equal(n.update({ type: 'weird' }), false);
 });
+
+test('an update keeps its own release notes and publication time after relaunch', () => {
+  const file = tmpFile();
+  const box = new Inbox(file);
+  const notifier = new Notifier({ record: item => box.add(item) });
+  const release = { notes: '## Mới\r\n- Tính năng A', publishedAt: '2026-12-10T07:00:00Z', url: 'https://example.org' };
+  for (const type of ['available', 'ready', 'error']) notifier.update({ type, version: '1.0.0', release });
+  box.add({ title: 'Older release', kind: 'update', version: '0.6.0' });
+  const { items } = new Inbox(file).snapshot();
+  const older = items.find(item => item.version === '0.6.0');
+  assert.match(older.release.notes, /Graphite \+ Iris/);
+  assert.equal(older.release.publishedAt, '2026-12-10T06:18:39.000Z');
+  for (const item of items.filter(item => item.version === '1.0.0')) {
+    assert.equal(item.release.notes, '## Mới\n- Tính năng A');
+    assert.equal(item.release.publishedAt, '2026-12-10T07:00:00.000Z');
+    assert.equal(item.release.url, 'https://github.com/doubleD1302/Gemini-Amee/releases/tag/v1.0.0');
+  }
+});
+
+test('manual installs show notes once and upgrades enrich the old notification in place', () => {
+  for (const upgrading of [false, true]) {
+    const file = tmpFile();
+    const box = new Inbox(file);
+    if (upgrading) box.add({ kind: 'update', version: '0.9.0', title: 'Bản mới 0.9.0 đã sẵn sàng' });
+    box.noteInstalled('0.9.0');
+    assert.equal(box.items.length, 1);
+    assert.match(box.items[0].release.notes, /Trung tâm thông báo/);
+    box.fillPublicationTime('0.9.0', '2026-12-10T09:00:00Z');
+    assert.equal(new Inbox(file).items[0].release.publishedAt, '2026-12-10T09:00:00.000Z');
+    box.clear();
+    const reopened = new Inbox(file);
+    reopened.noteInstalled('0.9.0');
+    assert.equal(reopened.items.length, 0);
+  }
+});

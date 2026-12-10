@@ -331,12 +331,16 @@ app.whenReady().then(async () => {
   settingsStore = new SettingsStore(path.join(userData, 'settings.json'));
   inbox = new Inbox(path.join(userData, 'notifications.json'), { onChange: snap => send('studio:inbox', snap) });
   inbox.retireUpdateActions();   // nút "cài" của lần chạy trước không còn hiệu lực; bản đã tải sẽ được xác minh lại
+  if (app.isPackaged) inbox.noteInstalled(APP_VERSION);
   updater = new UpdateManager({
     current: APP_VERSION,
     dir: path.join(userData, 'updates'),
     canInstall: isInstalledBuild,
     enabled: () => settingsStore.get().autoUpdate,
-    onChange: snap => send('studio:update', snap),
+    onChange: snap => {
+      if (snap.status === 'latest') inbox.fillPublicationTime(snap.latest, snap.publishedAt);
+      send('studio:update', snap);
+    },
     onEvent: event => notifier.update(event),
     quit: () => app.quit()
   });

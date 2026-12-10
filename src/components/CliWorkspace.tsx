@@ -1,3 +1,4 @@
+import { useConfirm } from './ConfirmDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
 import { ArrowUp, ChevronRight, FileText, Image as ImageIcon, ListPlus, LoaderCircle, LogIn, Plus, RefreshCw, Square, Trash2, Users, X } from 'lucide-react';
@@ -138,6 +139,7 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
+  const confirm = useConfirm();
   const [kind, setKind] = useState<CliKind>('codex');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState('');
@@ -149,7 +151,7 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
     try { const r = await window.studio.cli.login(p.id); onToast(r.hint); } catch (err) { onToast(errText(err)); }
   };
   const remove = async (p: CliProfile) => {
-    if (!window.confirm(`Gỡ profile "${p.name}" khỏi danh sách? Thư mục đăng nhập ${p.home} vẫn được giữ lại.`)) return;
+    if (!await confirm('Gỡ profile', t('Gỡ “{name}” khỏi danh sách? Thư mục đăng nhập {home} vẫn được giữ lại.', { name: p.name, home: p.home }))) return;
     try { await window.studio.cli.removeProfile(p.id); onReload(); } catch (err) { onToast(errText(err)); }
   };
   return (

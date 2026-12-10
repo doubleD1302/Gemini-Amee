@@ -1,6 +1,6 @@
+import { useConfirm } from './ConfirmDialog';
 import { useMemo, useState, useRef, useEffect, type ChangeEvent, type FormEvent, type MouseEvent } from 'react';
 import {
-  AlertCircle,
   Archive,
   ArchiveRestore,
   Calendar,
@@ -70,8 +70,7 @@ export function ChatHistoryDrawer({
   const [filterScope, setFilterScope] = useState<'current' | 'all' | 'archive'>('current');
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitleDraft, setEditingTitleDraft] = useState('');
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
-  const [sessionToDelete, setSessionToDelete] = useState<ChatSession | null>(null);
+  const confirm = useConfirm();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
@@ -83,8 +82,6 @@ export function ChatHistoryDrawer({
       setTimeout(() => searchInputRef.current?.focus(), 150);
     } else {
       setEditingSessionId(null);
-      setConfirmClearOpen(false);
-      setSessionToDelete(null);
     }
   }, [isOpen]);
 
@@ -103,10 +100,6 @@ export function ChatHistoryDrawer({
       if (e.key === 'Escape') {
         if (editingSessionId) {
           setEditingSessionId(null);
-        } else if (confirmClearOpen) {
-          setConfirmClearOpen(false);
-        } else if (sessionToDelete) {
-          setSessionToDelete(null);
         } else {
           onClose();
         }
@@ -114,7 +107,7 @@ export function ChatHistoryDrawer({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, editingSessionId, confirmClearOpen, sessionToDelete, onClose]);
+  }, [isOpen, editingSessionId, onClose]);
 
   // Filtered sessions
   const filteredSessions = useMemo(() => {
@@ -452,9 +445,12 @@ export function ChatHistoryDrawer({
                             </button>
                             <button
                               className="item-action-btn delete"
-                              onClick={e => {
+                              onClick={async e => {
                                 e.stopPropagation();
-                                setSessionToDelete(session);
+                                if (await confirm('Xoá cuộc trò chuyện', t('“{title}” sẽ bị xoá vĩnh viễn. Bạn không thể hoàn tác thao tác này.', { title: session.title }), true)) {
+                                  onDeleteSession(session.id);
+                                  onToast(t('Đã xoá cuộc trò chuyện'));
+                                }
                               }}
                               title="Xóa cuộc trò chuyện này"
                             >
@@ -504,7 +500,12 @@ export function ChatHistoryDrawer({
             {sessions.length > 0 && (
               <button
                 className="footer-btn danger"
-                onClick={() => setConfirmClearOpen(true)}
+                onClick={async () => {
+                  if (await confirm('Xoá toàn bộ lịch sử', t('{count} cuộc trò chuyện sẽ bị xoá vĩnh viễn. Bạn có thể xuất bản sao lưu trước khi xoá.', { count: sessions.length }), true)) {
+                    onClearAllSessions();
+                    onToast(t('Đã xoá toàn bộ lịch sử'));
+                  }
+                }}
                 title="Xóa toàn bộ lịch sử trò chuyện"
               >
                 <Trash2 size={13} />
@@ -514,65 +515,7 @@ export function ChatHistoryDrawer({
           </div>
         </div>
 
-        {/* Confirmation Modal for Deleting Single Session */}
-        {sessionToDelete && (
-          <div className="history-confirm-overlay" onClick={() => setSessionToDelete(null)}>
-            <div className="history-confirm-dialog" onClick={e => e.stopPropagation()}>
-              <div className="confirm-icon warning">
-                <Trash2 size={20} />
-              </div>
-              <h4>Xóa cuộc trò chuyện?</h4>
-              <p>
-                Bạn có chắc chắn muốn xóa cuộc trò chuyện <strong>"{sessionToDelete.title}"</strong> ({sessionToDelete.messages.length} tin nhắn)? Hành động này không thể hoàn tác.
-              </p>
-              <div className="confirm-buttons">
-                <button className="outline-button compact" onClick={() => setSessionToDelete(null)}>
-                  Hủy bỏ
-                </button>
-                <button
-                  className="danger-button compact"
-                  onClick={() => {
-                    onDeleteSession(sessionToDelete.id);
-                    onToast(`Đã xóa cuộc trò chuyện "${sessionToDelete.title}"`);
-                    setSessionToDelete(null);
-                  }}
-                >
-                  Xác nhận xóa
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
 
-        {/* Confirmation Modal for Clearing All Sessions */}
-        {confirmClearOpen && (
-          <div className="history-confirm-overlay" onClick={() => setConfirmClearOpen(false)}>
-            <div className="history-confirm-dialog" onClick={e => e.stopPropagation()}>
-              <div className="confirm-icon danger">
-                <AlertCircle size={20} />
-              </div>
-              <h4>Xóa toàn bộ lịch sử?</h4>
-              <p>
-                Toàn bộ <strong>{sessions.length} cuộc trò chuyện</strong> đã lưu sẽ bị xóa vĩnh viễn khỏi máy tính. Bạn nên bấm "Xuất sao lưu" trước khi xóa.
-              </p>
-              <div className="confirm-buttons">
-                <button className="outline-button compact" onClick={() => setConfirmClearOpen(false)}>
-                  Hủy bỏ
-                </button>
-                <button
-                  className="danger-button compact"
-                  onClick={() => {
-                    onClearAllSessions();
-                    onToast('Đã xóa sạch toàn bộ lịch sử trò chuyện');
-                    setConfirmClearOpen(false);
-                  }}
-                >
-                  Xóa tất cả
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

@@ -40,9 +40,9 @@ class Notifier {
   }
 
   /** @returns {boolean} true nếu đã hiện thông báo */
-  notify({ title, body = '', key = '', kind = '', action = '', version = '' }) {
+  notify({ title, body = '', key = '', kind = '', action = '', version = '', release }) {
     if (kind && typeof this.record === 'function') {
-      try { this.record({ title: clip(title, 64) || 'Amee', body: clip(body, 180), kind, key, action, version }); } catch { /* bỏ qua */ }
+      try { this.record({ title: clip(title, 64) || 'Amee', body: clip(body, 180), kind, key, action, version, ...(release && { release }) }); } catch { /* bỏ qua */ }
     }
     if (!this.enabled || !this.supported() || this.windowFocused()) return false;
     const t = this.now();
@@ -91,9 +91,9 @@ class Notifier {
   /** Bản mới: có (kèm cài được hay không), đã tải xong sẵn sàng cài, hoặc lỗi tải. */
   update(event = {}) {
     const v = String(event.version || '');
-    if (event.type === 'ready') return this.notify({ kind: 'update', action: 'install', version: v, key: `update:ready:${v}`, title: `Bản mới ${v} đã sẵn sàng`, body: 'Bấm "Khởi động lại để cập nhật" trên thanh trên cùng khi bạn rảnh.' });
-    if (event.type === 'available') return this.notify({ kind: 'update', action: event.installable ? '' : 'release', version: v, key: `update:available:${v}`, title: `Có bản mới ${v}`, body: event.installable ? 'Amee đang tải bản cập nhật ở chế độ nền.' : 'Mở trang phát hành để tải bộ cài.' });
-    if (event.type === 'error') return this.notify({ kind: 'update', action: 'release', version: v, key: `update:error:${v}`, title: `Không tải được bản ${v}`, body: event.message || 'Thử lại sau hoặc tải từ trang phát hành.' });
+    if (event.type === 'ready') return this.notify({ kind: 'update', action: 'install', version: v, release: event.release, key: `update:ready:${v}`, title: `Bản mới ${v} đã sẵn sàng`, body: 'Bấm "Khởi động lại để cập nhật" trên thanh trên cùng khi bạn rảnh.' });
+    if (event.type === 'available') return this.notify({ kind: 'update', action: event.installable ? '' : 'release', version: v, release: event.release, key: `update:available:${v}`, title: `Có bản mới ${v}`, body: event.installable ? 'Amee đang tải bản cập nhật ở chế độ nền.' : 'Mở trang phát hành để tải bộ cài.' });
+    if (event.type === 'error') return this.notify({ kind: 'update', action: 'release', version: v, release: event.release, key: `update:error:${v}`, title: `Không tải được bản ${v}`, body: event.message || 'Thử lại sau hoặc tải từ trang phát hành.' });
     return false;
   }
 }

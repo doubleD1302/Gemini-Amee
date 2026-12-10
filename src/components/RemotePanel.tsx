@@ -1,3 +1,4 @@
+import { useConfirm } from './ConfirmDialog';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import { Copy, RefreshCw } from 'lucide-react';
@@ -33,6 +34,7 @@ function QrCode({ text, size = 176 }: { text: string; size?: number }) {
  * Mã ghép nối nằm sau dấu # trong link nên không gửi lên server; đổi mã thì mọi điện thoại cũ mất quyền.
  */
 export function RemotePanel() {
+  const confirm = useConfirm();
   const [info, setInfo] = useState<RemoteInfo | null>(null);
   const [port, setPort] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,8 +58,8 @@ export function RemotePanel() {
   };
   const toggle = (on: boolean) => act(() => window.studio.settings.set({ remoteEnabled: on }));
   const savePort = () => act(() => window.studio.settings.set({ remotePort: Number(port) }));
-  const rotate = () => {
-    if (!window.confirm(t('Đổi mã ghép nối? Mọi điện thoại đã ghép nối sẽ mất quyền và phải quét mã mới.'))) return;
+  const rotate = async () => {
+    if (!await confirm('Đổi mã ghép nối', t('Đổi mã ghép nối? Mọi điện thoại đã ghép nối sẽ mất quyền và phải quét mã mới.'), true)) return;
     void act(() => window.studio.remote.rotate());
   };
 

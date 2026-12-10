@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 import { useCallback, useEffect, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { AgentStatus, SessionInfo } from '../types';
@@ -25,6 +27,7 @@ export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChange
   onFilesChanged?: () => void;
   onOpenFileInStudio?: (rel: string, line?: number) => void;
 }) {
+  const confirm = useConfirm();
   const [list, setList] = useState<SessionInfo[]>([{ id: 'main', goal: '', status: 'idle', turn: 0, pending: 0 }]);
   const [active, setActive] = useState('main');
   const [err, setErr] = useState('');
@@ -40,11 +43,11 @@ export function AgentSessions({ connected, workspaceOpen, onToast, onFilesChange
     setErr('');
     window.studio.sessions.create().then(id => { setActive(id); return window.studio.sessions.list(); }).then(setList).catch(e => setErr(errText(e)));
   }, []);
-  const close = useCallback((id: string) => {
+  const close = useCallback(async (id: string) => {
     const s = list.find(x => x.id === id);
-    if (s && s.status !== 'idle' && s.status !== 'done' && s.status !== 'cancelled' && !window.confirm('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?')) return;
+    if (s && s.status !== 'idle' && s.status !== 'done' && s.status !== 'cancelled' && !await confirm('Đóng phiên', t('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?'), true)) return;
     window.studio.sessions.close(id).then(l => { setList(l); setActive(a => (a === id ? 'main' : a)); }).catch(e => setErr(errText(e)));
-  }, [list]);
+  }, [confirm, list]);
 
   const multi = list.length > 1;
   return (

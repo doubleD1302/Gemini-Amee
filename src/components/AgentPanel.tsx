@@ -1,3 +1,4 @@
+import { useConfirm } from './ConfirmDialog';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { agentHandoffText } from '../utils/sessionMenu';
 import type { ReactNode } from 'react';
@@ -185,11 +186,6 @@ function errText(err: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
 }
 
-function confirmCheckpointOverwrite(err: unknown): boolean {
-  const message = errText(err);
-  if (!message.startsWith('Xung đột file:')) throw err;
-  return window.confirm(message + '\nTiếp tục ghi đè?');
-}
 
 type DiffMode = 'unified' | 'split';
 const EDITOR_CHOICES: { id: string; label: string }[] = [
@@ -460,6 +456,12 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
   onOpenFileInStudio?: (rel: string, line?: number) => void;
   onDelegateToCli?: (prompt: string) => void;
 }) {
+  const confirm = useConfirm();
+  function confirmCheckpointOverwrite(err: unknown): Promise<boolean> {
+    const message = errText(err);
+    if (!message.startsWith('Xung đột file:')) throw err;
+    return confirm('Ghi đè thay đổi', message, true);
+  }
   const api = useMemo(() => window.studio.agentFor(sessionId), [sessionId]);
   const [state, setState] = useState<AgentState>(EMPTY);
   const [wtDiff, setWtDiff] = useState<WorktreeDiffResult | null>(null);
@@ -593,7 +595,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     try {
       await api.undo(cp.id);
     } catch (err) {
-      if (!confirmCheckpointOverwrite(err)) return;
+      if (!await confirmCheckpointOverwrite(err)) return;
       await api.undo(cp.id, true);
     }
     refreshCheckpoints();
@@ -605,7 +607,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     try {
       await api.redo(cp.id);
     } catch (err) {
-      if (!confirmCheckpointOverwrite(err)) return;
+      if (!await confirmCheckpointOverwrite(err)) return;
       await api.redo(cp.id, true);
     }
     refreshCheckpoints();
@@ -620,7 +622,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
       onFilesChanged?.();
       onToast(`Đã hoàn tác cả mốc "${label || res.milestoneId}" (${res.count} thay đổi).`);
     } catch (err) {
-      if (!confirmCheckpointOverwrite(err)) return;
+      if (!await confirmCheckpointOverwrite(err)) return;
       const res = await api.undoMilestone(milestoneId, true);
       refreshCheckpoints();
       onFilesChanged?.();
@@ -635,7 +637,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
       onFilesChanged?.();
       onToast(`Đã làm lại mốc "${label || res.milestoneId}" (${res.count} thay đổi).`);
     } catch (err) {
-      if (!confirmCheckpointOverwrite(err)) return;
+      if (!await confirmCheckpointOverwrite(err)) return;
       const res = await api.redoMilestone(milestoneId, true);
       refreshCheckpoints();
       onFilesChanged?.();

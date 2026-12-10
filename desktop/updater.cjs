@@ -106,6 +106,11 @@ class UpdateManager {
 
   snapshot() { return { ...this.state, canInstall: this.state.status === 'ready' && this._installable() }; }
 
+  _releaseEvent(event) {
+    const { notes, publishedAt, url } = this.state;
+    this.onEvent({ ...event, release: { notes, publishedAt, url } });
+  }
+
   _installable() { try { return !!this.canInstall(); } catch { return false; } }
 
   _set(patch) {
@@ -178,16 +183,17 @@ class UpdateManager {
     }
     const latest = tag.replace(/^v/, '');
     const url = safeReleaseUrl(release.html_url) || RELEASES_URL;
+    const publishedAt = typeof release.published_at === 'string' ? release.published_at : '';
     if (compareVersions(latest, this.current) !== 1) {
-      this._set({ status: 'latest', latest, url, checkedAt: Date.now(), message: `Bạn đang dùng bản mới nhất (${this.current}).` });
+      this._set({ status: 'latest', latest, url, publishedAt, checkedAt: Date.now(), message: `Bạn đang dùng bản mới nhất (${this.current}).` });
       return this.snapshot();
     }
     const notes = clipNotes(release.body);
     this.asset = findInstallerAsset(release, latest, this.productName);
     const newVersion = this.state.latest !== latest;
-    this._set({ status: 'available', latest, url, notes, checkedAt: Date.now(), progress: 0,
+    this._set({ status: 'available', latest, url, notes, publishedAt, checkedAt: Date.now(), progress: 0,
       message: this._installable() && this.asset ? `Đang tải bản ${latest}…` : `Có bản mới ${latest}. Mở trang phát hành để tải bộ cài.` });
-    if (newVersion) this.onEvent({ type: 'available', version: latest, url, installable: this._installable() && !!this.asset });
+    if (newVersion) this._releaseEvent({ type: 'available', version: latest, url, installable: this._installable() && !!this.asset });
     if (this._installable() && this.asset) await this.download();
     return this.snapshot();
   }
@@ -250,14 +256,14 @@ class UpdateManager {
       fs.rmSync(part, { force: true });
       this.file = '';
       this._set({ status: 'error', progress: 0, message: `Không tải được bản ${version}: ${err && err.message ? err.message : 'lỗi mạng'}.` });
-      this.onEvent({ type: 'error', version, message: this.state.message });
+      this._releaseEvent({ type: 'error', version, message: this.state.message });
     }
     return this.snapshot();
   }
 
   _ready(version) {
     this._set({ status: 'ready', progress: 1, message: `Bản ${version} đã sẵn sàng. Khởi động lại để cập nhật.` });
-    this.onEvent({ type: 'ready', version, url: this.state.url });
+    this._releaseEvent({ type: 'ready', version, url: this.state.url });
   }
 
   /** Người dùng bấm "Khởi động lại để cập nhật": băm lại tệp, chạy bộ cài cập nhật im lặng rồi thoát app. */

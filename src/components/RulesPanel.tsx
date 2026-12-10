@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+import { useConfirm } from './ConfirmDialog';
 import { useCallback, useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, ScrollText } from 'lucide-react';
 import type { ProjectRules } from '../types';
@@ -21,6 +23,7 @@ const NEW_SKILL_TEMPLATE = '---\ndescription: \n---\n';
  * sau khi người dùng duyệt đúng nội dung đó; mọi văn bản hiển thị/sửa dưới dạng text thuần (textarea/React text).
  */
 export function RulesPanel({ onToast, defaultOpen = false }: { onToast: (message: string) => void; defaultOpen?: boolean }) {
+  const confirm = useConfirm();
   const [open, setOpen] = useState(defaultOpen);
   const [data, setData] = useState<ProjectRules | null>(null);
   const [rules, setRules] = useState('');
@@ -79,7 +82,7 @@ export function RulesPanel({ onToast, defaultOpen = false }: { onToast: (message
             <div key={s.name} className="agent-rules-skill">
               <div><code>{s.name}</code><span>{s.description || '(không có mô tả)'}</span></div>
               <button className="agent-btn small" disabled={busy} onClick={() => setSkill({ name: s.name, text: s.text, isNew: false })}>Sửa</button>
-              <button className="agent-btn small" disabled={busy} onClick={() => { if (window.confirm(`Xoá kỹ năng "${s.name}"?`)) void act(() => window.studio.rules.deleteSkill(s.name), 'Đã xoá kỹ năng.'); }}>Xoá</button>
+              <button className="agent-btn small" disabled={busy} onClick={async () => { if (await confirm('Xoá kỹ năng', t('Kỹ năng “{name}” sẽ bị xoá.', { name: s.name }), true)) void act(() => window.studio.rules.deleteSkill(s.name), 'Đã xoá kỹ năng.'); }}>Xoá</button>
             </div>
           ))}
           {!skill && <button className="agent-btn small" disabled={busy} onClick={() => setSkill({ name: '', text: NEW_SKILL_TEMPLATE, isNew: true })}>+ Thêm kỹ năng</button>}

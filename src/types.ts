@@ -208,6 +208,7 @@ export interface UpdatesApi {
 /** Một thông báo trong hộp thông báo của app (desktop/inbox.cjs). */
 export interface InboxItem {
   id: string; at: number; title: string; body: string; kind: 'update' | 'agent' | 'cli' | 'chat' | 'info';
+  release?: { notes: string; publishedAt: string; url: string };
   key: string; action: '' | 'install' | 'release'; version: string; read: boolean;
 }
 export interface InboxSnapshot { items: InboxItem[]; unread: number }

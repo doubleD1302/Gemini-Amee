@@ -15,7 +15,7 @@ const DL = `https://github.com/${REPO}/releases/download/v0.6.0/Gemini.Project.S
 
 function release(over = {}) {
   return {
-    tag_name: 'v0.6.0', html_url: `https://github.com/${REPO}/releases/tag/v0.6.0`, body: 'Ghi chú\r\n- menu mới', draft: false, prerelease: false,
+    tag_name: 'v0.6.0', html_url: `https://github.com/${REPO}/releases/tag/v0.6.0`, body: 'Ghi chú\r\n- menu mới', published_at: '2026-10-10T00:00:00Z', draft: false, prerelease: false,
     assets: [{ name: 'Gemini.Project.Studio.Setup.0.6.0.exe', size: PAYLOAD.length, digest: 'sha256:' + SHA, browser_download_url: DL }],
     ...over
   };
@@ -90,6 +90,9 @@ test('check → downloads in the background, verifies SHA-256, becomes ready; in
   assert.equal(snap.latest, '0.6.0');
   assert.match(snap.notes, /menu mới/);
   assert.deepEqual(events.map(e => e.type), ['available', 'ready']);
+  for (const event of events) {
+    assert.deepEqual(event.release, { notes: snap.notes, publishedAt: '2026-10-10T00:00:00Z', url: snap.url });
+  }
   assert.ok(states.includes('checking') && states.includes('downloading'));
   const file = path.join(dir, 'Amee-Setup-0.6.0.exe');
   assert.deepEqual(fs.readFileSync(file), PAYLOAD);
@@ -142,7 +145,10 @@ test('copies that cannot self-install (portable, unpacked, dev) only announce th
   assert.equal(snap.status, 'available');
   assert.equal(snap.canInstall, false);
   assert.equal(snap.url, `https://github.com/${REPO}/releases/tag/v0.6.0`);
-  assert.deepEqual(events, [{ type: 'available', version: '0.6.0', url: snap.url, installable: false }]);
+  assert.deepEqual(events, [{
+    type: 'available', version: '0.6.0', url: snap.url, installable: false,
+    release: { notes: snap.notes, publishedAt: '2026-10-10T00:00:00Z', url: snap.url }
+  }]);
   assert.equal(m.fetchFn.calls.length, 1, 'no download');
   assert.equal((await m.installAndRestart()).ok, false);
   assert.equal(spawned.length, 0);
