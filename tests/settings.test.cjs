@@ -257,6 +257,7 @@ test('autoUpdate setting: on by default (user decision 2026-12-10), boolean only
   assert.throws(() => store.set({ autoUpdate: 'yes' }), /bật\/tắt/);
   store.set({ autoUpdate: false });
   assert.equal(new SettingsStore(path.join(dir, 'settings.json')).get().autoUpdate, false);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('context budget is set in TOKENS; an old character-based value is migrated and the meter gets tokens × 3.5 characters', () => {

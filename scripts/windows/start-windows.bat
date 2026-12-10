@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 
 echo ┌──────────────────────────────────────────────────────────────┐
 echo │              GEMINI PROJECT STUDIO - KHỞI ĐỘNG               │
@@ -36,7 +36,7 @@ call npm run dev
 if errorlevel 1 (
   echo.
   echo [LỖI] Ứng dụng đã dừng với mã lỗi.
-  echo Nếu gặp lỗi kết nối hoặc file bị khóa, hãy nhấp đúp repair-windows.bat
+  echo Nếu gặp lỗi kết nối hoặc file bị khóa, hãy nhấp đúp scripts\windows\repair-windows.bat
   pause
   exit /b 1
 )
@@ -69,8 +69,8 @@ echo [LỖI] Quá trình tải thư viện chưa hoàn tất (thường do mạn
 echo ==============================================================
 echo [GIẢI PHÁP]:
 echo 1. Hãy đóng cửa sổ này.
-echo 2. Nhấp đúp vào file 'repair-windows.bat' trong thư mục này để sửa tự động.
-echo 3. Bạn cũng có thể mở file 'HUONG_DAN_NHANH.html' để xem hướng dẫn chi tiết.
+echo 2. Nhấp đúp vào file 'scripts\windows\repair-windows.bat' để sửa tự động.
+echo 3. Bạn cũng có thể mở file 'docs\HUONG_DAN_NHANH.html' để xem hướng dẫn chi tiết.
 echo.
 pause
 exit /b 1

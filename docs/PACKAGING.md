@@ -6,12 +6,12 @@ npm test && npx tsc --noEmit
 npm run package:win        # vite build + electron-builder --win → release/
 ```
 Kết quả trong `release/` (đã nằm trong `.gitignore`):
-- `Gemini Project Studio Setup <version>.exe` — bộ cài NSIS (tên lấy từ `package.json`; `cap-nhat-extension.bat` cũng đọc phiên bản từ đó).
+- `Gemini Project Studio Setup <version>.exe` — bộ cài NSIS (tên lấy từ `package.json`; `scripts/windows/cap-nhat-extension.bat` cũng đọc phiên bản từ đó).
   Bộ cài có các trang: chọn thư mục cài → **Lối tắt** (ô chọn "Tạo lối tắt trên màn hình Desktop" / "Tạo lối tắt trong menu Start", mặc định chọn cả hai) → cài → chạy Amee. Trang lối tắt nằm ở `build/installer.nsh` (lưu UTF-8 có BOM; các hàm trang phải ở trong macro `customPageAfterChangeDir` vì file được nạp trước MUI2). electron-builder không tự tạo lối tắt (`createDesktopShortcut`/`createStartMenuShortcut` = false); lối tắt do script tạo, gắn AppUserModelID (`${APP_ID}`) để thông báo Windows hiện đúng tên, và chỉ bị xoá khi gỡ cài thật (không xoá khi cập nhật). Cài im lặng `/S` bỏ qua trang và tạo cả hai. Giao diện bộ cài tiếng Việt (`language: 1066`).
 - `Gemini Project Studio <version> Portable.exe` — bản chạy thẳng.
 - `release/win-unpacked/` — dùng để kiểm tra nhanh nội dung đóng gói.
 
-Quy tắc đóng gói (bất biến an toàn): chỉ `dist/`, `desktop/`, `public/`, `package.json` vào `app.asar`; **không** đóng gói `node_modules` runtime (ứng dụng không có dependency runtime ngoài Electron), không đóng gói `tests/`, `docs/`, file `.env`/khoá. `extension/` và `HUONG_DAN_NHANH.html` được chép vào `resources/` (extraResources) để người dùng nạp vào Chrome/Edge.
+Quy tắc đóng gói (bất biến an toàn): chỉ `dist/`, `desktop/`, `public/`, `package.json` vào `app.asar`; **không** đóng gói `node_modules` runtime (ứng dụng không có dependency runtime ngoài Electron), không đóng gói `tests/`, `docs/`, file `.env`/khoá. `extension/` và `docs/HUONG_DAN_NHANH.html` được chép vào `resources/` (extraResources) để người dùng nạp vào Chrome/Edge.
 
 `build.publish` đặt `null` có chủ đích: `npm run package:win` **không bao giờ tự đăng** bản phát hành lên GitHub.
 
@@ -37,7 +37,7 @@ Kiểm tra sau khi ký: `Get-AuthenticodeSignature "release\Gemini Project Studi
      ```
      GitHub đổi dấu cách trong tên tệp thành dấu chấm và tự tính `digest` sha256 — updater chấp nhận cả hai dạng tên và từ chối tệp không có digest.
 - Kiểm tra thủ công cũ (`app:check-update`, `desktop/update-check.cjs`) vẫn còn cho tương thích.
-- Extension (thư mục `extension/`) cập nhật bằng cách chép lại thư mục (hoặc chạy `cap-nhat-extension.bat`) rồi bấm Reload ở `chrome://extensions`. Tab Bridge cho biết extension có khớp phiên bản/giao thức với Studio hay không.
+- Extension (thư mục `extension/`) cập nhật bằng cách chép lại thư mục (hoặc chạy `scripts\windows\cap-nhat-extension.bat`) rồi bấm Reload ở `chrome://extensions`. Tab Bridge cho biết extension có khớp phiên bản/giao thức với Studio hay không.
 
 ## Danh sách kiểm tra phát hành
 1. `npm test` xanh, `npx tsc --noEmit` exit 0, `npx vite build` OK.

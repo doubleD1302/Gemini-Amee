@@ -1,6 +1,6 @@
 'use strict';
 // Hộp thông báo trong app: lưu bền ngoài project, chống trùng, đọc/xoá, dữ liệu trên đĩa không tin cậy; Notifier ghi vào đó.
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,7 +8,9 @@ const path = require('node:path');
 const { Inbox, MAX_ITEMS } = require('../desktop/inbox.cjs');
 const { Notifier } = require('../desktop/notify.cjs');
 
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'amee-inbox-')), 'notifications.json');
+const tempDirs = [];
+after(() => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+const tmpFile = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-inbox-')); tempDirs.push(d); return path.join(d, 'notifications.json'); };
 
 test('add, dedupe by key, mark read, remove, clear — and it all survives a restart', () => {
   const file = tmpFile();

@@ -2,7 +2,7 @@
 
 Chào mừng bạn đến với **Gemini Project Studio**! Đây là công cụ trợ lý mã nguồn thông minh trên máy tính (Desktop App), giúp bạn trò chuyện, tìm hiểu và phát triển dự án mã nguồn của mình thông qua tài khoản **Gemini Web** miễn phí — **không cần API key, không tốn phí đăng ký, và kiểm soát an toàn đa lớp cho dữ liệu của bạn.**
 
-> 💡 **Dành cho người mới:** Bạn có thể nhấp đúp mở file [`HUONG_DAN_NHANH.html`](file:///HUONG_DAN_NHANH.html) ngay trong trình duyệt Chrome hoặc Edge để xem cẩm nang trực quan với sơ đồ hình ảnh và checklist từng bước!
+> 💡 **Dành cho người mới:** Bạn có thể nhấp đúp mở file [`docs/HUONG_DAN_NHANH.html`](HUONG_DAN_NHANH.html) ngay trong trình duyệt Chrome hoặc Edge để xem cẩm nang trực quan với sơ đồ hình ảnh và checklist từng bước!
 
 ---
 
@@ -25,10 +25,10 @@ Node.js là nền tảng giúp ứng dụng chạy được trên máy tính c�
 
 ### Bước 2: Khởi động Studio
 1. Giải nén toàn bộ thư mục ứng dụng vào máy tính.
-2. Nhấp đúp chuột vào file **`start-windows.bat`**.
+2. Nhấp đúp chuột vào file **`scripts\windows\start-windows.bat`**.
 3. *Ở lần chạy đầu tiên*, ứng dụng sẽ tự động tải các gói thư viện cần thiết trong khoảng 1–2 phút. Sau đó, cửa sổ Gemini Project Studio sẽ tự động hiện lên!
 
-> ⚠️ **Mẹo sửa lỗi:** Nếu bạn thấy báo lỗi mạng hoặc `ECONNRESET` khi cài đặt lần đầu, hãy đóng cửa sổ lại và nhấp đúp vào file **`repair-windows.bat`** để hệ thống tự động sửa lỗi và tải lại.
+> ⚠️ **Mẹo sửa lỗi:** Nếu bạn thấy báo lỗi mạng hoặc `ECONNRESET` khi cài đặt lần đầu, hãy đóng cửa sổ lại và nhấp đúp vào file **`scripts\windows\repair-windows.bat`** để hệ thống tự động sửa lỗi và tải lại.
 
 ---
 
@@ -105,10 +105,10 @@ Dưới đây là những câu hỏi mẫu bạn có thể hỏi Gemini về d�
 
 ## 6. Xử lý các sự cố thường gặp (Troubleshooting)
 
-- **Lỗi: Không tìm thấy Node.js khi chạy `start-windows.bat`:**
+- **Lỗi: Không tìm thấy Node.js khi chạy `scripts\windows\start-windows.bat`:**
   - *Giải pháp:* Tải và cài đặt Node.js 22 LTS từ [nodejs.org](https://nodejs.org/). Cài xong hãy tắt Command Prompt và mở lại.
 - **Lỗi: Tải bị ngắt quãng `ECONNRESET` hoặc tải lâu:**
-  - *Giải pháp:* Đóng mọi cửa sổ và nhấp đúp chạy file **`repair-windows.bat`**. Chọn nguồn số 1 hoặc số 2 để tải lại.
+  - *Giải pháp:* Đóng mọi cửa sổ và nhấp đúp chạy file **`scripts\windows\repair-windows.bat`**. Chọn nguồn số 1 hoặc số 2 để tải lại.
 - **Extension báo "Chưa kết nối" (Offline):**
   - *Giải pháp:* Kiểm tra xem ứng dụng Desktop Studio có đang mở hay không. Bấm lại nút "Copy mã kết nối (Pairing JSON)" trong tab Bridge của Studio rồi dán lại vào Extension.
 - **Lỗi: "Không thấy nút Send trên Gemini Web":**

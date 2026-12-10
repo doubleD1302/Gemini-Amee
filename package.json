@@ -90,7 +90,7 @@
         "to": "extension"
       },
       {
-        "from": "HUONG_DAN_NHANH.html",
+        "from": "docs/HUONG_DAN_NHANH.html",
         "to": "HUONG_DAN_NHANH.html"
       }
     ],

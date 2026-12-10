@@ -8,10 +8,10 @@ This project requires npm packages and a separate Electron executable download. 
 
 1. Close the failed command window. Quit Electron and close VS Code terminals using this project.
 2. Open the unpacked `gemini-project-studio` folder.
-3. Double-click **`repair-windows.bat`**.
+3. Double-click **`scripts\windows\repair-windows.bat`**.
 4. Allow removal of the incomplete `node_modules` folder. **The script will not delete your project source code.**
 5. Choose **1** for Electron's official GitHub download source. If GitHub downloads repeatedly fail on your network, rerun the repair script and choose **2** to use `https://npmmirror.com/mirrors/electron/` (independent third-party source; choose it only if you trust it).
-6. Once installed, choose to launch the app, or run `start-windows.bat` normally.
+6. Once installed, choose to launch the app, or run `scripts\windows\start-windows.bat` normally.
 
 If Windows says files are locked, close any processes using the folder or restart Windows before retrying. If `ECONNRESET` persists, try another internet connection or check whether your proxy/firewall blocks GitHub release downloads.
 

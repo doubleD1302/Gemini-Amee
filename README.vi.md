@@ -32,7 +32,9 @@ Mở mục **Dự án** ở thanh bên để gom các thư mục và chat, chọ
 
 ## Chạy Amee
 
-Nút tải mở trang GitHub Releases. Nếu trang chưa có bộ cài, hãy tải mã nguồn ZIP hoặc clone repo. Cần Node.js 22 trở lên.
+Tải `Gemini.Project.Studio.Setup.X.Y.Z.exe` từ [GitHub Releases](https://github.com/doubleD1302/Gemini-Amee/releases/latest) rồi chạy. Bản đã cài tự kiểm tra bản mới và hiện nút **Khởi động lại để cập nhật** khi sẵn sàng (Cài đặt → Cập nhật).
+
+Chạy từ mã nguồn (cần Node.js 22 trở lên):
 
 ```sh
 git clone https://github.com/doubleD1302/Gemini-Amee.git
@@ -41,7 +43,7 @@ npm ci
 npm run dev
 ```
 
-Trên Windows, `npm run package:win` tạo bộ cài và bản chạy thẳng trong thư mục `release/`. Xem [hướng dẫn đóng gói](docs/PACKAGING.md) để biết tên file và cách ký số.
+Trên Windows có thể nhấp đúp `scripts\windows\start-windows.bat`. `npm run package:win` tạo bộ cài và bản chạy thẳng trong thư mục `release/`. Xem [hướng dẫn đóng gói](docs/PACKAGING.md) để biết tên file và cách ký số.
 
 ### Kết nối Gemini Web
 

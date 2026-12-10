@@ -32,7 +32,9 @@ Open **Project** in the sidebar to group local folders and chats, choose a prima
 
 ## Run it
 
-The download button opens GitHub Releases. If the page is empty, use the source ZIP or clone the repository. Install Node.js 22 or later.
+Download `Gemini.Project.Studio.Setup.X.Y.Z.exe` from [GitHub Releases](https://github.com/doubleD1302/Gemini-Amee/releases/latest) and run it. Installed copies check for new versions and show **Restart to update** when one is ready (Settings → Updates).
+
+To run from source, install Node.js 22 or later:
 
 ```sh
 git clone https://github.com/doubleD1302/Gemini-Amee.git
@@ -41,7 +43,7 @@ npm ci
 npm run dev
 ```
 
-On Windows, `npm run package:win` creates the installer and portable executable in `release/`. See [packaging instructions](docs/PACKAGING.md) for filenames and signing details.
+On Windows you can also double-click `scripts\windows\start-windows.bat`. `npm run package:win` creates the installer and portable executable in `release/`. See [packaging instructions](docs/PACKAGING.md) for filenames and signing details.
 
 ### Connect Gemini Web
 

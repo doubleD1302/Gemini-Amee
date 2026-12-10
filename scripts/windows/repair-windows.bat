@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 chcp 65001 >nul
-cd /d "%~dp0"
+cd /d "%~dp0..\.."
 
 echo ┌──────────────────────────────────────────────────────────────┐
 echo │          GEMINI PROJECT STUDIO - CÔNG CỤ SỬA LỖI             │
@@ -66,7 +66,7 @@ exit /b 0
 echo.
 echo [LỖI] Windows không thể xóa thư mục 'node_modules' vì đang có ứng dụng mở file trong đó.
 echo Vui lòng đóng VS Code, Terminal hoặc trình duyệt đang chạy trong thư mục này.
-echo Sau đó hãy chạy lại file repair-windows.bat.
+echo Sau đó hãy chạy lại file scripts\windows\repair-windows.bat.
 pause
 exit /b 1
 
@@ -74,7 +74,7 @@ exit /b 1
 echo.
 echo [LỖI] Quá trình tải vẫn gặp trục trặc do kết nối mạng.
 echo Vui lòng kiểm tra lại đường truyền Internet hoặc chuyển sang nguồn mirror số 2.
-echo Xem thêm chi tiết trong file WINDOWS_INSTALL_FIX.md hoặc HUONG_DAN_NHANH.html.
+echo Xem thêm chi tiết trong file docs\WINDOWS_INSTALL_FIX.md hoặc docs\HUONG_DAN_NHANH.html.
 pause
 exit /b 1
 

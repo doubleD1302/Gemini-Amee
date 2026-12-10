@@ -3142,7 +3142,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   {connection.extension && connection.extension.status !== 'unknown' && (
                     <small className={'bridge-compat ' + connection.extension.status} role="status">
                       {connection.extension.status === 'ok' && `Extension khớp phiên bản (v${connection.extension.version}, giao thức ${connection.extension.protocol}) ✓`}
-                      {connection.extension.status === 'outdated' && `Extension CŨ${connection.extension.version ? ` (v${connection.extension.version})` : ''}: chạy cap-nhat-extension.bat rồi bấm Reload ở trang extensions của trình duyệt.`}
+                      {connection.extension.status === 'outdated' && `Extension CŨ${connection.extension.version ? ` (v${connection.extension.version})` : ''}: chạy scripts\\windows\\cap-nhat-extension.bat rồi bấm Reload ở trang extensions của trình duyệt.`}
                       {connection.extension.status === 'newer' && `Extension mới hơn Amee (v${connection.extension.version}): hãy cập nhật ứng dụng Amee.`}
                     </small>
                   )}

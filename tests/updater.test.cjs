@@ -1,6 +1,6 @@
 'use strict';
 // Tự cập nhật qua GitHub Releases: chỉ đúng repo, chỉ máy chủ tệp GitHub, xác minh SHA-256, chỉ cài khi người dùng bấm.
-const { test } = require('node:test');
+const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -38,8 +38,12 @@ function fakeFetch({ rel = release(), body = PAYLOAD, redirectTo = 'https://rele
   return fn;
 }
 
+const tempDirs = [];
+after(() => { for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true }); });
+
 function manager(over = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-upd-'));
+  tempDirs.push(dir);
   const events = [];
   const states = [];
   const spawned = [];
