@@ -179,6 +179,9 @@
       'video', 'audio', 'response-element img', '.attachment-container img'
     ],
     responseFileLink: ['a[download]', 'a[href^="blob:"]'],
+    // Khung media Gemini dựng TRƯỚC khi ảnh/video/nhạc có xong (ĐÃ thấy thật 2026-12-11: generated-image > div.loader rồi single-image > img).
+    // Còn khung mà chưa có media bên trong ⇒ Gemini đang tạo, extension phải chờ chứ không chốt câu trả lời chỉ có chữ/trống.
+    responseMediaContainer: ['generated-image', 'generated-video', 'generated-music'],
     // Tiến trình suy nghĩ (ĐÃ thấy thật 2026-12-09): trong lúc trả lời, Gemini hiện TỪNG bước một dòng
     // thinking-overlay > div.thinking-container > div.animated-thinking-content > span ("Evaluating…"); xong thì trống.
     // Giao diện cũ có khung suy nghĩ đầy đủ (model-thoughts / .thoughts-content) — giữ làm dự phòng, chưa thấy thật.
@@ -1242,6 +1245,28 @@
     return out.slice(0, opts.max || 8);
   }
 
+  const MEDIA_CONTAINER_KIND = { 'generated-image': 'image', 'generated-video': 'video', 'generated-music': 'music' };
+  /**
+   * Khung media của Gemini trong câu trả lời mà CHƯA có ảnh/video/âm thanh dùng được (đang tạo): ['image'|'video'|'music', …].
+   * Không phụ thuộc công cụ đã chọn: người dùng có thể nhờ "vẽ…" bằng lời mà không bật "Tạo hình ảnh".
+   */
+  function findPendingMedia(responseEl) {
+    if (!responseEl) return [];
+    const sel = SELECTORS.responseMediaContainer.join(', ');
+    const out = [];
+    for (const box of safeAll(responseEl, sel).list) {
+      let nested = false;
+      for (let p = box.parentElement; p && p !== responseEl; p = p.parentElement) {
+        if (MEDIA_CONTAINER_KIND[String(p.tagName || '').toLowerCase()]) { nested = true; break; }
+      }
+      if (nested) continue;
+      try { if (isOwnUi(box) || (box.closest && box.closest(MEDIA_SKIP))) continue; } catch (_) {}
+      if (findResponseMedia(box).length) continue;
+      out.push(MEDIA_CONTAINER_KIND[String(box.tagName || '').toLowerCase()] || 'image');
+    }
+    return out;
+  }
+
   function cleanLine(t, max) {
     return String(t == null ? '' : t).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
   }
@@ -1286,7 +1311,7 @@
 
   const api = {
     readThinkingStep, findElicitations,
-    TOOL_DEFS, TOOL_IDS, UPLOAD_DEFS, findToolsButton, findToolMenuItems, matchToolOption, matchUploadOption, findToolChips, chipMatchesTool, findPersonalToggle, findResponseMedia,
+    TOOL_DEFS, TOOL_IDS, UPLOAD_DEFS, findToolsButton, findToolMenuItems, matchToolOption, matchUploadOption, findToolChips, chipMatchesTool, findPersonalToggle, findResponseMedia, findPendingMedia,
     SELECTORS, TARGETS, findFirst, findComposer, findResponses, findResponseContent, findResponseParts, findStopButton, findNewChat,
     findCodeBlocks, findSendButton, countAttachmentPreviews, findFileInputs,
     findModelSwitcher, extractModelNameFromLabel, readCurrentModel, findModelMenuItems, matchModelOption,

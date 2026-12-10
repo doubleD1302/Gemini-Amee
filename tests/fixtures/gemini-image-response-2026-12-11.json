@@ -1,0 +1,45 @@
+{
+  "_note": "Chụp từ Gemini Web thật (Chrome, giao diện tiếng Việt) ngày 2026-12-11: câu trả lời 'Vẽ một quả táo đỏ' chỉ có ảnh, không có chữ. URL đã che. Khi ảnh đã hiện, Gemini đã THU HỒI blob: (fetch/XHR đều 'Failed to fetch') nhưng <img> vẫn hiển thị và vẽ được lên canvas (PNG 2336x1752). div.loader vẫn ở lại trong generated-image sau khi tải xong. Bỏ svg/mat-icon/gem-icon/mat-menu và lớp ng-/mat-/mdc-/enable-.",
+  "loaded": ["model-response", {},
+    ["model-response-content", {},
+      ["div", { "class": "collapsible-content-wrapper" },
+        ["structured-content-container", { "class": "model-response-text contains-extensions-response has-thoughts" },
+          ["div", { "class": "container" },
+            ["message-content", {},
+              ["div", { "class": "markdown markdown-main-panel md-content", "aria-busy": "false" },
+                ["div", { "class": "attachment-container generated-images md-has-block-component" },
+                  ["response-element", { "class": "no-md" },
+                    ["generated-image", { "class": "luminous-layout persistent-visibility dynamic-sizing" },
+                      ["div", { "class": "loader" }],
+                      ["single-image", { "class": "generated-image large luminous-layout" },
+                        ["div", { "class": "image-container replace-fife-images-at-export" },
+                          ["div", { "class": "overlay-container" },
+                            ["button", { "class": "image-button" },
+                              ["img", { "class": "image animate loaded", "src": "blob:https://gemini.google.com/REDACTED" }]
+                            ],
+                            ["div", { "class": "generated-image-controls persistent-visibility hide-from-message-actions" },
+                              ["download-generated-image-button", {},
+                                ["gem-icon-button", { "class": "on-hover-button gem-button gem-button-badge-size-small gem-button-size-small gem-button-type-translucent lm-enabled", "data-test-id": "download-generated-image-button" },
+                                  ["button", { "aria-label": "Tải hình ảnh có kích thước đầy đủ xuống" }, ["span", {}], ["span", {}], ["span", {}]]
+                                ]
+                              ],
+                              ["generated-image-overflow-menu", {},
+                                ["gem-icon-button", { "class": "on-hover-button gem-button gem-button-badge-size-small gem-button-size-small gem-button-type-translucent lm-enabled" },
+                                  ["button", { "aria-label": "Lựa chọn khác" }, ["span", {}], ["span", {}], ["span", {}]]
+                                ]
+                              ]
+                            ]
+                          ]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    ]
+  ]
+}

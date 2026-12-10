@@ -270,7 +270,8 @@ test('extension gives up a job whose answer stays empty after Gemini stops (tab 
   assert.match(cap,/active\.sawBusy && quietFor > T\.emptyAfterBusy/);
   assert.match(cap,/T\.giveUpNoText/);
   assert.match(cap,/active = null;\s*return;/);
-  assert.match(cap,/if \(!isBusy && !mediaTool\)/,'media tools keep their own longer wait');
+  // mediaKind = công cụ media đã bật HOẶC khung media Gemini đang tạo (findPendingMedia) — cả hai có hạn chờ riêng, dài hơn.
+  assert.match(cap,/if \(!isBusy && !mediaKind\)/,'media tools and pending media frames keep their own longer wait');
 });
 
 test('malformed tool attempt triggers up to two format-retry nudges, then asks the user',async()=>{

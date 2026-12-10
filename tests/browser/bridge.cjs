@@ -42,6 +42,39 @@ const fixture = '<div class="input-area"><textarea aria-label="prompt"></textare
       const prompt = document.querySelector('textarea').value + (preview ? ' +file(' + preview.dataset.chars + ')' : '');
       if (preview) preview.remove();
       document.querySelector('textarea').value = '';
+      // /app/image…: giống Gemini thật 2026-12-11 — khung generated-image (div.loader) hiện trước, không có nút Dừng, ảnh blob: tới sau 5s
+      // và URL blob: bị THU HỒI ngay khi ảnh tải xong. /app/imagetext…: có thêm một câu chữ hiện ngay từ đầu.
+      if (flags.includes('image')) {
+        const q = document.createElement('user-query');
+        q.textContent = prompt;
+        const r = document.createElement('model-response');
+        const content = document.createElement('message-content');
+        if (flags.includes('imagetext')) { const p = document.createElement('p'); p.textContent = 'Here is your apple'; content.append(p); }
+        const gen = document.createElement('generated-image');
+        const loader = document.createElement('div');
+        loader.className = 'loader';
+        gen.append(loader);
+        content.append(gen);
+        r.append(content);
+        document.querySelector('main').append(q, r);
+        setTimeout(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 320; canvas.height = 200;
+          const g = canvas.getContext('2d');
+          g.fillStyle = '#d22'; g.fillRect(0, 0, 320, 200);
+          canvas.toBlob(blob => {
+            const url = URL.createObjectURL(blob);
+            const single = document.createElement('single-image');
+            const img = document.createElement('img');
+            img.className = 'image';
+            img.onload = () => { URL.revokeObjectURL(url); img.classList.add('loaded'); };
+            img.src = url;
+            single.append(img);
+            gen.append(single);
+          }, 'image/png');
+        }, 5000);
+        return;
+      }
       if (flags.includes('stall')) {
         const q = document.createElement('user-query');
         q.textContent = prompt;
@@ -586,6 +619,28 @@ test('a page that refuses the .txt file gets the full prompt, sent once', { time
   assert.equal(bridge.getJob(fallback.id).delivery, 'inline_fallback');
   await expect(page.locator('user-query')).toHaveCount(1);
 });
+
+for (const [slug, text] of [['image1', ''], ['imagetext1', 'Here is your apple']]) {
+  test(`an image Gemini is still generating is awaited and delivered even after its blob: URL is revoked (${slug})`, { timeout: 45000 }, async t => {
+    const conversation = 'https://gemini.google.com/app/' + slug;
+    const { bridge } = await openFixture(t, conversation);
+    const received = [];
+    bridge.onReceiveFile = async ({ name, kind, data }) => {
+      received.push({ name, kind, data });
+      return { id: 'f' + received.length, name, mime: 'image/png', size: data.length, kind };
+    };
+    // Không bật công cụ "Tạo hình ảnh": người dùng chỉ nhờ vẽ bằng lời.
+    const job = bridge.enqueue('q', 'Draw an apple', [], { expectConversation: conversation });
+    await expect.poll(() => bridge.getJob(job.id).status, { timeout: 30000 }).toBe('final');
+    const done = bridge.getJob(job.id);
+    assert.equal(done.answer, text);
+    assert.equal(done.fileErrors, 0);
+    assert.equal(done.files.length, 1);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].kind, 'image');
+    assert.deepEqual([...received[0].data.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'PNG chụp từ ảnh đang hiển thị');
+  });
+}
 
 test('a turn that stays busy without text or new thinking steps is stopped and reported as stalled', { timeout: 45000 }, async t => {
   const conversation = 'https://gemini.google.com/app/stall1';

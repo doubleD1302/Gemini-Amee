@@ -557,6 +557,7 @@
   // Cấu trúc menu đã đọc trên Gemini thật 2026-12-09 (tests/fixtures/gemini-tools-menu-2026-12.json). Bấm thật bằng extension CHƯA kiểm chứng.
   const TOOL_LABELS = { search: 'Tìm kiếm trên Google', image: 'Tạo hình ảnh', video: 'Tạo video', music: 'Tạo nhạc', canvas: 'Canvas', deep_research: 'Deep Research', guided: 'Học có hướng dẫn' };
   const MEDIA_WAIT_MS = { image: 90000, video: 360000, music: 180000 };
+  const mediaWaitBadge = kind => kind === 'video' ? 'Đang chờ Gemini tạo xong video…' : kind === 'music' ? 'Đang chờ Gemini tạo xong bản nhạc…' : 'Đang chờ Gemini tạo xong ảnh…';
   const toolItems = () => S.findToolMenuItems(document, { isVisible: visible });
   const toolChips = () => S.findToolChips(document, { isVisible: visible });
 
@@ -686,6 +687,35 @@
     return btoa(s);
   }
 
+  /**
+   * Ảnh đang HIỂN THỊ trên trang → PNG qua canvas. Gemini thu hồi URL blob: ngay sau khi ảnh tải xong
+   * (ĐÃ thấy thật 2026-12-11: fetch/XHR đều "Failed to fetch") nhưng <img> vẫn vẽ được; blob cùng nguồn nên canvas không bị "taint".
+   */
+  async function imageElementBytes(img) {
+    if (!img || String(img.tagName || '').toLowerCase() !== 'img') throw new Error('Không có phần tử ảnh.');
+    if (!img.complete || !img.naturalWidth) { try { await Promise.race([img.decode(), pause(5000)]); } catch (_) {} }
+    const w = img.naturalWidth, h = img.naturalHeight;
+    if (!w || !h) throw new Error('Ảnh chưa tải xong.');
+    if (w * h > 50e6) throw new Error('Ảnh quá lớn.');
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw new Error('Không chụp được ảnh.');
+    return await blob.arrayBuffer();
+  }
+
+  async function blobUrlBytes(m) {
+    try {
+      const res = await fetch(m.url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.arrayBuffer();
+    } catch (err) {
+      if (m.kind === 'image') return await imageElementBytes(m.el);
+      throw err;
+    }
+  }
+
   /** Gửi các tệp media của câu trả lời về Amee (qua background). Trả { sent, failed }. */
   async function uploadMedia(jobId, media) {
     let sent = 0, failed = 0;
@@ -694,8 +724,7 @@
         let msg;
         if (/^blob:/i.test(m.url)) {
           // blob: chỉ đọc được trong trang → đọc ở đây rồi chuyển cho background (giới hạn 40MB vì tin nhắn extension có trần).
-          const res = await fetch(m.url);
-          const buf = await res.arrayBuffer();
+          const buf = await blobUrlBytes(m);
           if (buf.byteLength > 40 * 1024 * 1024) throw new Error('Tệp quá lớn để chuyển từ trang (> 40MB).');
           msg = { type: 'GPS_FILE', id: jobId, lease: active?.lease || '', name: m.name, kind: m.kind, data: bytesToBase64(buf) };
         } else {
@@ -1217,12 +1246,19 @@
     const newStep = trackThinking();
     if (text && !active.firstTextAt) active.firstTextAt = Date.now();
     const mediaTool = MEDIA_WAIT_MS[active.tool] ? active.tool : '';
+    // Khung ảnh/video/nhạc Gemini đang tạo (có cả khi người dùng chỉ nhờ "vẽ…" bằng lời, không bật công cụ).
+    const pendingMedia = S.findPendingMedia(lastResponseEl());
+    const mediaKind = mediaTool || (MEDIA_WAIT_MS[pendingMedia[0]] ? pendingMedia[0] : '');
     if (newStep || text) active.lastProgressAt = Date.now();
-    if (!text && (isBusy || !S.findResponseMedia(lastResponseEl()).length)) {
+    // Gemini đã thôi trả lời chữ nhưng media còn đang tạo: chờ tối đa MEDIA_WAIT_MS kể từ lúc bắt đầu chờ, hết hạn thì chốt với phần đã có.
+    const mediaWaiting = !isBusy && !!mediaKind && (pendingMedia.length > 0 || !S.findResponseMedia(lastResponseEl()).length);
+    if (mediaWaiting) active.mediaWaitSince ||= Date.now();
+    const mediaExpired = mediaWaiting && Date.now() - active.mediaWaitSince > MEDIA_WAIT_MS[mediaKind];
+    if (!text && !mediaExpired && (isBusy || pendingMedia.length || !S.findResponseMedia(lastResponseEl()).length)) {
       if (isBusy) active.lastBusyAt = Date.now();
       // Treo: nút Dừng vẫn hiện nhưng lâu không có chữ lẫn bước suy nghĩ mới. Tín hiệu sống bên dưới làm bridge không bao giờ hết giờ,
       // nên extension tự dừng lượt này và báo 'stalled' (Amee mở chat mới, gửi lại bằng tệp).
-      if (isBusy && !mediaTool && Date.now() - (active.lastProgressAt || active.started) > T.stallNoProgress) {
+      if (isBusy && !mediaKind && Date.now() - (active.lastProgressAt || active.started) > T.stallNoProgress) {
         const turn = active;
         setBadge('Gemini bị treo · đang dừng lượt này', 'error');
         await stopGenerating(turn);
@@ -1233,7 +1269,7 @@
       }
       // Gemini đã thôi trả lời mà không có chữ/tệp nào (khung trống). Trước đây job bị giữ mãi: tab ngừng hỏi việc,
       // Amee báo mất kết nối và mọi lần "Thử lại" đều treo. Báo lỗi rõ ràng rồi nhả job (kể cả khi chỉ thấy khung suy nghĩ rồi tắt).
-      if (!isBusy && !mediaTool) {
+      if (!isBusy && !mediaKind) {
         const lastActiveAt = Math.max(active.lastBusyAt || 0, active.lastThinkingAt || 0) || active.started;
         const quietFor = Date.now() - lastActiveAt;
         const thoughtDone = Boolean(active.thoughts && active.thoughts.length && !curThought);
@@ -1245,12 +1281,13 @@
         }
       }
       // Gemini đang "suy nghĩ"/đang tạo media chưa có chữ: gửi ngay bước suy nghĩ mới, hoặc tín hiệu sống để Amee không coi là treo.
-      if (newStep || ((isBusy || mediaTool) && Date.now() - (active.lastKeepAlive || 0) > 20000)) {
+      if (newStep || ((isBusy || mediaKind) && Date.now() - (active.lastKeepAlive || 0) > 20000)) {
         active.lastKeepAlive = Date.now();
-        const rep = await report('sent', mediaTool ? 'Gemini đang tạo nội dung…' : 'Gemini đang suy nghĩ…', thinkingExtra()).catch(() => null);
+        const rep = await report('sent', mediaKind ? 'Gemini đang tạo nội dung…' : 'Gemini đang suy nghĩ…', thinkingExtra()).catch(() => null);
         if (rep === 'cancelled' || !active) return;
         if (newStep) setBadge('Gemini đang suy nghĩ: ' + active.thoughts[active.thoughts.length - 1].slice(0, 60), 'working');
       }
+      if (mediaWaiting && !newStep) setBadge(mediaWaitBadge(mediaKind), 'working');
       return;
     }
 
@@ -1282,19 +1319,26 @@
       }
     }
 
-    // Công cụ tạo ảnh/video/nhạc: nút Dừng có thể tắt trước khi media xuất hiện → chờ thêm (giữ tín hiệu sống cho Amee).
-    if (!force && mediaTool && !S.findResponseMedia(lastResponseEl()).length && Date.now() - active.started < MEDIA_WAIT_MS[mediaTool]) {
+    // Ảnh/video/nhạc: nút Dừng có thể tắt trước khi media xuất hiện (khung vẫn đang tạo) → chờ thêm (giữ tín hiệu sống cho Amee).
+    if (!force && mediaWaiting && !mediaExpired) {
       if (Date.now() - (active.lastKeepAlive || 0) > 20000) {
         active.lastKeepAlive = Date.now();
         await report('streaming', text).catch(() => {});
       }
-      setBadge(mediaTool === 'video' ? 'Đang chờ Gemini tạo xong video…' : mediaTool === 'music' ? 'Đang chờ Gemini tạo xong bản nhạc…' : 'Đang chờ Gemini tạo xong ảnh…', 'working');
+      setBadge(mediaWaitBadge(mediaKind), 'working');
       return;
     }
 
+    const media = S.findResponseMedia(lastResponseEl());
+    if (!text && !media.length && mediaExpired) {
+      // Hết hạn chờ mà vẫn chưa có ảnh/video/nhạc lẫn chữ: báo lỗi rõ ràng thay vì chốt một câu trả lời trống.
+      await report('error', 'Gemini chưa tạo xong ảnh/video/nhạc trong thời gian chờ. Mở tab Gemini để xem.', { code: 'media_timeout' }).catch(() => {});
+      setBadge('Gemini chưa tạo xong media', 'error');
+      active = null;
+      return;
+    }
     active.completed = true;
     try {
-      const media = S.findResponseMedia(lastResponseEl());
       let up = { sent: 0, failed: 0 };
       if (media.length) {
         setBadge(`Đang chuyển ${media.length} tệp về Amee…`, 'working');

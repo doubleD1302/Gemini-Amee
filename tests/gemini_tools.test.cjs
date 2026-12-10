@@ -75,8 +75,44 @@ test('response media: only https/blob URLs, avatars/sources/user query skipped, 
   assert.ok(media.every(m => m.kind === 'image'));
 });
 
+test('response media: real generated image (2026-12-11) yields one blob image and nothing pending', () => {
+  const imgFx = require('./fixtures/gemini-image-response-2026-12-11.json');
+  const resp = documentFrom(imgFx.loaded).querySelector('model-response');
+  const media = S.findResponseMedia(resp).map(m => [m.kind, m.url]);
+  assert.deepEqual(media, [['image', 'blob:https://gemini.google.com/REDACTED']], 'nút tải xuống/menu không bị lấy nhầm');
+  assert.deepEqual(S.findPendingMedia(resp), [], 'div.loader còn sót lại sau khi tải xong không làm chờ mãi');
+});
+
+test('pending media: Gemini media frames without media yet are reported per kind, regardless of tool', () => {
+  const loading = build(['model-response', {},
+    ['message-content', {}, ['p', {}, 'Here is your apple'],
+      ['generated-image', {}, ['div', { class: 'loader' }]],
+      ['generated-video', {}, ['div', { class: 'loader' }]],
+      ['generated-music', {}]]]);
+  assert.deepEqual(S.findPendingMedia(loading), ['image', 'video', 'music']);
+  assert.deepEqual(S.findResponseMedia(loading), []);
+  // Ảnh chưa có src vẫn là đang tạo; khung lồng nhau chỉ tính một lần; khung trong câu hỏi người dùng bị bỏ qua.
+  const nested = build(['model-response', {},
+    ['user-query', {}, ['generated-image', {}]],
+    ['generated-image', {}, ['single-image', {}, ['generated-image', {}, ['img', { class: 'image' }]]]]]);
+  assert.deepEqual(S.findPendingMedia(nested), ['image']);
+  const done = build(['model-response', {}, ['generated-image', {}, ['div', { class: 'loader' }], ['img', { src: 'blob:https://gemini.google.com/x' }]]]);
+  assert.deepEqual(S.findPendingMedia(done), []);
+  assert.deepEqual(S.findPendingMedia(null), []);
+});
+
+test('content.js: pending media is awaited without a tool, and revoked blob: images fall back to the rendered pixels', () => {
+  const src = read('extension/content.js');
+  const capture = src.slice(src.indexOf('async function captureOnce'), src.indexOf('function userQueries'));
+  assert.match(capture, /S\.findPendingMedia\(/, 'chờ khung media đang tạo cả khi không bật công cụ');
+  assert.match(capture, /mediaExpired/, 'thời gian chờ media có hạn');
+  assert.match(capture, /code: 'media_timeout'/);
+  assert.match(src, /async function blobUrlBytes[\s\S]*?imageElementBytes\(m\.el\)/, 'blob: bị thu hồi ⇒ chụp ảnh đang hiển thị');
+  assert.match(src, /canvas\.toBlob\(resolve, 'image\/png'\)/);
+});
+
 test('docs/diagnose-gemini-dom.js and selectors export the new tool helpers', () => {
-  for (const fn of ['findToolsButton', 'findToolMenuItems', 'matchToolOption', 'matchUploadOption', 'findToolChips', 'chipMatchesTool', 'findPersonalToggle', 'findResponseMedia']) {
+  for (const fn of ['findToolsButton', 'findToolMenuItems', 'matchToolOption', 'matchUploadOption', 'findToolChips', 'chipMatchesTool', 'findPersonalToggle', 'findResponseMedia', 'findPendingMedia']) {
     assert.equal(typeof S[fn], 'function', fn);
   }
 });
