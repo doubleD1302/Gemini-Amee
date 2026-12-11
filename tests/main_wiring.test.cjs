@@ -21,7 +21,7 @@ const electronStub = {
   BrowserWindow: class {
     constructor() { this.webContents = { send: (ch, payload) => sent.push({ ch, payload }), setWindowOpenHandler() {}, on() {} }; }
     removeMenu() { menuRemoved = true; }
-    once(evt, fn) { if (evt === 'ready-to-show') fn(); } maximize() { windowMaximized = true; } loadFile() {} loadURL() {} show() {} isDestroyed() { return false; } isFocused() { return true; } flashFrame() {}
+    on() {} isVisible() { return true; } isMinimized() { return false; } once(evt, fn) { if (evt === 'ready-to-show') fn(); } maximize() { windowMaximized = true; } loadFile() {} loadURL() {} show() {} isDestroyed() { return false; } isFocused() { return true; } flashFrame() {}
     static getAllWindows() { return [{}]; }
   },
   dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: chosenFolders }), showMessageBox: async () => ({ response: global.__commitChoice === undefined ? 0 : global.__commitChoice }) },

@@ -138,7 +138,10 @@ test('profiles: add validates names, creates the folder, remove keeps the folder
   const p=store.add('codex','Work Main');
   assert.equal(p.id,'codex:work-main');assert.ok(fs.existsSync(path.join(home,'.codex-work-main')));
   assert.throws(()=>store.add('codex','work-main'),/Đã có/);
-  for(const bad of ['../x','a/b','..','','x'.repeat(40),'ổ'])assert.throws(()=>store.add('codex',bad),/Tên profile/,bad);
+  for(const bad of ['..','','  ','@@','—'])assert.throws(()=>store.add('codex',bad),/Tên profile/,bad);
+  // Tên gõ tự do được đổi thành tên thư mục an toàn, không bao giờ thoát khỏi thư mục người dùng.
+  assert.deepEqual(['../x','a/b','Công việc Đà Nẵng','me@gmail.com','x'.repeat(40)].map(safeName),['x','a-b','cong-viec-da-nang','me-gmail-com','x'.repeat(32)]);
+  assert.equal(path.dirname(store.add('codex','../../evil').home),home);
   assert.throws(()=>store.add('bash','x'),/Loại CLI/);
   const a=store.add('agy','acc-4');assert.ok(fs.existsSync(path.join(home,'.agy-acc-4','AppData','Local')));
   store.remove('codex:work-main');
@@ -167,6 +170,8 @@ test('envFor: codex sets CODEX_HOME; agy redirects the user profile folders', ()
   const h=path.join('h','.agy-b');
   const e2=envFor({kind:'agy',home:h},{PATH:'p'});
   assert.equal(e2.USERPROFILE,h);assert.equal(e2.HOME,h);assert.equal(e2.APPDATA,path.join(h,'AppData','Roaming'));assert.equal(e2.LOCALAPPDATA,path.join(h,'AppData','Local'));
+  assert.ok(e2.SSH_TTY,'agy keeps its sign-in in a file of this profile instead of the shared Credential Manager entry');
+  assert.equal(e1.SSH_TTY,undefined);
 });
 
 /* ---------- parser ---------- */
@@ -335,6 +340,8 @@ test('login opens a separate console with the profile environment (Windows)', {s
   assert.match(calls[0].args[0],/start "GPS Codex work" cmd \/k ""[^"]+codex\.exe" login"$/);
   assert.equal(calls[0].opts.env.CODEX_HOME,path.join(e.home,'.codex-work'));
   svc.login('agy:account2');
-  assert.match(calls[1].args[0],/start "GPS Antigravity account2" cmd \/k ""[^"]+\.exe""$/);
+  assert.match(calls[1].args[0],/start "GPS Antigravity account2" powershell\.exe -NoProfile -NoExit -Command "[^"%]+"$/);
+  assert.match(calls[1].args[0],/login --no-browser/);assert.match(calls[1].args[0],/select_account/);
+  assert.match(calls[1].opts.env.AMEE_LOGIN_EXE,/\.exe$/);assert.ok(calls[1].opts.env.SSH_TTY);
   assert.equal(calls[1].opts.env.APPDATA,path.join(e.home,'.agy-account2','AppData','Roaming'));
 });

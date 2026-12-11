@@ -42,6 +42,8 @@ export function CliSetupGuide({ kind, onKindChange, preferredProfileId, onOpenPr
     } finally { setChecking(false); }
   }, [api]);
   useEffect(() => { void recheck(false); }, [recheck]);
+  // Đăng nhập xong trong cửa sổ dòng lệnh ⇒ trạng thái tự đổi, không cần bấm Kiểm tra lại.
+  useEffect(() => api?.onProfiles?.(setProfiles), [api]);
 
   const own = profiles.filter(p => p.kind === kind);
   // Profile để đăng nhập: profile đang chọn trong phiên (nếu đúng loại) → profile chưa đăng nhập đầu tiên → profile đầu tiên.

@@ -189,12 +189,68 @@ function parseCodexRateLimits(rl) {
   for (const key of ['primary', 'secondary']) {
     const w = rl[key];
     if (!w || typeof w !== 'object') continue;
-    const used = pct(w.used_percent);
+    // Nhật ký phiên dùng snake_case; app-server (`account/rateLimits/read`) dùng camelCase.
+    const used = pct(w.used_percent ?? w.usedPercent);
     if (used === null) continue;
-    const reset = Number(w.resets_at);
-    out.push({ label: windowLabel(w.window_minutes), usedPercent: used, resetsAt: Number.isFinite(reset) && reset > 0 ? (reset < 1e12 ? reset * 1000 : reset) : null });
+    const reset = Number(w.resets_at ?? w.resetsAt);
+    out.push({ label: windowLabel(w.window_minutes ?? w.windowDurationMins), usedPercent: used, resetsAt: Number.isFinite(reset) && reset > 0 ? (reset < 1e12 ? reset * 1000 : reset) : null });
   }
   return out;
+}
+/** Kết quả `account/rateLimits/read` → cửa sổ hạn mức chung + hạn mức riêng của từng model (nếu có). */
+function parseCodexLiveLimits(result) {
+  if (!result || typeof result !== 'object') return [];
+  const main = result.rateLimits || null;
+  const out = parseCodexRateLimits(main);
+  const byId = result.rateLimitsByLimitId && typeof result.rateLimitsByLimitId === 'object' ? result.rateLimitsByLimitId : {};
+  for (const [id, rl] of Object.entries(byId).slice(0, 6)) {
+    if (!rl || id === (main && main.limitId)) continue;
+    for (const w of parseCodexRateLimits(rl)) out.push({ ...w, group: clip(String(rl.limitName || id), 40) });
+  }
+  return out;
+}
+/**
+ * Hỏi hạn mức hiện tại qua `codex app-server` (JSON-RPC trên stdin/stdout): không chạy lượt nào, không tốn hạn mức.
+ * Chỉ giữ các cửa sổ hạn mức, bỏ mọi thông tin tài khoản khác trong phản hồi.
+ */
+function codexLiveLimits(exe, env, cwd, { spawnImpl = spawn, timeoutMs = 25_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let child;
+    try { child = spawnImpl(exe, ['app-server'], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }); }
+    catch (err) { reject(new Error(`Không chạy được Codex: ${err.message}`)); return; }
+    let settled = false, buf = '';
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killTree(child);
+      if (err) reject(err); else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new Error('Codex không trả lời kịp khi đọc hạn mức.')), timeoutMs);
+    const write = o => { try { child.stdin.write(JSON.stringify(o) + '\n'); } catch { /* sự kiện close/error sẽ báo */ } };
+    child.on('error', err => finish(new Error(`Không chạy được Codex: ${err.message}`)));
+    child.on('close', () => finish(new Error('Codex đóng trước khi trả hạn mức.')));
+    child.stdin.on('error', () => {});
+    child.stdout.on('data', d => {
+      buf += d.toString('utf8');
+      let nl;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        let m; try { m = JSON.parse(line); } catch { continue; }
+        if (m.id === 1) {
+          if (m.error) return finish(new Error(clip(m.error.message || 'Codex báo lỗi khởi tạo.', 200)));
+          write({ method: 'initialized' });
+          write({ id: 2, method: 'account/rateLimits/read' });
+        } else if (m.id === 2) {
+          if (m.error) return finish(new Error(/authentication required/i.test(m.error.message || '') ? 'Profile chưa đăng nhập.' : clip(m.error.message || 'Codex không trả hạn mức.', 200)));
+          return finish(null, parseCodexLiveLimits(m.result));
+        }
+      }
+      if (buf.length > 1024 * 1024) buf = '';
+    });
+    write({ id: 1, method: 'initialize', params: { clientInfo: { name: 'amee', title: 'Amee', version: '1' } } });
+  });
 }
 /** Tìm file rollout mới nhất trong <CODEX_HOME>/sessions/YYYY/MM/DD/ (duyệt thư mục theo tên giảm dần). */
 function newestRollout(home) {
@@ -252,6 +308,43 @@ function parseAgyUsage(text) {
   }
   return { windows };
 }
+
+/** Email → dạng che bớt, đủ để phân biệt các tài khoản của chính người dùng: "example@gmail.com" → "exa…@gmail.com". */
+function maskEmail(email) {
+  const [user, host] = String(email).split('@');
+  return `${user.slice(0, user.length > 4 ? 3 : 1)}…@${host}`;
+}
+/** Đầu ra `agy login --status` → {loggedIn, accounts:[email đã che]}; null khi không xác định được (lỗi/hết giờ). */
+function parseAgyAuth(text) {
+  const s = String(text || '');
+  if (/not signed in/i.test(s)) return { loggedIn: false, accounts: [] };
+  if (!/signed in/i.test(s)) return null;
+  const m = s.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/);
+  return { loggedIn: true, accounts: m ? [maskEmail(m[0])] : [] };
+}
+/**
+ * Lệnh PowerShell chạy trong cửa sổ đăng nhập agy. agy lưu token vào tệp của profile (AGY_FILE_STORE) nên không tự mở
+ * trình duyệt; đoạn này mở giúp link Google do chính agy in ra, thêm select_account để Google luôn hỏi chọn tài khoản
+ * nào. Mã xác nhận được dán thẳng vào agy, Amee không thấy. Không dùng dấu nháy kép (chuỗi nằm trong tham số của cmd).
+ */
+const AGY_LOGIN_SCRIPT = [
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+  '$agy = $env:AMEE_LOGIN_EXE',
+  'Write-Host $env:AMEE_LOGIN_TITLE -ForegroundColor Green',
+  '$status = (& $agy login --status 2>&1 | Out-String).Trim()',
+  'if ($LASTEXITCODE -eq 0) {'
+    + ' Write-Host $status;'
+    + " Write-Host 'Profile này đã đăng nhập. Muốn dùng thêm tài khoản khác thì nên thêm một profile mới trong Amee.';"
+    + " if ((Read-Host 'Gõ y rồi Enter để đăng xuất và đổi tài khoản của profile này, Enter để giữ nguyên') -ne 'y') { Write-Host 'Giữ nguyên. Có thể đóng cửa sổ này.'; return };"
+    + ' & $agy logout }',
+  '& $agy login --no-browser 2>&1 | ForEach-Object { $line = [string]$_;'
+    + " if ($line -match 'https://accounts[.]google[.]com/[^ ]+') {"
+    + " $url = $matches[0].Replace('prompt=consent', 'prompt=select_account+consent');"
+    + " Write-Host 'Đang mở trình duyệt. Nếu không thấy, mở link này:'; Write-Host $url; Start-Process $url;"
+    + " Write-Host ''; Write-Host 'Chọn đúng tài khoản Google, bấm Cho phép, chép mã hiện ra, dán vào đây rồi Enter:' -ForegroundColor Yellow"
+    + ' } else { Write-Host $line } }',
+  "if ($LASTEXITCODE -eq 0) { Write-Host 'Xong. Có thể đóng cửa sổ này; Amee tự cập nhật trạng thái.' -ForegroundColor Green }"
+].join('; ');
 
 /* ---------- chuẩn hoá sự kiện ---------- */
 /**
@@ -884,10 +977,13 @@ class CliSession extends EventEmitter {
 
 /* ---------- dịch vụ: model, hạn mức, đăng nhập ---------- */
 class CliService {
-  constructor({ profiles, getRoot, env = process.env, spawnImpl, runCaptureImpl, opencodeQueryImpl, attachDir = '', sessionDir = '', onSave }) {
+  constructor({ profiles, getRoot, env = process.env, spawnImpl, runCaptureImpl, opencodeQueryImpl, codexLimitsImpl, attachDir = '', sessionDir = '', onSave }) {
     this.onSave = onSave;
     this.opencodeQuery = opencodeQueryImpl || ((exe, env2, cwd, paths, o = {}) => opencodeServerQuery(exe, env2, cwd, paths, { spawnImpl: this.spawnImpl, ...o }));
+    this.codexLimits = codexLimitsImpl || ((exe, env2, cwd) => codexLiveLimits(exe, env2, cwd, { spawnImpl: this.spawnImpl }));
     this._authPending = new Map();
+    this._quotaPending = new Map();
+    this.onLogin = null;   // CliWatcher theo dõi tới khi đăng nhập xong
     this.profiles = profiles;
     this.attachDir = attachDir;
     this.sessionDir = sessionDir;
@@ -973,10 +1069,27 @@ class CliService {
     const p = this.profiles.get(profileId);
     const cached = this._quotaCache.get(p.id);
     if (!refresh && cached && Date.now() - cached.at < 60_000) return cached.value;
+    // Giao diện, điện thoại và CliWatcher hỏi cùng lúc ⇒ dùng chung một tiến trình CLI.
+    if (this._quotaPending.has(p.id)) return this._quotaPending.get(p.id);
+    const job = this._readQuota(p).then(value => {
+      this._quotaCache.set(p.id, { at: Date.now(), value });
+      return value;
+    }).finally(() => { if (this._quotaPending.get(p.id) === job) this._quotaPending.delete(p.id); });
+    this._quotaPending.set(p.id, job);
+    return job;
+  }
+  async _readQuota(p) {
     let value;
     if (p.kind === 'codex') {
+      let windows = [], why = '';
+      try {
+        const { exe, extraEnv } = resolveExe('codex', this.env);
+        windows = await this.codexLimits(exe, { ...envFor(p, this.env), ...extraEnv }, p.home);
+      } catch (err) { why = err.message; }
+      if (windows.length) return { windows, at: Date.now(), source: 'Codex' };
+      // Codex cũ / mất mạng: dùng số liệu của lượt chạy gần nhất.
       const r = newestRollout(p.home);
-      value = r ? { windows: r.windows, at: r.at, source: 'Lượt chạy Codex gần nhất của profile' } : { windows: [], at: null, note: 'Chưa có dữ liệu hạn mức: chạy một lượt Codex với profile này để cập nhật.' };
+      value = r ? { windows: r.windows, at: r.at, source: 'Lượt chạy Codex gần nhất của profile' } : { windows: [], at: null, note: why || 'Codex chưa trả về hạn mức cho tài khoản này.' };
     } else if (p.kind === 'opencode') {
       const { exe, extraEnv } = resolveExe('opencode', this.env);
       const env = { ...envFor(p, this.env), ...extraEnv };
@@ -994,12 +1107,13 @@ class CliService {
       };
     } else {
       const { exe, extraEnv } = resolveExe('agy', this.env);
-      const out = await this.runCapture(exe, ['usage', '--json'], { ...envFor(p, this.env), ...extraEnv });
+      const out = await this.runCapture(exe, ['usage', '--json'], { ...envFor(p, this.env), ...extraEnv })
+        .catch(err => { throw /sign in/i.test(err.message) ? new Error('Profile chưa đăng nhập.') : err; });
       value = { ...parseAgyUsage(out), at: Date.now(), source: 'agy usage' };
     }
-    this._quotaCache.set(p.id, { at: Date.now(), value });
     return value;
   }
+  forgetModels(profileId) { this._modelCache.delete(profileId); }
   invalidateQuota(profileId) { this._quotaCache.delete(profileId); }
 
   /** Thư mục làm việc khi hỏi OpenCode (cấu hình theo dự án có thể thêm nhà cung cấp/model). */
@@ -1010,32 +1124,38 @@ class CliService {
   }
 
   /**
-   * Trạng thái đăng nhập OpenCode từ `opencode auth list --format json` (chỉ tên integration + số tài khoản),
-   * ghi vào CliProfileStore để describe()/tự đảo profile dùng. Không có id ⇒ mọi profile OpenCode.
+   * Trạng thái đăng nhập do chính CLI trả lời: `opencode auth list --format json` (chỉ tên integration + số tài khoản)
+   * và `agy login --status`; ghi vào CliProfileStore để describe()/tự đảo profile dùng. Không có id ⇒ mọi profile
+   * OpenCode + agy, tối đa 3 tiến trình cùng lúc.
    */
   async refreshAuth(profileId, { force = false, maxAgeMs = 60_000 } = {}) {
-    const targets = profileId ? [this.profiles.get(profileId)] : this.profiles.profiles.filter(p => p.kind === 'opencode');
-    await Promise.all(targets.filter(p => p.kind === 'opencode').map(p => {
-      if (!force && this.profiles.authAge(p.id) < maxAgeMs) return null;
-      if (this._authPending.has(p.id)) return this._authPending.get(p.id);
-      const job = (async () => {
-        try {
-          if (!isSystemOpencode(p) && !fs.existsSync(p.home)) { this.profiles.setAuth(p.id, { loggedIn: false, accounts: [] }); return; }
-          const { exe, extraEnv } = resolveExe('opencode', this.env);
-          const out = await this.runCapture(exe, ['auth', 'list', '--format', 'json', '--standalone'], { ...envFor(p, this.env), ...extraEnv }, 30_000, { cwd: this._opencodeCwd(p) });
-          this.profiles.setAuth(p.id, parseOpencodeAuth(out));
-        } catch { /* chưa cài / lỗi: giữ kiểm tra theo file */ }
-        finally { this._authPending.delete(p.id); }
-      })();
-      this._authPending.set(p.id, job);
-      return job;
-    }));
+    const queue = (profileId ? [this.profiles.get(profileId)] : this.profiles.profiles.slice())
+      .filter(p => p.kind !== 'codex' && (force || this.profiles.authAge(p.id) >= maxAgeMs));
+    const worker = async () => { for (let p = queue.shift(); p; p = queue.shift()) await this._readAuth(p); };
+    await Promise.all(Array.from({ length: 3 }, worker));
+  }
+  _readAuth(p) {
+    if (this._authPending.has(p.id)) return this._authPending.get(p.id);
+    const job = (async () => {
+      try {
+        if (!isSystemOpencode(p) && !fs.existsSync(p.home)) { this.profiles.setAuth(p.id, { loggedIn: false, accounts: [] }); return; }
+        const { exe, extraEnv } = resolveExe(p.kind, this.env);
+        const env = { ...envFor(p, this.env), ...extraEnv };
+        if (p.kind === 'agy') {
+          // Chưa đăng nhập ⇒ mã thoát 1 và dòng "not signed in" ở stderr (runCapture ném lỗi kèm stderr).
+          const info = parseAgyAuth(await this.runCapture(exe, ['login', '--status'], env, 30_000).catch(err => err.message));
+          if (info) this.profiles.setAuth(p.id, info);
+          return;
+        }
+        const out = await this.runCapture(exe, ['auth', 'list', '--format', 'json', '--standalone'], env, 30_000, { cwd: this._opencodeCwd(p) });
+        this.profiles.setAuth(p.id, parseOpencodeAuth(out));
+      } catch { /* chưa cài / lỗi: giữ trạng thái cũ */ }
+      finally { this._authPending.delete(p.id); }
+    })();
+    this._authPending.set(p.id, job);
+    return job;
   }
 
-  /**
-   * Mở cửa sổ console riêng để người dùng tự đăng nhập profile (codex login / agy tương tác).
-   * Ứng dụng không thấy và không lưu thông tin đăng nhập.
-   */
   /** CLI nào đã cài trên máy (chỉ true/false, không trả đường dẫn): dùng cho hướng dẫn cài đặt. */
   installed() {
     const out = {};
@@ -1046,6 +1166,10 @@ class CliService {
     }
     return out;
   }
+  /**
+   * Mở cửa sổ console riêng để người dùng tự đăng nhập profile (codex login / agy login).
+   * Ứng dụng không thấy và không lưu thông tin đăng nhập.
+   */
   login(profileId) {
     const p = this.profiles.get(profileId);
     const system = isSystemOpencode(p);
@@ -1056,18 +1180,24 @@ class CliService {
     if (/["%&|<>^\r\n]/.test(exe)) throw new Error('Đường dẫn CLI có ký tự không an toàn.');
     const title = `GPS ${KIND_NAME[p.kind] || p.kind} ${p.name}`;
     // OpenCode: --standalone để đăng nhập ghi vào dữ liệu của profile (không qua service nền của profile khác).
-    const inner = p.kind === 'codex' ? `"${exe}" login` : p.kind === 'opencode' ? `"${exe}" auth login --standalone` : `"${exe}"`;
-    const cmdline = `/d /c start "${title}" cmd /k "${inner}"`;
+    const inner = p.kind === 'codex' ? `"${exe}" login` : `"${exe}" auth login --standalone`;
+    let cmdline = `/d /c start "${title}" cmd /k "${inner}"`;
+    if (p.kind === 'agy') {
+      env.AMEE_LOGIN_EXE = exe;
+      env.AMEE_LOGIN_TITLE = `Đăng nhập Antigravity CLI cho profile "${p.name}"`;
+      cmdline = `/d /c start "${title}" powershell.exe -NoProfile -NoExit -Command "${AGY_LOGIN_SCRIPT}"`;
+    }
     const child = this.spawnImpl('cmd.exe', [cmdline], { env, detached: true, stdio: 'ignore', windowsHide: false, windowsVerbatimArguments: true, cwd: system ? path.dirname(p.home) : p.home });
     if (child && typeof child.unref === 'function') child.unref();
     this._modelCache.delete(p.id);
     this._quotaCache.delete(p.id);
-    if (p.kind === 'opencode') this.profiles.setAuth(p.id, null);
+    if (p.kind !== 'codex') this.profiles.setAuth(p.id, null);
+    if (this.onLogin) this.onLogin(p.id);
     return {
       ok: true,
-      hint: p.kind === 'codex' ? 'Làm theo hướng dẫn trong cửa sổ vừa mở (trình duyệt sẽ mở trang đăng nhập OpenAI). Xong thì bấm Làm mới.'
-        : p.kind === 'opencode' ? 'Trong cửa sổ vừa mở, chọn nhà cung cấp (OpenCode Zen/Go, Google, OpenAI…) và làm theo hướng dẫn đăng nhập; xong thì bấm Làm mới. Các model miễn phí của OpenCode chạy được cả khi chưa đăng nhập.'
-        : 'Trong cửa sổ vừa mở, làm theo hướng dẫn đăng nhập Google của Antigravity, sau đó gõ /exit và bấm Làm mới.'
+      hint: p.kind === 'codex' ? 'Làm theo hướng dẫn trong cửa sổ vừa mở (trình duyệt sẽ mở trang đăng nhập OpenAI). Amee tự cập nhật khi đăng nhập xong.'
+        : p.kind === 'opencode' ? 'Trong cửa sổ vừa mở, chọn nhà cung cấp (OpenCode Zen/Go, Google, OpenAI…) và làm theo hướng dẫn đăng nhập. Amee tự cập nhật khi xong. Các model miễn phí của OpenCode chạy được cả khi chưa đăng nhập.'
+        : 'Trình duyệt sẽ mở trang Google: chọn đúng tài khoản, bấm Cho phép, chép mã rồi dán vào cửa sổ vừa mở. Amee tự cập nhật khi xong.'
     };
   }
 }
@@ -1077,5 +1207,5 @@ module.exports = {
   CliSession, CliService, codexEventOps, agyEventOps, parseCodexModels, parseAgyModels, parseAgyUsage, parseCodexRateLimits,
   lastRateLimits, newestRollout, resolveCodex, resolveAgy, resolveOpencode, windowLabel, AGY_EFFORTS, isQuotaError,
   opencodeParser, parseOpencodeModels, parseOpencodeModelLines, mergeOpencodeModels, parseOpencodeLimits, summarizeOpencodeStats, parseOpencodeAuth,
-  opencodeServerQuery, KIND_NAME
+  opencodeServerQuery, KIND_NAME, codexLiveLimits, parseCodexLiveLimits, parseAgyAuth, AGY_LOGIN_SCRIPT
 };

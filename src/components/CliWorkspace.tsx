@@ -2,7 +2,9 @@ import { useConfirm } from './ConfirmDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
 import { ArrowUp, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleHelp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, LogIn, Plus, RefreshCw, Square, Trash2, Users, X } from 'lucide-react';
-import type { CliItem, CliKind, CliModels, CliProfile, CliQuota, CliSessionState } from '../types';
+import type { CliItem, CliKind, CliModels, CliProfile, CliSessionState } from '../types';
+import { QuotaBars } from './CliQuota';
+import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
 import { ProgressiveMarkdown } from './ProgressiveText';
 import { useFollowOutput } from './useFollowOutput';
 import { t, getUiLanguage } from '../i18n';
@@ -38,49 +40,6 @@ function errText(err: unknown): string {
   const m = err instanceof Error ? err.message : String(err);
   return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
-function resetIn(ts: number | null): string {
-  if (!ts) return '';
-  const ms = ts - Date.now();
-  if (ms <= 0) return 'đã đặt lại';
-  const h = Math.floor(ms / 3_600_000), m = Math.round((ms % 3_600_000) / 60_000);
-  if (h >= 48) return `còn ${Math.round(h / 24)} ngày`;
-  return h ? `còn ${h}g${m ? ` ${m}p` : ''}` : `còn ${m}p`;
-}
-
-function QuotaBars({ quota, compact = false }: { quota: CliQuota | null | undefined; compact?: boolean }) {
-  if (!quota) return null;
-  if (!quota.windows.length) {
-    // OpenCode thường không có hạn mức (chỉ gói Go/Zen): ở đầu trang chỉ hiện dòng ngắn, chi tiết trong bảng Profile.
-    if (compact && quota.today !== undefined) return <span className="cli-quota-note" title={quota.note}>{t('Không có hạn mức')}</span>;
-    return <div className="cli-quota-note">{quota.note || 'Chưa có dữ liệu hạn mức.'}</div>;
-  }
-  // Gom theo nhóm (agy: "Gemini Models" / "Claude and GPT models").
-  const groups = new Map<string, typeof quota.windows>();
-  for (const w of quota.windows) { const g = w.group || ''; groups.set(g, [...(groups.get(g) || []), w]); }
-  return (
-    <div className={`cli-quota ${compact ? 'compact' : ''}`}>
-      {[...groups.entries()].map(([g, ws]) => (
-        <div key={g || '_'} className="cli-quota-group">
-          {g && !compact && <div className="cli-quota-group-name">{g}</div>}
-          {ws.map((w, i) => {
-            // Số liệu Codex lấy từ lượt chạy gần nhất: đã qua giờ đặt lại thì hạn mức đã hồi đầy.
-            const stale = !!w.resetsAt && w.resetsAt <= Date.now();
-            const left = stale ? 100 : Math.max(0, 100 - w.usedPercent);
-            return (
-              <div key={i} className="cli-quota-row" title={`${g ? g + ' · ' : ''}${w.label}: đã dùng ${Math.round(w.usedPercent)}%${w.resetsAt ? ` · đặt lại ${new Date(w.resetsAt).toLocaleString('vi-VN')}` : ''}`}>
-                <span className="cli-quota-label">{compact && g ? `${g.split(' ')[0]} · ` : ''}{w.label}</span>
-                <span className="cli-quota-track"><span className={`cli-quota-fill ${left < 10 ? 'low' : left < 30 ? 'mid' : ''}`} style={{ width: `${left}%` }} /></span>
-                <span className="cli-quota-num">còn {Math.round(left)}%</span>
-                {!compact && <span className="cli-quota-reset">{resetIn(w.resetsAt)}</span>}
-              </div>
-            );
-          })}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function ItemView({ item, fresh }: { item: CliItem; fresh: boolean }) {
   const [open, setOpen] = useState(false);
   switch (item.role) {
@@ -176,25 +135,39 @@ function ActivityGroup({ items, isFresh, fold }: { items: CliItem[]; isFresh: (i
   );
 }
 
-function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuota, onClose, onToast }: {
+function ProfilesPanel({ profiles, selectedId, onSelect, onReload, onAdded, onClose, onToast }: {
   profiles: CliProfile[];
-  quotas: Record<string, CliQuota | { error: string } | 'loading'>;
   selectedId: string;
   onSelect: (id: string) => void;
   onReload: () => void;
-  onQuota: (id: string, refresh: boolean) => void;
+  onAdded: (p: CliProfile) => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
   const confirm = useConfirm();
-  const [kind, setKind] = useState<CliKind>('codex');
+  const quotas = useCliQuotas();
+  const [kind, setKind] = useState<CliKind>(() => profiles.find(p => p.id === selectedId)?.kind || 'codex');
   const [name, setName] = useState('');
-  const [busy, setBusy] = useState('');
-  const add = async () => {
-    try { setBusy('add'); const p = await window.studio.cli.addProfile(kind, name); setName(''); onReload(); onToast(`Đã thêm profile ${KIND_NAME[p.kind]} "${p.name}". Bấm Đăng nhập để gắn tài khoản.`); }
-    catch (err) { onToast(errText(err)); } finally { setBusy(''); }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [found, setFound] = useState<{ kind: CliKind; name: string }[]>([]);
+  useEffect(() => {
+    let alive = true;
+    window.studio.cli.availableProfiles?.().then(list => { if (alive) setFound(list); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [profiles]);
+  // Thêm xong mở luôn cửa sổ đăng nhập, trừ thư mục có sẵn đã đăng nhập từ trước.
+  const add = async (k: CliKind, n: string) => {
+    setBusy(true); setError('');
+    try {
+      const p = await window.studio.cli.addProfile(k, n);
+      setName('');
+      onAdded(p);
+      if (p.loggedIn) onToast(t('Đã thêm profile {name}.', { name: p.name }));
+      else { const r = await window.studio.cli.login(p.id); onToast(r.hint); }
+    } catch (err) { setError(errText(err)); } finally { setBusy(false); }
   };
-  const loginTitle = (p: CliProfile) => p.kind === 'opencode' && p.accounts?.length ? t('Đã kết nối: {list}', { list: p.accounts.join(', ') }) : '';
+  const loginTitle = (p: CliProfile) => p.accounts?.length ? t('Đã kết nối: {list}', { list: p.accounts.join(', ') }) : '';
   const login = async (p: CliProfile) => {
     try { const r = await window.studio.cli.login(p.id); onToast(r.hint); } catch (err) { onToast(errText(err)); }
   };
@@ -206,7 +179,7 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
     <aside className="cli-profiles" aria-label="Quản lý profile CLI">
       <div className="cli-profiles-head">
         <strong>Profile</strong>
-        <button type="button" className="cli-icon" onClick={onReload} title="Làm mới trạng thái đăng nhập"><RefreshCw size={13} /></button>
+        <button type="button" className="cli-icon" onClick={onReload} title={t('Đọc lại trạng thái đăng nhập và hạn mức')}><RefreshCw size={13} /></button>
         <button type="button" className="cli-icon" onClick={onClose} aria-label="Đóng"><X size={14} /></button>
       </div>
       <div className="cli-profiles-list">
@@ -214,7 +187,6 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
           <section key={k}>
             <h4>{KIND_NAME[k]} CLI</h4>
             {profiles.filter(p => p.kind === k).map(p => {
-              const q = quotas[p.id];
               return (
                 <div key={p.id} className={`cli-prof ${p.id === selectedId ? 'on' : ''}`}>
                   <div className="cli-prof-top">
@@ -222,29 +194,36 @@ function ProfilesPanel({ profiles, quotas, selectedId, onSelect, onReload, onQuo
                       <span className={`cli-dot ${p.loggedIn ? 'ok' : ''}`} />
                       {p.name}
                     </button>
-                    <span className="cli-prof-state" title={loginTitle(p)}>{p.loggedIn ? 'đã đăng nhập' : 'chưa đăng nhập'}</span>
+                    <span className="cli-prof-state" title={loginTitle(p)}>{p.loggedIn ? (p.kind === 'agy' && p.accounts?.[0]) || t('đã đăng nhập') : t('chưa đăng nhập')}</span>
                     <button type="button" className="cli-text-btn" onClick={() => void login(p)} title="Mở cửa sổ đăng nhập tài khoản cho profile này"><LogIn size={12} /> Đăng nhập</button>
                     <button type="button" className="cli-icon" onClick={() => void remove(p)} title="Gỡ khỏi danh sách"><Trash2 size={12} /></button>
                   </div>
-                  {q === 'loading' ? <div className="cli-quota-note">Đang đọc hạn mức…</div>
-                    : q && 'error' in q ? <div className="cli-quota-note err">{q.error}</div>
-                    : q ? <QuotaBars quota={q} />
-                    : <button type="button" className="cli-text-btn subtle" onClick={() => onQuota(p.id, false)}>Xem hạn mức</button>}
-                  {q && q !== 'loading' && <button type="button" className="cli-text-btn subtle" disabled={busy === p.id} onClick={() => onQuota(p.id, true)}>Cập nhật hạn mức</button>}
+                  {p.loggedIn && <QuotaBars entry={quotas[p.id]} />}
                 </div>
               );
             })}
           </section>
         ))}
       </div>
+      {found.length > 0 && (
+        <div className="cli-found">
+          <span>{t('Có sẵn trên máy:')}</span>
+          {found.map(f => (
+            <button key={`${f.kind}:${f.name}`} type="button" className="cli-text-btn" disabled={busy} onClick={() => void add(f.kind, f.name)} title={t('Thêm profile này vào danh sách')}>
+              <Plus size={12} /> {KIND_NAME[f.kind]} · {f.name}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="cli-add">
         <select value={kind} onChange={e => setKind(e.target.value as CliKind)} aria-label="Loại CLI">
           {KINDS.map(k => <option key={k} value={k}>{KIND_NAME[k]}</option>)}
         </select>
-        <input value={name} onChange={e => setName(e.target.value)} placeholder="tên-profile" maxLength={32} onKeyDown={e => { if (e.key === 'Enter' && name.trim()) void add(); }} aria-label="Tên profile mới" />
-        <button type="button" className="cli-text-btn" disabled={!name.trim() || busy === 'add'} onClick={() => void add()}><Plus size={12} /> Thêm</button>
+        <input value={name} onChange={e => { setName(e.target.value); setError(''); }} placeholder={t('tên profile mới')} maxLength={64} onKeyDown={e => { if (e.key === 'Enter' && name.trim() && !busy) void add(kind, name); }} aria-label="Tên profile mới" aria-invalid={!!error} />
+        <button type="button" className="cli-text-btn" disabled={!name.trim() || busy} onClick={() => void add(kind, name)}><Plus size={12} /> {t('Thêm')}</button>
       </div>
-      <p className="cli-profiles-foot">Mỗi profile là một thư mục riêng ({PROFILE_DIR[kind]}) đăng nhập một tài khoản riêng. Amee không đọc thông tin đăng nhập.{kind === 'opencode' ? ' ' + t('Profile “default” dùng cấu hình OpenCode sẵn có của máy.') : ''}</p>
+      {error && <p className="cli-add-error" role="alert">{error}</p>}
+      <p className="cli-profiles-foot">Mỗi profile là một thư mục riêng ({PROFILE_DIR[kind]}) đăng nhập một tài khoản riêng. Amee không đọc thông tin đăng nhập.{kind === 'codex' ? ' ' + t('Profile Codex mới được đặt sẵn toàn quyền (yolo): không hỏi duyệt, không sandbox.') : ''}{kind === 'opencode' ? ' ' + t('Profile “default” dùng cấu hình OpenCode sẵn có của máy.') : ''}</p>
     </aside>
   );
 }
@@ -268,7 +247,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const [profiles, setProfiles] = useState<CliProfile[]>([]);
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
   const [models, setModels] = useState<Record<string, CliModels | { error: string }>>({});
-  const [quotas, setQuotas] = useState<Record<string, CliQuota | { error: string } | 'loading'>>({});
+  const quotas = useCliQuotas();
+  const now = useNow();
   const [panelOpen, setPanelOpen] = useState(false);
   const [guideKind, setGuideKind] = useState<GuideKind | null>(null);
   // Nhóm bước chạy lệnh mặc định thu gọn; nút ở đầu khung mở/thu gọn tất cả cùng lúc.
@@ -283,17 +263,12 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
     window.studio.cli.profiles(refresh).then(setProfiles).catch(err => onToast(errText(err)));
   }, [onToast]);
   useEffect(() => { loadProfiles(); }, [loadProfiles]);
+  useEffect(() => window.studio.cli.onProfiles?.(setProfiles), []);
 
   const profileId = sessionProfileId(prefs, sessionId, state?.profileId, profiles);
   const profile = profiles.find(p => p.id === profileId) || null;
   const updatePrefs = useCallback((patch: (p: Prefs) => Prefs) => setPrefs(prev => { const next = patch(prev); writePrefs(next); return next; }), []);
 
-  const loadQuota = useCallback((id: string, refresh: boolean) => {
-    setQuotas(prev => ({ ...prev, [id]: 'loading' }));
-    window.studio.cli.quota(id, refresh)
-      .then(q => setQuotas(prev => ({ ...prev, [id]: q })))
-      .catch(err => setQuotas(prev => ({ ...prev, [id]: { error: errText(err) } })));
-  }, []);
   const loadModels = useCallback((id: string, refresh = false) => {
     window.studio.cli.models(id, refresh)
       .then(m => setModels(prev => ({ ...prev, [id]: m })))
@@ -302,19 +277,15 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   useEffect(() => {
     if (!profileId) return;
     if (!models[profileId]) loadModels(profileId);
-    if (!quotas[profileId]) loadQuota(profileId, false);
-  }, [profileId, models, quotas, loadModels, loadQuota]);
+  }, [profileId, models, loadModels]);
 
-  // Hết lượt chạy: làm mới hạn mức và cây file (CLI đã có thể sửa file).
+  // Hết lượt chạy: làm mới cây file (CLI đã có thể sửa file); hạn mức do main tự đọc lại.
   const prevStatus = useRef(state?.status);
   useEffect(() => {
     const was = prevStatus.current;
     prevStatus.current = state?.status;
-    if (was === 'running' && state && state.status !== 'running') {
-      onFilesChanged();
-      if (state.profileId) loadQuota(state.profileId, true);
-    }
-  }, [state, onFilesChanged, loadQuota]);
+    if (was === 'running' && state && state.status !== 'running') onFilesChanged();
+  }, [state, onFilesChanged]);
 
   // Chọn loại CLI: giữ profile đang chọn nếu đúng loại, không thì profile đã đăng nhập đầu tiên của loại đó.
   const chooseKind = useCallback((kind: CliKind) => {
@@ -433,7 +404,11 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const items = state?.items || [];
   const grouped = useMemo(() => groupTranscript(items), [items]);
   const hasGroups = grouped.some(e => e.type === 'group');
-  const q = profileId ? quotas[profileId] : undefined;
+  const optionLabel = (p: CliProfile) => {
+    if (!p.loggedIn) return `${p.name} (${t('chưa đăng nhập')})`;
+    const left = quotaLeft(quotas[p.id]?.quota, now);
+    return left === null ? p.name : `${p.name} · ${t('còn {n}%', { n: left })}`;
+  };
   const usage = state?.usage;
   const usageText = useMemo(() => {
     if (!usage) return '';
@@ -452,8 +427,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
           {usageText && <span className="cli-head-usage">{usageText}</span>}
         </div>
         <div className="cli-head-actions">
-          {q && q !== 'loading' && !('error' in q) && <QuotaBars quota={q} compact />}
-          {q && q !== 'loading' && 'error' in q && <span className="cli-quota-note err" title={q.error}>Không đọc được hạn mức</span>}
+          {profile?.loggedIn && <QuotaBars entry={quotas[profileId]} compact />}
           {hasGroups && (
             <button type="button" className="cli-text-btn" onClick={() => setFold(f => ({ open: !f.open, n: f.n + 1 }))}
               title={fold.open ? t('Thu gọn mọi nhóm lệnh') : t('Xổ mọi nhóm lệnh')}>
@@ -491,11 +465,10 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
         {panelOpen && (
           <ProfilesPanel
             profiles={profiles}
-            quotas={quotas}
             selectedId={profileId}
             onSelect={id => updatePrefs(p => rememberSessionProfile(p, sessionId, id))}
-            onReload={() => { loadProfiles(true); setModels({}); }}
-            onQuota={loadQuota}
+            onReload={() => { loadProfiles(true); setModels({}); void window.studio.cli.quotas?.(true).catch(() => undefined); }}
+            onAdded={p => { setProfiles(prev => [...prev.filter(x => x.id !== p.id), p]); if (!running) updatePrefs(x => rememberSessionProfile(x, sessionId, p.id)); }}
             onClose={() => setPanelOpen(false)}
             onToast={onToast}
           />
@@ -552,7 +525,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
           <select value={profileId} disabled={running} onChange={e => updatePrefs(p => rememberSessionProfile(p, sessionId, e.target.value))} aria-label="Profile" title={running ? t('Phiên đang chạy: mở “Phiên mới” để dùng CLI/profile khác song song') : 'Profile (tài khoản)'}>
             {KINDS.map(k => (
               <optgroup key={k} label={`${KIND_NAME[k]} CLI`}>
-                {profiles.filter(p => p.kind === k).map(p => <option key={p.id} value={p.id}>{p.name}{p.loggedIn ? '' : ' (chưa đăng nhập)'}</option>)}
+                {profiles.filter(p => p.kind === k).map(p => <option key={p.id} value={p.id}>{optionLabel(p)}</option>)}
               </optgroup>
             ))}
           </select>

@@ -220,6 +220,18 @@ contextBridge.exposeInMainWorld('studio', {
     removeProfile: id => invoke('cli:remove-profile', id),
     login: id => invoke('cli:login', id),
     models: (id, refresh) => invoke('cli:models', id, refresh === true),
+    quotas: refresh => invoke('cli:quotas', refresh === true),
+    availableProfiles: () => invoke('cli:available-profiles'),
+    onQuota: fn => {
+      const listener = (_event, ev) => fn(ev);
+      ipcRenderer.on('studio:cli-quota', listener);
+      return () => ipcRenderer.removeListener('studio:cli-quota', listener);
+    },
+    onProfiles: fn => {
+      const listener = (_event, list) => fn(list);
+      ipcRenderer.on('studio:cli-profiles', listener);
+      return () => ipcRenderer.removeListener('studio:cli-profiles', listener);
+    },
     quota: (id, refresh) => invoke('cli:quota', id, refresh === true),
     state: sid => invoke('cli:state', sid),
     send: (sid, prompt, opts) => invoke('cli:send', sid, prompt, opts),

@@ -354,6 +354,8 @@ export interface GeminiUsageWindow { used: number | null; reset: string }
 export type GeminiUsage = { session: GeminiUsageWindow; week: GeminiUsageWindow; checkedAt: number; zone: string }
   | { error: 'offline' | 'timeout' | 'unavailable' };
 export interface CliQuota { windows: CliQuotaWindow[]; at: number | null; note?: string; source?: string; today?: string; }
+/** Số liệu hạn mức gần nhất của một profile; error ≠ '' ⇒ lần đọc mới nhất lỗi, quota là số liệu cũ (hoặc null). */
+export interface CliQuotaEntry { quota: CliQuota | null; error: string; checkedAt: number; }
 export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: { path: string; kind: string }[]; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean }[]; }
 export interface CliQueuedPrompt { id: string; text: string; createdAt: number; }
 export interface CliSessionState { id: string; historyId?: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; queue?: CliQueuedPrompt[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string; }
@@ -367,6 +369,12 @@ export interface CliApi {
   login(id: string): Promise<{ ok: boolean; hint: string }>;
   models(id: string, refresh?: boolean): Promise<CliModels>;
   quota(id: string, refresh?: boolean): Promise<CliQuota>;
+  /** Hạn mức mới nhất của mọi profile (bật tự cập nhật ở lần gọi đầu); refresh = đọc lại tất cả ngay. */
+  quotas?(refresh?: boolean): Promise<Record<string, CliQuotaEntry>>;
+  onQuota?(fn: (ev: { id: string; entry: CliQuotaEntry | null }) => void): () => void;
+  onProfiles?(fn: (list: CliProfile[]) => void): () => void;
+  /** Thư mục profile có sẵn trên máy nhưng chưa có trong danh sách. */
+  availableProfiles?(): Promise<{ kind: CliKind; name: string }[]>;
   state(sid: string): Promise<CliSessionState>;
   send(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean }>;
   queue?(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean; queued?: boolean }>;

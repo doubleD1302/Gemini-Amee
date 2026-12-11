@@ -3,13 +3,15 @@
  * Hồ sơ (profile) cho Codex CLI, Antigravity CLI (agy) và OpenCode CLI. Mỗi profile = MỘT thư mục riêng trong thư mục
  * người dùng, đăng nhập một tài khoản riêng:
  *   - codex:    CODEX_HOME=~/.codex-<tên>   (auth.json, config.toml, models_cache.json, sessions/…)
- *   - agy:      USERPROFILE/HOME/APPDATA/LOCALAPPDATA trỏ vào ~/.agy-<tên>   (agy lưu đăng nhập dưới AppData của "người dùng" đó)
+ *   - agy:      USERPROFILE/HOME/APPDATA/LOCALAPPDATA trỏ vào ~/.agy-<tên> + SSH_TTY (xem AGY_FILE_STORE): mặc định agy lưu
+ *               đăng nhập ở MỘT mục dùng chung của Windows Credential Manager nên mọi profile thành cùng một tài khoản.
  *   - opencode: XDG_DATA_HOME/XDG_CONFIG_HOME/XDG_STATE_HOME/XDG_CACHE_HOME trỏ vào ~/.opencode-<tên>/{.local/share,.config,…}
  *               (OpenCode v2 lưu đăng nhập trong opencode.db của thư mục dữ liệu). Profile đặc biệt "default" (thư mục
  *               ~/.opencode) KHÔNG đổi biến nào ⇒ dùng đúng cấu hình/đăng nhập OpenCode sẵn có của máy.
  * Danh sách profile lưu ở userData (NGOÀI project). Ứng dụng KHÔNG BAO GIỜ đọc nội dung file đăng nhập
- * (auth.json, credential, opencode.db…): chỉ kiểm tra file có tồn tại hay không; với OpenCode, trạng thái đăng nhập
- * lấy từ `opencode auth list` (CHỈ giữ tên integration + số tài khoản, không giữ nhãn/bí mật) do CliService ghi vào.
+ * (auth.json, credential, opencode.db…): chỉ kiểm tra file có tồn tại hay không; với OpenCode và agy, trạng thái đăng
+ * nhập do chính CLI trả lời (`opencode auth list`: CHỈ giữ tên integration + số tài khoản; `agy login --status`: email
+ * đã che bớt), CliService ghi vào bộ nhớ.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -40,9 +42,17 @@ function opencodeDataDir(profile, baseEnv = process.env) {
   }
   return path.join(profile.home, '.local', 'share', 'opencode');
 }
+/**
+ * agy không có tuỳ chọn chọn nơi lưu đăng nhập, nhưng trong phiên SSH nó lưu token ra tệp dưới thư mục nhà (~/.gemini/…)
+ * thay vì Credential Manager ("Using file-based token storage because SSH session detected", agy 1.5.29).
+ * SSH_TTY là dấu hiệu SSH ít ảnh hưởng tới các công cụ khác nhất.
+ */
+const AGY_FILE_STORE = Object.freeze({ SSH_TTY: 'amee' });
+/** Tên người dùng gõ → tên thư mục an toàn: bỏ dấu, ký tự khác chữ/số thành "-" ("Công việc" → "cong-viec"). */
 function safeName(raw) {
-  const name = String(raw == null ? '' : raw).trim().toLowerCase().replace(/[\s_]+/g, '-');
-  if (!NAME_RE.test(name)) throw new Error('Tên profile chỉ gồm chữ thường không dấu, số và dấu gạch ngang (tối đa 32 ký tự).');
+  const name = String(raw == null ? '' : raw).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 32).replace(/-+$/, '');
+  if (!NAME_RE.test(name)) throw new Error('Tên profile cần có ít nhất một chữ cái hoặc chữ số.');
   return name;
 }
 function exists(p) { try { fs.accessSync(p); return true; } catch { return false; } }
@@ -65,6 +75,7 @@ function envFor(profile, baseEnv = process.env) {
     env.HOME = profile.home;
     env.APPDATA = path.join(profile.home, 'AppData', 'Roaming');
     env.LOCALAPPDATA = path.join(profile.home, 'AppData', 'Local');
+    Object.assign(env, AGY_FILE_STORE);
   }
   return env;
 }
@@ -79,6 +90,38 @@ function scaffoldAgy(home) {
 /** Khung thư mục cho một profile OpenCode riêng. */
 function scaffoldOpencode(home) {
   for (const sub of [path.join('.local', 'share'), '.config']) fs.mkdirSync(path.join(home, sub), { recursive: true });
+}
+
+/**
+ * Cấu hình cho profile Codex do người dùng thêm: toàn quyền ("yolo": không hỏi duyệt, không sandbox) và lưu đăng nhập
+ * bằng tệp trong chính thư mục profile. Chỉ đặt ba khoá này ở phần đầu file, giữ nguyên mọi dòng khác.
+ */
+const CODEX_YOLO = Object.freeze({ approval_policy: 'never', sandbox_mode: 'danger-full-access', cli_auth_credentials_store: 'file' });
+function withCodexYolo(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '');
+  const eol = src.includes('\r\n') ? '\r\n' : '\n';
+  const lines = src ? src.split(/\r?\n/) : [];
+  const table = lines.findIndex(l => /^\s*\[\[?[^\[\]]+\]\]?\s*(#.*)?$/.test(l));
+  const end = table === -1 ? lines.length : table;
+  const missing = [];
+  for (const [key, value] of Object.entries(CODEX_YOLO)) {
+    const line = `${key} = "${value}"`;
+    const at = lines.findIndex((l, i) => i < end && new RegExp(`^\\s*${key}\\s*=`).test(l));
+    if (at === -1) missing.push(line); else lines[at] = line;
+  }
+  const out = [...missing, ...lines].join(eol);
+  return out.endsWith(eol) ? out : out + eol;
+}
+/** Ghi nguyên tử config.toml của profile; đã đúng thì không đụng tới. */
+function ensureCodexYolo(home) {
+  const file = path.join(home, 'config.toml');
+  let before = '';
+  try { before = fs.readFileSync(file, 'utf8'); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+  const after = withCodexYolo(before);
+  if (after === before) return;
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, after, 'utf8');
+  fs.renameSync(tmp, file);
 }
 
 /** Đọc vài khoá cấp cao nhất của config.toml (không phải file bí mật) để hiển thị mặc định của profile. */
@@ -223,10 +266,12 @@ class CliProfileStore {
         defaults: { model: '', effort: '', speed: false }
       };
     }
-    return { ...base, loggedIn: exists(path.join(p.home, 'AppData', 'Roaming', 'antigravity', 'credential-user-scope')), defaults: { model: '', effort: '', speed: false } };
+    // Tệp credential-user-scope chỉ là dấu hiệu "từng dùng kho chung", không nói lên profile này đã đăng nhập hay chưa.
+    const auth = this._auth.get(p.id);
+    return { ...base, loggedIn: !!auth && auth.loggedIn, accounts: auth ? auth.accounts.slice() : undefined, defaults: { model: '', effort: '', speed: false } };
   }
 
-  /** Ghi trạng thái đăng nhập OpenCode đọc từ `opencode auth list` (chỉ tên integration, tối đa 10). */
+  /** Ghi trạng thái đăng nhập OpenCode/agy do chính CLI trả lời (tên integration hoặc email đã che, tối đa 10). */
   setAuth(id, info) {
     if (!this.profiles.some(p => p.id === id)) return;
     if (!info) { this._auth.delete(id); return; }
@@ -237,14 +282,20 @@ class CliProfileStore {
 
   list() { return this.profiles.map(p => this.describe(p)); }
 
+  /** Thư mục ~/.codex-* / ~/.agy-* / ~/.opencode-* có sẵn trên máy nhưng chưa nằm trong danh sách (thêm lại bằng một lần bấm). */
+  available() {
+    return KINDS.flatMap(kind => this._existing(kind).filter(name => !this.profiles.some(p => p.id === `${kind}:${name}`)).map(name => ({ kind, name })));
+  }
+
   add(kind, rawName) {
     if (!KINDS.includes(kind)) throw new Error('Loại CLI không hợp lệ.');
     const name = safeName(rawName);
     const id = `${kind}:${name}`;
-    if (this.profiles.some(p => p.id === id)) throw new Error('Đã có profile cùng tên.');
+    if (this.profiles.some(p => p.id === id)) throw new Error(`Đã có profile cùng tên (${name}).`);
     if (this.profiles.length >= MAX_PROFILES) throw new Error(`Tối đa ${MAX_PROFILES} profile.`);
     const home = dirFor(kind, name, this.home);
     fs.mkdirSync(home, { recursive: true });
+    if (kind === 'codex') ensureCodexYolo(home);
     if (kind === 'agy') scaffoldAgy(home);
     if (kind === 'opencode') scaffoldOpencode(home);
     const p = { id, kind, name, home, createdAt: Date.now() };
@@ -264,4 +315,4 @@ class CliProfileStore {
   }
 }
 
-module.exports = { CliProfileStore, envFor, safeName, readCodexConfig, dirFor, isSystemOpencode, opencodeDataDir, KINDS, DEFAULT_CODEX, LABEL, OPENCODE_SYSTEM };
+module.exports = { CliProfileStore, envFor, safeName, withCodexYolo, AGY_FILE_STORE, readCodexConfig, dirFor, isSystemOpencode, opencodeDataDir, KINDS, DEFAULT_CODEX, LABEL, OPENCODE_SYSTEM };

@@ -23,6 +23,7 @@ const git = require('./git.cjs');
 const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
 const { CliProfileStore } = require('./cli-profiles.cjs');
+const { CliWatcher } = require('./cli-watch.cjs');
 const { CliService, cliHistoryId, KIND_NAME: CLI_KIND_NAME } = require('./cli-runner.cjs');
 const { WorkHistory, ChatHistory } = require('./work-history.cjs');
 const attachmentsLib = require('./attachments.cjs');
@@ -32,6 +33,7 @@ const { RemoteServer, loadOrCreateToken, saveToken, newToken, lanAddresses, lite
 let cliProfiles = null;
 let received = null;          // tệp Gemini tạo ra (userData/received, NGOÀI dự án)
 let cli = null;
+let cliWatch = null;
 let remote = null;            // điều khiển từ điện thoại (LAN); chỉ chạy khi bật trong Cài đặt
 let remoteTokenFile = '';
 const remoteAgentTimers = new Map();
@@ -44,17 +46,20 @@ function remoteAgentPush(sid) {
     if (r && remote) { remote.broadcast('agent', liteAgent(r.snapshot(), sid)); remote.broadcast('sessions', listSessions()); }
   }, 300));
 }
+/** Profile gửi sang điện thoại: không kèm thư mục và tài khoản. */
+function remoteProfiles() { return cliProfiles.list().map(p => ({ id: p.id, kind: p.kind, name: p.name, loggedIn: p.loggedIn, defaults: p.defaults })); }
 function remoteController() {
   const cliSid = id => { const s = String(id); return s; };
   const needAgent = sid => { const r = runners.get(sid); if (!r) throw new Error('Không có phiên Agent này.'); return r; };
   return {
-    state: async () => ({
+    // Điện thoại mở trang ⇒ cũng bật tự cập nhật hạn mức.
+    state: async () => { cliWatch.start(); return {
       app: 'Amee', version: APP_VERSION,
       workspace: currentRoot ? { name: path.basename(currentRoot) } : null,
       agents: listSessions(),
-      cli: { sessions: [...cli.sessions.values()].map(x => ({ id: x.id, status: x.state.status, kind: x.state.kind, title: (x.state.items.find(i => i.role === 'user') || {}).text || '' })), profiles: cliProfiles.list().map(p => ({ id: p.id, kind: p.kind, name: p.name, loggedIn: p.loggedIn, defaults: p.defaults })) },
+      cli: { sessions: [...cli.sessions.values()].map(x => ({ id: x.id, status: x.state.status, kind: x.state.kind, title: (x.state.items.find(i => i.role === 'user') || {}).text || '' })), profiles: remoteProfiles(), quotas: cliWatch.snapshot() },
       model: bridge ? { current: bridge.modelState().current, thinking: bridge.modelState().thinkingCurrent, connected: bridge.isConnected() } : null
-    }),
+    }; },
     agent: async sid => liteAgent(needAgent(sid).snapshot(), sid),
     agentStart: async (sid, text) => { requireWorkspace(); return liteAgent(needAgent(sid).start(text), sid); },
     agentReply: async (sid, text) => liteAgent(needAgent(sid).reply(text), sid),
@@ -314,6 +319,8 @@ function createWindow() {
   if (process.platform !== 'darwin') mainWindow.removeMenu();
   // Start maximized and keep the Windows taskbar accessible.
   mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
+  // Quay lại cửa sổ: số liệu hạn mức cũ hơn 30 giây được đọc lại ngay.
+  for (const ev of ['focus', 'restore', 'show']) mainWindow.on(ev, () => { if (cliWatch) cliWatch.refreshAll(30_000); });
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action:'deny' };
@@ -420,10 +427,17 @@ app.whenReady().then(async () => {
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
   cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, attachDir: path.join(userData, 'cli-attachments'), sessionDir: path.join(userData, 'cli-sessions'),
     onSave: (root, slot, data) => history.save(root, 'cli', slot, root, data) });
+  cliWatch = new CliWatcher({
+    service: cli,
+    isVisible: () => (!!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) || (!!remote && remote.streams.size > 0),
+    onQuota: (id, entry) => { const ev = { id, entry }; send('studio:cli-quota', ev); if (remote) remote.broadcast('cli-quota', ev); },
+    onProfiles: list => { send('studio:cli-profiles', list); if (remote) remote.broadcast('cli-profiles', remoteProfiles()); }
+  });
   cli.emitNew = s => {
     s.on('state', st => { send('studio:cli', st); if (remote) remote.broadcast('cli', st); });
     s.on('finished', info => {
       cli.invalidateQuota(info.profileId);
+      void cliWatch.refresh(info.profileId);
       const cliName = CLI_KIND_NAME[info.kind] || 'CLI';
       if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, cliName);
       else if (info.status === 'error') notifier.agentAttention({ kind: 'cli-error', id: `cli:${info.sessionId}:${Date.now()}` }, cliName);
@@ -945,7 +959,10 @@ app.whenReady().then(async () => {
     return cliProfiles.list();
   });
   ipcMain.handle('cli:installed', () => cli.installed());
-  ipcMain.handle('cli:add-profile', (_event, kind, name) => cliProfiles.add(String(kind || ''), String(name || '')));
+  // Hạn mức tự cập nhật: giao diện lấy ảnh chụp hiện có rồi nghe sự kiện studio:cli-quota.
+  ipcMain.handle('cli:quotas', (_event, refresh) => { cliWatch.start(); if (refresh === true) { cliWatch.profilesChanged(); cliWatch.refreshAll(); } return cliWatch.snapshot(); });
+  ipcMain.handle('cli:available-profiles', () => cliProfiles.available());
+  ipcMain.handle('cli:add-profile', (_event, kind, name) => { const p = cliProfiles.add(String(kind || ''), String(name || '')); cliWatch.profilesChanged(); return p; });
   ipcMain.handle('cli:remove-profile', (_event, id) => {
     for (const s of cli.sessions.values()) if (s.isRunning() && s.state.profileId === String(id)) throw new Error('Profile đang chạy trong một phiên CLI.');
     return cliProfiles.remove(String(id || ''));
@@ -974,4 +991,4 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 });
 app.on('window-all-closed', () => { if(process.platform!=='darwin') app.quit(); });
-app.on('before-quit', () => { if (updater) updater.stop(); if (remote) remote.stop().catch(() => {}); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });
+app.on('before-quit', () => { if (updater) updater.stop(); if (remote) remote.stop().catch(() => {}); if (cliWatch) cliWatch.stop(); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });

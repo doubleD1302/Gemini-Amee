@@ -332,7 +332,7 @@ test('opencode login opens a console with `auth login --standalone` (Windows); "
   const r = svc.login('opencode:a1');
   assert.match(calls[0].args[0], /start "GPS OpenCode a1" cmd \/k ""[^"]+opencode\.exe" auth login --standalone"$/);
   assert.equal(calls[0].opts.env.XDG_DATA_HOME, path.join(e.home, '.opencode-a1', '.local', 'share'));
-  assert.match(r.hint, /Làm mới/);
+  assert.match(r.hint, /tự cập nhật khi xong/);
   svc.login('opencode:default');
   assert.equal(calls[1].opts.cwd, e.home);
   assert.equal(calls[1].opts.env.XDG_DATA_HOME, undefined);

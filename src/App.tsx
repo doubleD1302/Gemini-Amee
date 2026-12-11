@@ -37,6 +37,7 @@ import { forgetSession, nextCliId, targetSessionForNewTask } from './utils/cliSe
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { CliWorkspace } from './components/CliWorkspace';
+import { QuotaChip } from './components/CliQuota';
 import { SessionMenu } from './components/SessionMenu';
 import { NotificationBell, UpdateButton, useInbox, useUpdates } from './components/UpdateInbox';
 import { agentHandoffText, agentMenuItems, chatHandoffText, chatMenuItems, cliMenuItems, forkChatSession, workMenuItems, type SessionMenuAction } from './utils/sessionMenu';
@@ -2184,6 +2185,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       <button type="button" className="session-item-main" onClick={() => { setActiveCliId(id); setCliMode(true); }} title={firstUser || t("Phiên CLI")}>
                         <span className={`session-dot ${st?.status || 'idle'}`}>{busyC ? <LoaderCircle size={11} className="spin" /> : <TerminalSquare size={12} />}</span>
                         <span className="session-item-title">{firstUser ? firstUser.slice(0, 80) : t('Phiên CLI {number}', { number: i + 1 })}</span>
+                        <QuotaChip profileId={st?.profileId} />
                         {st?.kind && <span className="session-item-time">{st.kind}</span>}
                       </button>
                       {cliIds.length > 1 && (

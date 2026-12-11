@@ -224,7 +224,16 @@ const cli = {
     : id.startsWith('codex')
     ? { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: 'medium', speed: '1.5x nhanh hơn, tiêu hạn mức nhiều hơn' }, { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', efforts: ['low', 'medium', 'high'], defaultEffort: 'low', speed: '1.5x nhanh hơn' }], efforts: [] }
     : { models: [{ id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', efforts: [], defaultEffort: '', speed: '' }, { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', efforts: [], defaultEffort: '', speed: '' }], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  quota: async (id: string) => id.startsWith('opencode')
+  availableProfiles: async () => [{ kind: 'codex', name: 'account1' }, { kind: 'codex', name: 'account2' }].filter(f => !cliProfiles.some(p => p.id === `${f.kind}:${f.name}`)),
+  quotas: async () => { const out: Record<string, unknown> = {}; for (const p of cliProfiles) if (p.loggedIn) out[p.id] = { quota: await cli.quota(p.id), error: '', checkedAt: Date.now() }; return out; },
+  onQuota: (fn: (ev: unknown) => void) => {
+    // Hạn mức giảm dần để thấy giao diện tự cập nhật.
+    let used = 9;
+    const id = setInterval(() => { used = Math.min(99, used + 3); fn({ id: 'codex:main', entry: { quota: { windows: [{ label: '5 giờ', usedPercent: used, resetsAt: Date.now() + 3 * 3600e3 }, { label: 'Tuần', usedPercent: 40, resetsAt: Date.now() + 4 * 86400e3 }], at: Date.now() }, error: '', checkedAt: Date.now() } }); }, 4000);
+    return () => clearInterval(id);
+  },
+  onProfiles: () => () => undefined,
+  quota: async (id: string): Promise<unknown> => id.startsWith('opencode')
     ? { windows: [], at: Date.now(), source: 'OpenCode', today: '15.369 token vào · 112 ra (2 yêu cầu)', note: 'OpenCode không cung cấp hạn mức cho tài khoản của profile này (chỉ gói OpenCode Go/Zen có). Hôm nay: 15.369 token vào · 112 ra (2 yêu cầu).' }
     : id.startsWith('codex')
     ? { windows: [{ label: '5 giờ', usedPercent: 9, resetsAt: Date.now() + 3 * 3600e3 }, { label: 'Tuần', usedPercent: 40, resetsAt: Date.now() + 4 * 86400e3 }], at: Date.now() }

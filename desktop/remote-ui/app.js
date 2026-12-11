@@ -104,8 +104,12 @@
     if (!ev || !ev.type) return;
     if (ev.type === 'agent' && ev.payload && ev.payload.sessionId === S.agentSid) { S.agent = ev.payload; renderAgent(); }
     else if (ev.type === 'cli' && ev.payload) {
-      if (ev.payload.id === S.cliSid) { const was = S.cli && S.cli.status; S.cli = ev.payload; renderCli(); if (was === 'running' && S.cli.status !== 'running' && S.cli.profileId) loadQuota(S.cli.profileId, true); }
+      if (ev.payload.id === S.cliSid) { S.cli = ev.payload; renderCli(); }
       if (S.overview && !S.overview.cli.sessions.some(x => x.id === ev.payload.id)) refreshOverview();
+    } else if (ev.type === 'cli-quota' && ev.payload) {
+      putQuota(ev.payload.id, ev.payload.entry); renderQuota();
+    } else if (ev.type === 'cli-profiles' && Array.isArray(ev.payload) && S.overview) {
+      S.overview.cli.profiles = ev.payload; renderControls();
     } else if (ev.type === 'sessions' && S.overview) { S.overview.agents = ev.payload; renderAgentSessions(); }
   }
 
@@ -114,6 +118,8 @@
     S.overview = await api('/api/state');
     $('ws-name').textContent = S.overview.workspace ? S.overview.workspace.name : 'Chưa mở dự án trên máy tính';
     if (!S.overview.agents.some(a => a.id === S.agentSid)) S.agentSid = (S.overview.agents[0] || { id: 'main' }).id;
+    S.quota = {};
+    for (const [id, entry] of Object.entries(S.overview.cli.quotas || {})) putQuota(id, entry);
     const cliIds = S.overview.cli.sessions.map(x => x.id);
     if (cliIds.length && !cliIds.includes(S.cliSid)) S.cliSid = cliIds[0];
     const profiles = S.overview.cli.profiles;
@@ -127,7 +133,7 @@
       const [agent, cli] = await Promise.all([api(`/api/agent/${S.agentSid}`).catch(() => null), api(`/api/cli/${S.cliSid}`)]);
       S.agent = agent; S.cli = cli;
       renderAgent(); renderCli();
-      if (S.prefs.profileId) { loadModels(S.prefs.profileId); loadQuota(S.prefs.profileId, false); }
+      if (S.prefs.profileId) loadModels(S.prefs.profileId);
     } catch (err) { if (err.message !== 'unauthorized') toast(err.message, true); }
   }
   async function loadModels(pid) {
@@ -135,9 +141,10 @@
     try { S.models[pid] = await api(`/api/cli-profile/${encodeURIComponent(pid)}/models`); } catch (err) { S.models[pid] = { models: [], efforts: [], note: err.message }; }
     renderControls();
   }
-  async function loadQuota(pid, refresh) {
-    try { S.quota[pid] = await api(`/api/cli-profile/${encodeURIComponent(pid)}/quota${refresh ? '?refresh=1' : ''}`); } catch (err) { S.quota[pid] = { windows: [], note: err.message }; }
-    renderQuota();
+  // Hạn mức do máy tính tự đọc định kỳ và đẩy sang (sự kiện cli-quota), điện thoại không phải hỏi.
+  function putQuota(id, entry) {
+    if (!entry) delete S.quota[id];
+    else S.quota[id] = entry.quota || { windows: [], note: entry.error };
   }
 
   /* ---------- CLI ---------- */
