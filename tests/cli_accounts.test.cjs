@@ -223,3 +223,30 @@ test('quotaLeft picks one honest number per profile', () => {
   assert.equal(quotaLeft(q([win(95), win(0, 'GPT mini')]), now), 5, 'codex: the shared limit decides');
   assert.deepEqual([5, 20, 60].map(quotaLevel), ['low', 'mid', '']);
 });
+
+test('profile dashboard: signed-in profiles first, steady order while numbers change, and the profile with the most left', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'utils', 'cliQuota.ts'), 'utf8');
+  const out = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const m = { exports: {} }; new Function('module', 'exports', 'require', out)(m, m.exports, () => ({}));
+  const { groupProfiles } = m.exports, now = 1000;
+  const p = (name, loggedIn = true) => ({ id: 'codex:' + name, name, loggedIn });
+  const entry = used => ({ quota: { windows: [{ label: 'x', usedPercent: used, resetsAt: 2000 }], at: now }, error: '', checkedAt: now });
+  const list = [p('account10'), p('old', false), p('account2'), p('blank')];
+  const names = g => g.list.map(x => x.name);
+  const a = groupProfiles(list, { 'codex:account10': entry(90), 'codex:account2': entry(50), 'codex:old': entry(0) }, now);
+  assert.deepEqual(names(a), ['account2', 'account10', 'blank', 'old']);
+  assert.deepEqual([a.signedIn, a.best], [3, { id: 'codex:account2', name: 'account2', left: 50 }], 'a signed-out profile is never recommended');
+  const b = groupProfiles(list, { 'codex:account10': entry(5), 'codex:account2': entry(80) }, now);
+  assert.deepEqual(names(b), names(a), 'cards do not jump when limits change');
+  assert.equal(b.best.name, 'account10');
+  assert.equal(groupProfiles(list, {}, now).best, null);
+  assert.deepEqual(names({ list }), ['account10', 'old', 'account2', 'blank'], 'the input is not reordered');
+});
+
+test('CLI header keeps only the Profile button, which opens the dashboard', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CliWorkspace.tsx'), 'utf8');
+  const head = src.slice(src.indexOf('className="cli-head-actions"'), src.indexOf('className="cli-body"'));
+  assert.equal((head.match(/<button/g) || []).length, 1);
+  assert.match(head, /onClick=\{\(\) => setPanelOpen\(true\)\}/);
+  assert.match(src, /panelOpen && !guideKind && \(\s*<CliProfilesDashboard/);
+});

@@ -140,7 +140,7 @@ export function CliSetupGuide({ kind, onKindChange, preferredProfileId, onOpenPr
                     <LogIn size={14} />{t('Đăng nhập')}
                   </button>
                 </>
-              ) : <p className="guide-note">{t('Chưa có profile {name}. Mở bảng Profile trong khung CLI, chọn {name}, đặt tên rồi bấm Thêm.', { name: g.name })}</p>}
+              ) : <p className="guide-note">{t('Chưa có profile {name}. Mở bảng Profile trong khung CLI, bấm Thêm profile, chọn {name} rồi đặt tên.', { name: g.name })}</p>}
               {onOpenProfiles && <button type="button" className="g-btn ghost" onClick={onOpenProfiles}><Users size={14} />{t('Bảng Profile')}</button>}
             </div>
             {hint && <p className="guide-note cliguide-hint">{hint}</p>}
@@ -151,7 +151,7 @@ export function CliSetupGuide({ kind, onKindChange, preferredProfileId, onOpenPr
           <span className="guide-step-n" aria-hidden="true">{st.ready ? <Check size={13} strokeWidth={3} /> : 3}</span>
           <div className="guide-step-body">
             <strong>{t('Giao việc')}</strong>
-            <p>{t('Mở dự án, vào "Vibe bằng CLI" ở thanh trái (hoặc chọn {name} ở "Chạy Agent bằng"), chọn profile và model trong khung nhập, gõ yêu cầu rồi Enter. Muốn làm việc khác song song thì bấm "Phiên mới".', { name: g.name })}</p>
+            <p>{t('Mở dự án, vào "Vibe bằng CLI" ở thanh trái (hoặc chọn {name} ở "Chạy Agent bằng"), chọn profile và model trong khung nhập, gõ yêu cầu rồi Enter. Muốn làm việc khác song song thì bấm dấu + ở nhóm CLI bên trái.', { name: g.name })}</p>
             <p className="cliguide-warn">{t('Lưu ý: CLI tự đọc, sửa file và chạy lệnh trong thư mục dự án mà không hỏi lại, và không có điểm khôi phục của Amee. Nên commit git trước khi giao việc lớn.')}</p>
             {onDone && (
               <div className="guide-step-action">
@@ -166,12 +166,12 @@ export function CliSetupGuide({ kind, onKindChange, preferredProfileId, onOpenPr
       <dl className="guide-faq">
         {g.faq.map(f => <div key={f.q}><dt>{f.q}</dt><dd>{f.a}</dd></div>)}
       </dl>
-      <p className="guide-note">{t('Xem lại bất cứ lúc nào: nút ? trên thanh trên cùng → "Cài & kết nối CLI", hoặc nút Hướng dẫn ở đầu khung CLI.')}</p>
+      <p className="guide-note">{t('Xem lại bất cứ lúc nào: nút ? trên thanh trên cùng → "Cài & kết nối CLI".')}</p>
     </div>
   );
 }
 
-/** Hộp thoại hướng dẫn (tự mở lần đầu chọn mỗi CLI, hoặc bấm nút Hướng dẫn ở đầu khung CLI). */
+/** Hộp thoại hướng dẫn (tự mở lần đầu chọn mỗi CLI, hoặc bấm "Cách cài" trong dashboard Profile). */
 export function CliSetupGuideModal({ kind, onKindChange, onClose, preferredProfileId, onOpenProfiles }: {
   kind: GuideKind;
   onKindChange: (kind: GuideKind) => void;

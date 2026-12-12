@@ -16,7 +16,11 @@ test('Amee: theme-amee.css is imported last and the old quiet theme is gone', ()
   const css = read('src/theme-amee.css');
   assert.match(css, /--brand:\s*#c8f169/i);
   assert.match(css, /--accent:\s*#c8f169/i);
-  assert.doesNotMatch(css, /linear-gradient|radial-gradient/, 'no gradients in the Amee theme');
+  // Ngoại lệ duy nhất (yêu cầu của người dùng 2026-12-12): viền sáng của khung nhập.
+  const frame = /\/\* Khung nhập: viền \+ ánh sáng[\s\S]*?\/\* hết khối viền \+ ánh sáng \*\//;
+  assert.match(css, frame);
+  assert.doesNotMatch(css.replace(frame, ''), /(linear|radial|conic)-gradient/, 'no gradients in the Amee theme outside the composer frame');
+  assert.match(css, /\.cli-composer textarea:focus-visible \{ box-shadow: none; \}/, 'the text box does not draw its own square ring');
 });
 
 test('Amee: user-facing names use Amee, while the package name (userData path) is unchanged', () => {

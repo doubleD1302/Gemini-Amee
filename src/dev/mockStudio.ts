@@ -224,7 +224,7 @@ const cli = {
     : id.startsWith('codex')
     ? { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'], defaultEffort: 'medium', speed: '1.5x nhanh hơn, tiêu hạn mức nhiều hơn' }, { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', efforts: ['low', 'medium', 'high'], defaultEffort: 'low', speed: '1.5x nhanh hơn' }], efforts: [] }
     : { models: [{ id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)', efforts: [], defaultEffort: '', speed: '' }, { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', efforts: [], defaultEffort: '', speed: '' }], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  availableProfiles: async () => [{ kind: 'codex', name: 'account1' }, { kind: 'codex', name: 'account2' }].filter(f => !cliProfiles.some(p => p.id === `${f.kind}:${f.name}`)),
+  availableProfiles: async () => [...['account1', 'account2'].map(name => ({ kind: 'codex', name })), ...[10, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ kind: 'agy', name: `account${n}` }))].filter(f => !cliProfiles.some(p => p.id === `${f.kind}:${f.name}`)),
   quotas: async () => { const out: Record<string, unknown> = {}; for (const p of cliProfiles) if (p.loggedIn) out[p.id] = { quota: await cli.quota(p.id), error: '', checkedAt: Date.now() }; return out; },
   onQuota: (fn: (ev: unknown) => void) => {
     // Hạn mức giảm dần để thấy giao diện tự cập nhật.

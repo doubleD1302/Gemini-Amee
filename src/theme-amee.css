@@ -251,10 +251,45 @@ body, .agent-composer { background: var(--bg-app); }
 .composer-area { background: var(--bg-app); padding-bottom: 18px; }
 .composer, .composer.is-agent-mode {
   max-width: 780px; margin-inline: auto;
-  border-radius: var(--radius-l); border: 1px solid var(--border-medium); background: var(--bg-surface-elevated);
-  box-shadow: var(--shadow-soft); transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
 }
-.composer:focus-within, .composer.is-agent-mode:focus-within { border-color: var(--border-strong); box-shadow: var(--shadow-soft); }
+
+/* Khung nhập: viền + ánh sáng, dùng chung cho Chat/Agent (.composer) và CLI (.cli-composer).
+   Viền sáng và quầng sáng là hai lớp riêng, chỉ đổi opacity nên vào/ra mượt; ô chữ không tự vẽ khung focus. */
+.composer, .composer.is-agent-mode, .cli-composer {
+  position: relative; isolation: isolate; border: 1px solid var(--border-medium); border-radius: var(--radius-l);
+  background: var(--bg-surface-elevated); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035), 0 8px 30px rgba(0, 0, 0, .28);
+  transition: border-color .3s var(--ease);
+}
+.composer:hover, .composer.is-agent-mode:hover, .cli-composer:hover { border-color: var(--border-strong); }
+.composer:focus-within, .composer.is-agent-mode:focus-within, .cli-composer:focus-within {
+  border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .035), 0 8px 30px rgba(0, 0, 0, .28);
+}
+.composer::before, .cli-composer::before, .composer::after, .cli-composer::after {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .4s var(--ease);
+}
+.composer::before, .cli-composer::before {
+  z-index: 1; padding: 1px;
+  background: linear-gradient(180deg, rgba(200, 241, 105, .62), rgba(200, 241, 105, .24) 42%, rgba(255, 255, 255, .13));
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.composer::after, .cli-composer::after {
+  z-index: -1; box-shadow: 0 0 0 4px rgba(200, 241, 105, .045), 0 0 36px -4px rgba(200, 241, 105, .13);
+}
+.composer:focus-within::before, .cli-composer:focus-within::before, .composer:focus-within::after, .cli-composer:focus-within::after { opacity: 1; }
+.composer textarea:focus-visible, .cli-composer textarea:focus-visible { box-shadow: none; }
+
+/* CLI đang chạy: một vệt sáng đi chậm quanh viền. */
+@property --frame-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.cli-composer.is-running::before {
+  opacity: 1; animation: frame-orbit 5s linear infinite;
+  background: conic-gradient(from var(--frame-angle), rgba(255, 255, 255, .1) 0 52%, rgba(200, 241, 105, .2) 66%, rgba(200, 241, 105, .95) 82%, rgba(200, 241, 105, .2) 94%, rgba(255, 255, 255, .1));
+}
+.cli-composer.is-running { border-color: transparent; }
+@keyframes frame-orbit { to { --frame-angle: 360deg; } }
+@media (prefers-reduced-motion: reduce) {
+  .composer, .cli-composer, .composer::before, .cli-composer::before, .composer::after, .cli-composer::after { transition: none !important; animation: none !important; }
+}
+/* hết khối viền + ánh sáng */
 .composer textarea { font-size: 15px; line-height: 1.6; }
 .composer textarea::placeholder { color: var(--text-dim); }
 .composer-context-strip { border-radius: var(--radius-l) var(--radius-l) 0 0; }
@@ -356,10 +391,17 @@ body, .agent-composer { background: var(--bg-app); }
 .welcome.welcome-plain { flex: 1 0 auto; justify-content: center; padding: 40px 0 48px; }
 
 /* "Chạy Agent bằng": Gemini Web / Codex / Antigravity / OpenCode (khung nhập Agent và khung CLI) */
-.agent-backend { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 4px 0 9px; border-radius: 999px; border: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11.5px; background: transparent; }
-.agent-backend:hover { border-color: var(--border-medium); color: var(--text-main); }
-.agent-backend.cli { border-color: rgba(200, 241, 105, 0.35); color: var(--accent); }
-.agent-backend select { appearance: auto; background: transparent; border: 0; color: inherit; font: inherit; padding: 0 2px; cursor: pointer; outline: none; }
-.agent-backend select:focus-visible { box-shadow: var(--ring); border-radius: 6px; }
-.agent-backend select option { background: var(--bg-elev-2, #1b1b1e); color: var(--text-main); }
+.agent-backend { position: relative; display: inline-flex; align-items: center; height: 30px; border-radius: 999px; background-color: rgba(255, 255, 255, .05); color: var(--text-muted); font-size: 12.5px; transition: background-color .2s var(--ease), color .2s var(--ease); }
+.agent-backend:hover { background-color: rgba(255, 255, 255, .09); color: var(--text-main); }
+.agent-backend.cli { background-color: var(--accent-softer); color: var(--accent); }
+.agent-backend.cli:hover { background-color: var(--accent-soft); color: var(--accent-strong); }
+.agent-backend > svg { position: absolute; left: 11px; pointer-events: none; }
+.agent-backend select { height: 100%; padding: 0 25px 0 30px; border: 0; border-radius: inherit; background-color: transparent; color: inherit; font: inherit; font-weight: 600; field-sizing: content; cursor: pointer; outline: none; }
+.agent-backend select option { background: var(--bg-elev-2, #1b1b1e); color: var(--text-main); font-weight: 400; }
 .agent-backend select:disabled { cursor: default; opacity: .6; }
+/* Mũi tên mảnh thay cho mũi tên mặc định của Windows */
+.agent-backend select, .cli-controls > select {
+  appearance: none; background-repeat: no-repeat; background-position: right 9px center; background-size: 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23a1a1aa' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.7 5 6.6 8 3.7'/%3E%3C/svg%3E");
+}
+.agent-backend.cli select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='%23c8f169' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.7 5 6.6 8 3.7'/%3E%3C/svg%3E"); }

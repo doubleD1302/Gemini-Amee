@@ -1,4 +1,4 @@
-/* Phiên CLI (Codex / Antigravity / OpenCode): bố cục transcript + khung nhập, bảng profile bên phải. */
+/* Phiên CLI (Codex / Antigravity / OpenCode): bố cục transcript + khung nhập, dashboard profile ở CliProfilesDashboard.css. */
 .cli-ws { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .cli-head {
   display: flex; align-items: center; gap: 12px; justify-content: space-between;
@@ -74,27 +74,6 @@
 .cli-check { display: inline-block; width: 16px; color: var(--text-dim); }
 .cli-working { margin-top: 14px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); }
 
-/* Bảng profile */
-.cli-profiles { width: 330px; flex: none; border-left: 1px solid var(--border-subtle); display: flex; flex-direction: column; min-height: 0; background: var(--bg-surface); }
-.cli-profiles-head { display: flex; align-items: center; gap: 4px; padding: 10px 10px 8px 14px; }
-.cli-profiles-head strong { flex: 1; font-size: 13px; }
-.cli-profiles-list { flex: 1; overflow-y: auto; padding: 0 10px 10px; }
-.cli-profiles-list h4 { margin: 12px 4px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-dim); }
-.cli-prof { padding: 8px; border-radius: var(--radius-s); border: 1px solid transparent; }
-.cli-prof.on { border-color: var(--border-medium); background: var(--bg-surface-hover); }
-.cli-prof-top { display: flex; align-items: center; gap: 6px; }
-.cli-prof-name { display: flex; align-items: center; gap: 7px; border: 0; background: none; color: var(--text-main); font-size: 13px; font-weight: 600; cursor: pointer; padding: 0; }
-.cli-prof-state { flex: 1; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cli-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-dim); opacity: .5; }
-.cli-dot.ok { background: var(--success); opacity: 1; }
-.cli-add { display: flex; gap: 6px; padding: 10px; border-top: 1px solid var(--border-subtle); }
-.cli-add select, .cli-add input {
-  height: 28px; border: 1px solid var(--border-medium); border-radius: var(--radius-s); background: var(--bg-input);
-  color: var(--text-main); font-size: 12.5px; padding: 0 8px; min-width: 0;
-}
-.cli-add input { flex: 1; font-family: var(--font-mono); }
-.cli-profiles-foot { margin: 0; padding: 0 12px 12px; font-size: 11.5px; line-height: 1.5; color: var(--text-dim); }
-
 /* Hạn mức */
 .cli-quota { margin-top: 6px; display: grid; gap: 4px; }
 .cli-quota-group-name { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
@@ -111,47 +90,41 @@
 .cli-quota-chip { flex: none; font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text-dim); }
 .cli-quota-chip.mid { color: var(--warning); }
 .cli-quota-chip.low { color: var(--danger); }
-.cli-found { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 10px 0; border-top: 1px solid var(--border-subtle); font-size: 11.5px; color: var(--text-dim); }
-.cli-found + .cli-add { border-top: 0; }
-.cli-add-error { margin: 0; padding: 0 12px 8px; font-size: 11.5px; line-height: 1.45; color: var(--danger); }
 .cli-quota.compact { margin: 0; display: flex; gap: 12px; }
 .cli-quota.compact .cli-quota-group { display: flex; gap: 12px; }
 .cli-quota.compact .cli-quota-row { grid-template-columns: auto 44px auto; gap: 6px; }
 
-/* Khung nhập */
-.cli-composer {
-  width: min(800px, calc(100% - 32px)); margin: 0 auto 14px; border: 1px solid var(--border-medium);
-  border-radius: var(--radius-m); background: var(--bg-surface-elevated);
-}
-.cli-composer:focus-within { border-color: var(--text-dim); }
+/* Khung nhập (viền và ánh sáng: "Khung nhập: viền + ánh sáng" trong theme-amee.css) */
+.cli-composer { position: relative; width: min(800px, calc(100% - 32px)); margin: 0 auto 18px; }
 .cli-composer textarea {
   display: block; width: 100%; resize: none; border: 0; outline: 0; background: transparent; color: var(--text-main);
-  font: 14px/1.55 var(--font-sans); padding: 12px 14px 4px; min-height: 64px; max-height: 260px;
+  font: 15px/1.6 var(--font-sans); padding: 14px 18px 4px; min-height: 64px; max-height: 260px;
 }
-.cli-controls { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px; flex-wrap: wrap; }
-.cli-controls select {
-  width: auto; flex: 0 1 auto; min-width: 0; height: 26px; max-width: 170px; border: 1px solid var(--border-subtle); border-radius: var(--radius-s);
-  background: transparent; color: var(--text-muted); font-size: 12px; padding: 0 6px;
+.cli-controls { display: flex; align-items: center; gap: 2px; padding: 6px 10px 10px; flex-wrap: wrap; }
+.cli-controls > select, .cli-speed, .cli-controls .cli-text-btn {
+  height: 30px; border: 0; border-radius: 999px; background-color: transparent; color: var(--text-muted); font-size: 12.5px;
+  transition: background-color .2s var(--ease), color .2s var(--ease), box-shadow .2s var(--ease);
 }
-.cli-controls select:hover { color: var(--text-main); border-color: var(--border-medium); }
+.cli-controls > select { flex: 0 1 auto; width: auto; min-width: 0; max-width: 190px; padding: 0 24px 0 11px; field-sizing: content; text-overflow: ellipsis; cursor: pointer; }
+.cli-controls > select:hover:not(:disabled), .cli-speed:hover, .cli-controls .cli-text-btn:hover:not(:disabled) { background-color: rgba(255, 255, 255, .06); color: var(--text-main); }
+.cli-controls > select:disabled { opacity: .5; cursor: default; }
 .cli-controls option, .cli-controls optgroup { background: var(--bg-surface-elevated); color: var(--text-main); }
-.cli-speed { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-s); font-size: 12px; color: var(--text-muted); cursor: pointer; user-select: none; }
-.cli-speed input { margin: 0; accent-color: var(--accent); }
-.cli-speed.on { color: var(--text-main); border-color: var(--accent); }
+.cli-controls .agent-backend { margin-right: 4px; }
+.cli-controls .cli-icon { width: 30px; height: 30px; border-radius: 50%; }
+.cli-speed { position: relative; display: inline-flex; align-items: center; gap: 5px; padding: 0 11px; cursor: pointer; user-select: none; }
+.cli-speed input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.cli-speed svg { transition: fill .2s var(--ease); fill: transparent; }
+.cli-speed.on { color: var(--accent); }
+.cli-speed.on svg { fill: currentColor; }
+.cli-speed.on:hover { color: var(--accent-strong); }
+.cli-speed:has(input:focus-visible) { box-shadow: var(--ring); }
 .cli-grow { flex: 1; }
-.cli-send, .cli-stop {
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; min-width: 30px; padding: 0 8px;
-  border: 0; border-radius: var(--radius-s); cursor: pointer; font-size: 12px;
-}
-.cli-send { background: var(--accent); color: #1a1a1a; }
-.cli-send:disabled { background: var(--border-medium); color: var(--text-dim); cursor: default; }
-.cli-stop { background: transparent; border: 1px solid var(--danger); color: var(--danger); }
-
-@media (max-width: 900px) {
-  .cli-profiles { position: absolute; right: 0; top: 0; bottom: 0; z-index: 5; box-shadow: var(--shadow-pop); }
-  .cli-body { position: relative; }
-}
-.cli-composer { position: relative; }
+.cli-send, .cli-stop { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: 0; cursor: pointer; font-size: 12.5px; }
+.cli-send { width: 32px; margin-left: 6px; border-radius: 50%; background: var(--cta-bg); color: var(--cta-ink); transition: background-color .2s var(--ease), color .2s var(--ease), transform .2s var(--ease); }
+.cli-send:hover:not(:disabled) { background: var(--cta-bg-hover); transform: scale(1.05); }
+.cli-send:disabled { background: rgba(255, 255, 255, .07); color: var(--text-dim); cursor: default; }
+.cli-stop { padding: 0 13px; border-radius: 999px; background: rgba(239, 138, 138, .1); color: var(--danger); }
+.cli-stop:hover { background: rgba(239, 138, 138, .18); }
 
 /* Nhóm các bước chạy lệnh / tìm web / suy nghĩ liên tiếp — mặc định thu gọn. */
 .cli-group { margin-top: 6px; border-radius: 8px; }

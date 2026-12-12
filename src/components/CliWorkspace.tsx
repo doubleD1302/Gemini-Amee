@@ -1,7 +1,6 @@
-import { useConfirm } from './ConfirmDialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
-import { ArrowUp, ChevronRight, ChevronsDownUp, ChevronsUpDown, CircleHelp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, LogIn, Plus, RefreshCw, Square, Trash2, Users, X } from 'lucide-react';
+import { ArrowUp, ChevronRight, ChevronsDownUp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, RefreshCw, Square, Users, X, Zap } from 'lucide-react';
 import type { CliItem, CliKind, CliModels, CliProfile, CliSessionState } from '../types';
 import { QuotaBars } from './CliQuota';
 import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
@@ -15,6 +14,7 @@ import { AgentBackendPicker } from './AgentBackendPicker';
 import { pickProfileForKind } from '../utils/agentBackend';
 import { isBlankSession, rememberSessionProfile, sessionProfileId } from '../utils/cliSessions';
 import { CliSetupGuideModal } from './CliSetupGuide';
+import { CliProfilesDashboard } from './CliProfilesDashboard';
 import { takeFirstGuide, type GuideKind } from '../utils/cliGuide';
 import './CliWorkspace.css';
 
@@ -34,7 +34,6 @@ function writePrefs(p: Prefs) { try { window.localStorage.setItem(PREFS_KEY, JSO
 const EFFORT_LABEL: Record<string, string> = { low: 'Thấp', medium: 'Vừa', high: 'Cao', xhigh: 'Rất cao', max: 'Tối đa', ultra: 'Ultra', minimal: 'Tối thiểu', none: 'Không' };
 const KIND_NAME: Record<CliKind, string> = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
 const KINDS: CliKind[] = ['codex', 'agy', 'opencode'];
-const PROFILE_DIR: Record<CliKind, string> = { codex: '~/.codex-<tên>', agy: '~/.agy-<tên>', opencode: '~/.opencode-<tên>' };
 
 function errText(err: unknown): string {
   const m = err instanceof Error ? err.message : String(err);
@@ -104,14 +103,9 @@ function ItemView({ item, fresh }: { item: CliItem; fresh: boolean }) {
   }
 }
 
-/** Lệnh "thu gọn hết / mở hết" từ đầu khung (n tăng mỗi lần bấm). */
-type FoldCmd = { open: boolean; n: number };
-
 /** Nhóm các bước chạy lệnh / tìm web / suy nghĩ liên tiếp: mặc định thu gọn, bấm để xổ ra hoặc đóng lại. */
-function ActivityGroup({ items, isFresh, fold }: { items: CliItem[]; isFresh: (it: CliItem) => boolean; fold: FoldCmd }) {
-  const [open, setOpen] = useState(fold.n > 0 && fold.open);
-  const lastN = useRef(fold.n);
-  useEffect(() => { if (fold.n !== lastN.current) { lastN.current = fold.n; setOpen(fold.open); } }, [fold]);
+function ActivityGroup({ items, isFresh }: { items: CliItem[]; isFresh: (it: CliItem) => boolean }) {
+  const [open, setOpen] = useState(false);
   const s = summarizeGroup(items);
   const current = s.running ? [...items].reverse().find(it => it.status === 'running' && it.role === 'tool') : undefined;
   return (
@@ -135,100 +129,7 @@ function ActivityGroup({ items, isFresh, fold }: { items: CliItem[]; isFresh: (i
   );
 }
 
-function ProfilesPanel({ profiles, selectedId, onSelect, onReload, onAdded, onClose, onToast }: {
-  profiles: CliProfile[];
-  selectedId: string;
-  onSelect: (id: string) => void;
-  onReload: () => void;
-  onAdded: (p: CliProfile) => void;
-  onClose: () => void;
-  onToast: (msg: string) => void;
-}) {
-  const confirm = useConfirm();
-  const quotas = useCliQuotas();
-  const [kind, setKind] = useState<CliKind>(() => profiles.find(p => p.id === selectedId)?.kind || 'codex');
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [found, setFound] = useState<{ kind: CliKind; name: string }[]>([]);
-  useEffect(() => {
-    let alive = true;
-    window.studio.cli.availableProfiles?.().then(list => { if (alive) setFound(list); }).catch(() => undefined);
-    return () => { alive = false; };
-  }, [profiles]);
-  // Thêm xong mở luôn cửa sổ đăng nhập, trừ thư mục có sẵn đã đăng nhập từ trước.
-  const add = async (k: CliKind, n: string) => {
-    setBusy(true); setError('');
-    try {
-      const p = await window.studio.cli.addProfile(k, n);
-      setName('');
-      onAdded(p);
-      if (p.loggedIn) onToast(t('Đã thêm profile {name}.', { name: p.name }));
-      else { const r = await window.studio.cli.login(p.id); onToast(r.hint); }
-    } catch (err) { setError(errText(err)); } finally { setBusy(false); }
-  };
-  const loginTitle = (p: CliProfile) => p.accounts?.length ? t('Đã kết nối: {list}', { list: p.accounts.join(', ') }) : '';
-  const login = async (p: CliProfile) => {
-    try { const r = await window.studio.cli.login(p.id); onToast(r.hint); } catch (err) { onToast(errText(err)); }
-  };
-  const remove = async (p: CliProfile) => {
-    if (!await confirm('Gỡ profile', t('Gỡ “{name}” khỏi danh sách? Thư mục đăng nhập {home} vẫn được giữ lại.', { name: p.name, home: p.home }))) return;
-    try { await window.studio.cli.removeProfile(p.id); onReload(); } catch (err) { onToast(errText(err)); }
-  };
-  return (
-    <aside className="cli-profiles" aria-label="Quản lý profile CLI">
-      <div className="cli-profiles-head">
-        <strong>Profile</strong>
-        <button type="button" className="cli-icon" onClick={onReload} title={t('Đọc lại trạng thái đăng nhập và hạn mức')}><RefreshCw size={13} /></button>
-        <button type="button" className="cli-icon" onClick={onClose} aria-label="Đóng"><X size={14} /></button>
-      </div>
-      <div className="cli-profiles-list">
-        {KINDS.map(k => (
-          <section key={k}>
-            <h4>{KIND_NAME[k]} CLI</h4>
-            {profiles.filter(p => p.kind === k).map(p => {
-              return (
-                <div key={p.id} className={`cli-prof ${p.id === selectedId ? 'on' : ''}`}>
-                  <div className="cli-prof-top">
-                    <button type="button" className="cli-prof-name" onClick={() => onSelect(p.id)} title={p.system ? t('Cấu hình OpenCode sẵn có của máy ({home})', { home: p.home }) : p.home}>
-                      <span className={`cli-dot ${p.loggedIn ? 'ok' : ''}`} />
-                      {p.name}
-                    </button>
-                    <span className="cli-prof-state" title={loginTitle(p)}>{p.loggedIn ? (p.kind === 'agy' && p.accounts?.[0]) || t('đã đăng nhập') : t('chưa đăng nhập')}</span>
-                    <button type="button" className="cli-text-btn" onClick={() => void login(p)} title="Mở cửa sổ đăng nhập tài khoản cho profile này"><LogIn size={12} /> Đăng nhập</button>
-                    <button type="button" className="cli-icon" onClick={() => void remove(p)} title="Gỡ khỏi danh sách"><Trash2 size={12} /></button>
-                  </div>
-                  {p.loggedIn && <QuotaBars entry={quotas[p.id]} />}
-                </div>
-              );
-            })}
-          </section>
-        ))}
-      </div>
-      {found.length > 0 && (
-        <div className="cli-found">
-          <span>{t('Có sẵn trên máy:')}</span>
-          {found.map(f => (
-            <button key={`${f.kind}:${f.name}`} type="button" className="cli-text-btn" disabled={busy} onClick={() => void add(f.kind, f.name)} title={t('Thêm profile này vào danh sách')}>
-              <Plus size={12} /> {KIND_NAME[f.kind]} · {f.name}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="cli-add">
-        <select value={kind} onChange={e => setKind(e.target.value as CliKind)} aria-label="Loại CLI">
-          {KINDS.map(k => <option key={k} value={k}>{KIND_NAME[k]}</option>)}
-        </select>
-        <input value={name} onChange={e => { setName(e.target.value); setError(''); }} placeholder={t('tên profile mới')} maxLength={64} onKeyDown={e => { if (e.key === 'Enter' && name.trim() && !busy) void add(kind, name); }} aria-label="Tên profile mới" aria-invalid={!!error} />
-        <button type="button" className="cli-text-btn" disabled={!name.trim() || busy} onClick={() => void add(kind, name)}><Plus size={12} /> {t('Thêm')}</button>
-      </div>
-      {error && <p className="cli-add-error" role="alert">{error}</p>}
-      <p className="cli-profiles-foot">Mỗi profile là một thư mục riêng ({PROFILE_DIR[kind]}) đăng nhập một tài khoản riêng. Amee không đọc thông tin đăng nhập.{kind === 'codex' ? ' ' + t('Profile Codex mới được đặt sẵn toàn quyền (yolo): không hỏi duyệt, không sandbox.') : ''}{kind === 'opencode' ? ' ' + t('Profile “default” dùng cấu hình OpenCode sẵn có của máy.') : ''}</p>
-    </aside>
-  );
-}
-
-export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, onConsumeHandoff, onToast, onFilesChanged, preferKind, onConsumePreferKind, onUseGemini, onNewSession }: {
+export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, onConsumeHandoff, onToast, onFilesChanged, preferKind, onConsumePreferKind, onUseGemini, onNewSession, runningProfileIds = [] }: {
   sessionId: string;
   state: CliSessionState | undefined;
   workspaceOpen: boolean;
@@ -243,6 +144,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   onUseGemini?: () => void;
   /** Mở một phiên CLI MỚI (chạy song song) với loại CLI này; phiên hiện tại giữ nguyên. */
   onNewSession?: (kind: CliKind) => void;
+  /** Profile đang chạy ở mọi phiên CLI (hiện trong dashboard Profile). */
+  runningProfileIds?: string[];
 }) {
   const [profiles, setProfiles] = useState<CliProfile[]>([]);
   const [prefs, setPrefs] = useState<Prefs>(readPrefs);
@@ -251,8 +154,6 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const now = useNow();
   const [panelOpen, setPanelOpen] = useState(false);
   const [guideKind, setGuideKind] = useState<GuideKind | null>(null);
-  // Nhóm bước chạy lệnh mặc định thu gọn; nút ở đầu khung mở/thu gọn tất cả cùng lúc.
-  const [fold, setFold] = useState<FoldCmd>({ open: false, n: 0 });
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const scroll = useFollowOutput(state?.historyId);
@@ -260,7 +161,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   const loadProfiles = useCallback((refresh = false) => {
-    window.studio.cli.profiles(refresh).then(setProfiles).catch(err => onToast(errText(err)));
+    return window.studio.cli.profiles(refresh).then(setProfiles).catch(err => onToast(errText(err)));
   }, [onToast]);
   useEffect(() => { loadProfiles(); }, [loadProfiles]);
   useEffect(() => window.studio.cli.onProfiles?.(setProfiles), []);
@@ -291,6 +192,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const chooseKind = useCallback((kind: CliKind) => {
     const id = pickProfileForKind(profiles, kind, profileId);
     if (id) { if (id !== profileId) updatePrefs(p => rememberSessionProfile(p, sessionId, id)); return; }
+    // Lần đầu: hướng dẫn cài đặt hiện trước, đóng lại là tới bảng Profile.
     onToast(t('Chưa có profile {kind} nào — thêm và đăng nhập trong bảng Profile.', { kind: KIND_NAME[kind] }));
     setPanelOpen(true);
     const first = takeFirstGuide(kind);
@@ -332,6 +234,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const effortRaw = profileId ? (prefs.effort[profileId] ?? (profile?.kind === 'codex' ? profile.defaults.effort : '')) : '';
   const effort = effortList.includes(effortRaw) ? effortRaw : '';
   const speed = profile?.kind === 'codex' ? (prefs.speed[profileId] ?? profile.defaults.speed) : false;
+  // Hệ số nhanh hơn khác nhau theo model (1.5x, 2x…): lấy từ mô tả của Codex.
+  const fastLabel = ['Fast', /\b\d+(?:\.\d+)?x\b/.exec(model?.speed || '')?.[0]].filter(Boolean).join(' ');
   const running = state?.status === 'running';
 
   const [files, setFiles] = useState<ComposerFile[]>([]);
@@ -401,9 +305,9 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
   };
 
+  const closePanel = useCallback(() => setPanelOpen(false), []);
   const items = state?.items || [];
   const grouped = useMemo(() => groupTranscript(items), [items]);
-  const hasGroups = grouped.some(e => e.type === 'group');
   const optionLabel = (p: CliProfile) => {
     if (!p.loggedIn) return `${p.name} (${t('chưa đăng nhập')})`;
     const left = quotaLeft(quotas[p.id]?.quota, now);
@@ -428,20 +332,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
         </div>
         <div className="cli-head-actions">
           {profile?.loggedIn && <QuotaBars entry={quotas[profileId]} compact />}
-          {hasGroups && (
-            <button type="button" className="cli-text-btn" onClick={() => setFold(f => ({ open: !f.open, n: f.n + 1 }))}
-              title={fold.open ? t('Thu gọn mọi nhóm lệnh') : t('Xổ mọi nhóm lệnh')}>
-              {fold.open ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />} {fold.open ? t('Thu gọn lệnh') : t('Xổ lệnh')}
-            </button>
-          )}
-          {onNewSession && (
-            <button type="button" className="cli-text-btn" disabled={isBlankSession(state)} onClick={() => onNewSession(profile?.kind || 'codex')} title={isBlankSession(state) ? t('Phiên này còn trống: chọn CLI ở khung nhập rồi giao việc') : t('Mở một phiên CLI mới chạy song song (chọn Codex / Antigravity / OpenCode ở khung nhập); phiên này vẫn chạy tiếp')}>
-              <Plus size={12} /> {t('Phiên mới')}
-            </button>
-          )}
-          <button type="button" className="cli-text-btn" disabled={running || !items.length} onClick={() => { void window.studio.cli.reset(sessionId); }} title="Xoá transcript và bắt đầu hội thoại CLI mới">Hội thoại mới</button>
-          <button type="button" className={`cli-text-btn ${panelOpen ? 'on' : ''}`} onClick={() => setPanelOpen(v => !v)}><Users size={13} /> Profile ({profiles.length})</button>
-          <button type="button" className="cli-text-btn" onClick={() => setGuideKind(profile?.kind || 'codex')} title={t('Hướng dẫn cài đặt và kết nối CLI')}><CircleHelp size={13} /> {t('Hướng dẫn')}</button>
+          <button type="button" className="cli-text-btn" aria-haspopup="dialog" onClick={() => setPanelOpen(true)} title={t('Quản lý profile, đăng nhập và hạn mức')}><Users size={13} /> Profile ({profiles.length})</button>
         </div>
       </div>
 
@@ -457,25 +348,14 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
               </div>
             )}
             {grouped.map(e => e.type === 'group'
-              ? <ActivityGroup key={e.id} items={e.items} isFresh={it => it.at > openedAt} fold={fold} />
+              ? <ActivityGroup key={e.id} items={e.items} isFresh={it => it.at > openedAt} />
               : <ItemView key={e.item.id} item={e.item} fresh={e.item.at > openedAt} />)}
             {running && <div className="cli-working"><LoaderCircle size={13} className="spin" /> {profile ? KIND_NAME[profile.kind] : 'CLI'} đang làm việc…</div>}
           </div>
         </div>
-        {panelOpen && (
-          <ProfilesPanel
-            profiles={profiles}
-            selectedId={profileId}
-            onSelect={id => updatePrefs(p => rememberSessionProfile(p, sessionId, id))}
-            onReload={() => { loadProfiles(true); setModels({}); void window.studio.cli.quotas?.(true).catch(() => undefined); }}
-            onAdded={p => { setProfiles(prev => [...prev.filter(x => x.id !== p.id), p]); if (!running) updatePrefs(x => rememberSessionProfile(x, sessionId, p.id)); }}
-            onClose={() => setPanelOpen(false)}
-            onToast={onToast}
-          />
-        )}
       </div>
 
-      <div className={`cli-composer ${drag ? 'is-dragging' : ''}`} {...dropProps}>
+      <div className={`cli-composer ${drag ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} {...dropProps}>
         <DropOverlay show={drag} />
         {(state?.queue?.length || 0) > 0 && (
           <div className="cli-queue-strip" style={{ padding: '6px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: 12 }}>
@@ -522,7 +402,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
               }}
             />
           )}
-          <select value={profileId} disabled={running} onChange={e => updatePrefs(p => rememberSessionProfile(p, sessionId, e.target.value))} aria-label="Profile" title={running ? t('Phiên đang chạy: mở “Phiên mới” để dùng CLI/profile khác song song') : 'Profile (tài khoản)'}>
+          <select value={profileId} disabled={running} onChange={e => updatePrefs(p => rememberSessionProfile(p, sessionId, e.target.value))} aria-label="Profile" title={running ? t('Phiên đang chạy: bấm dấu + ở nhóm CLI bên trái để mở phiên khác song song') : 'Profile (tài khoản)'}>
             {KINDS.map(k => (
               <optgroup key={k} label={`${KIND_NAME[k]} CLI`}>
                 {profiles.filter(p => p.kind === k).map(p => <option key={p.id} value={p.id}>{optionLabel(p)}</option>)}
@@ -547,9 +427,9 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
             </select>
           )}
           {profile?.kind === 'codex' && (
-            <label className={`cli-speed ${speed ? 'on' : ''}`} title={model?.speed || 'Fast: chạy nhanh hơn ~1.5x, tiêu hạn mức nhanh hơn'}>
+            <label className={`cli-speed ${speed ? 'on' : ''}`} title={model?.speed || 'Fast: chạy nhanh hơn, tiêu hạn mức nhanh hơn'}>
               <input type="checkbox" checked={speed} onChange={e => updatePrefs(p => ({ ...p, speed: { ...p.speed, [profileId]: e.target.checked } }))} />
-              Fast 1.5x
+              <Zap size={13} aria-hidden="true" /> {fastLabel}
             </label>
           )}
           <button type="button" className="cli-icon" onClick={() => profileId && loadModels(profileId, true)} title="Tải lại danh sách model"><RefreshCw size={12} /></button>
@@ -573,6 +453,19 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
           </button>
         </div>
       </div>
+      {panelOpen && !guideKind && (
+        <CliProfilesDashboard
+          profiles={profiles}
+          selectedId={profileId}
+          locked={running}
+          runningIds={runningProfileIds}
+          onSelect={id => updatePrefs(p => rememberSessionProfile(p, sessionId, id))}
+          onReload={() => { setModels({}); return Promise.all([loadProfiles(true), window.studio.cli.quotas?.(true).catch(() => undefined)]); }}
+          onAdded={p => { setProfiles(prev => [...prev.filter(x => x.id !== p.id), p]); if (!running) updatePrefs(x => rememberSessionProfile(x, sessionId, p.id)); }}
+          onClose={closePanel}
+          onOpenGuide={setGuideKind}
+        />
+      )}
       {guideKind && (
         <CliSetupGuideModal kind={guideKind} onKindChange={setGuideKind} onClose={() => { setGuideKind(null); void loadProfiles(true); }}
           preferredProfileId={profileId} onOpenProfiles={() => setPanelOpen(true)} />

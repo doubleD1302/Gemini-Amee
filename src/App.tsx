@@ -2367,6 +2367,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               onConsumePreferKind={() => setCliKindRequest(null)}
               onUseGemini={() => setAgentMode(true)}
               onNewSession={kind => { openCliForTask(kind); }}
+              runningProfileIds={Object.values(cliStates).filter(s => s.status === 'running').map(s => s.profileId)}
             />
           ) : (<>
           <div className="chat-header">

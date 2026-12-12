@@ -96,12 +96,13 @@ test('CliService.installed reports which CLIs are installed, without paths', () 
 });
 
 /* ---------- UI nối dây ---------- */
-test('UI: auto-shows on first use of each CLI, reachable again from the Guide and the CLI header', () => {
+test('UI: auto-shows on first use of each CLI, reachable again from the Guide and the Profile dashboard', () => {
   const ws = read('src/components/CliWorkspace.tsx');
   assert.match(ws, /const first = takeFirstGuide\(shownKind\);/, 'first time a CLI kind shows in the CLI view');
   assert.match(ws, /const first = takeFirstGuide\(kind\);/, 'also when picking a CLI that has no profile yet');
   assert.match(ws, /<CliSetupGuideModal kind=\{guideKind\}/);
-  assert.match(ws, /onClick=\{\(\) => setGuideKind\(profile\?\.kind \|\| 'codex'\)\}/, 'Guide button in the CLI header');
+  assert.match(ws, /onOpenGuide=\{setGuideKind\}/, 'the Profile dashboard opens it for a CLI that is not installed');
+  assert.match(read('src/components/CliProfilesDashboard.tsx'), /onClick=\{\(\) => onOpenGuide\(g\.kind\)\}/);
   const ob = read('src/components/OnboardingModal.tsx');
   assert.match(ob, /\{ id: 'cli', label: 'Cài & kết nối CLI', icon: TerminalSquare \}/);
   assert.match(ob, /section === 'cli' && \([\s\S]*<CliSetupGuide kind=\{cliKind\} onKindChange=\{setCliKind\} \/>/);
@@ -112,7 +113,7 @@ test('UI: auto-shows on first use of each CLI, reachable again from the Guide an
   assert.ok(!/dangerouslySetInnerHTML/.test(guide));
   // mọi chuỗi t('…') có bản dịch tiếng Anh
   const en = read('src/i18n.en.ts');
-  for (const file of ['src/components/CliSetupGuide.tsx', 'src/components/CliWorkspace.tsx']) {
+  for (const file of ['src/components/CliSetupGuide.tsx', 'src/components/CliWorkspace.tsx', 'src/components/CliProfilesDashboard.tsx']) {
     const src = read(file);
     for (const m of src.matchAll(/\bt\('((?:[^'\\]|\\.)+)'/g)) {
       const key = m[1].replace(/\\'/g, "'");
@@ -164,11 +165,10 @@ test('shortCommand drops the PowerShell / cmd / bash wrapper the CLIs add on Win
   assert.equal(T.shortCommand(''), '');
 });
 
-test('UI: command groups start collapsed and can be expanded/collapsed one by one or all at once', () => {
+test('UI: command groups start collapsed and can be expanded/collapsed one by one', () => {
   const ws = read('src/components/CliWorkspace.tsx');
-  assert.match(ws, /const \[open, setOpen\] = useState\(fold\.n > 0 && fold\.open\);/, 'collapsed by default');
+  assert.match(ws, /const \[open, setOpen\] = useState\(false\);\s*const s = summarizeGroup/, 'collapsed by default');
   assert.match(ws, /onClick=\{\(\) => setOpen\(v => !v\)\} aria-expanded=\{open\}/);
-  assert.match(ws, /setFold\(f => \(\{ open: !f\.open, n: f\.n \+ 1 \}\)\)/, 'expand/collapse all');
   assert.match(ws, /<code className="cli-cmd" title=\{item\.title\}>\{shortCommand\(item\.title \|\| ''\)\}<\/code>/, 'full command in the tooltip');
   assert.match(ws, /grouped\.map\(e => e\.type === 'group'/);
 });
