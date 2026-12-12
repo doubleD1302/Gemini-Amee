@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
 import { ArrowUp, ChevronRight, ChevronsDownUp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, RefreshCw, Square, Users, Zap } from 'lucide-react';
 import type { CliItem, CliKind, CliModels, CliProfile, CliSessionState } from '../types';
@@ -41,7 +41,7 @@ function errText(err: unknown): string {
   const m = err instanceof Error ? err.message : String(err);
   return m.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
-function ItemView({ item, fresh }: { item: CliItem; fresh: boolean }) {
+const ItemView = memo(function ItemView({ item, fresh }: { item: CliItem; fresh: boolean }) {
   const [open, setOpen] = useState(false);
   switch (item.role) {
     case 'user':
@@ -103,10 +103,10 @@ function ItemView({ item, fresh }: { item: CliItem; fresh: boolean }) {
     default:
       return <div className="cli-item info">{item.text}</div>;
   }
-}
+});
 
 /** Nhóm các bước chạy lệnh / tìm web / suy nghĩ liên tiếp: mặc định thu gọn, bấm để xổ ra hoặc đóng lại. */
-function ActivityGroup({ items, isFresh }: { items: CliItem[]; isFresh: (it: CliItem) => boolean }) {
+const ActivityGroup = memo(function ActivityGroup({ items, openedAt }: { items: CliItem[]; openedAt: number }) {
   const [open, setOpen] = useState(false);
   const s = summarizeGroup(items);
   const current = s.running ? [...items].reverse().find(it => it.status === 'running' && it.role === 'tool') : undefined;
@@ -123,10 +123,31 @@ function ActivityGroup({ items, isFresh }: { items: CliItem[]; isFresh: (it: Cli
       </button>
       {open && (
         <div className="cli-group-body">
-          {items.map(it => <ItemView key={it.id} item={it} fresh={isFresh(it)} />)}
+          {items.map(it => <ItemView key={it.id} item={it} fresh={it.at > openedAt} />)}
           <button type="button" className="cli-group-close" onClick={() => setOpen(false)}><ChevronsDownUp size={12} /> {t('Thu gọn')}</button>
         </div>
       )}
+    </div>
+  );
+}, (a, b) => a.openedAt === b.openedAt && a.items.length === b.items.length && a.items.every((it, i) => it === b.items[i]));
+
+function duration(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60), h = Math.floor(m / 60);
+  return h ? `${h}g ${String(m % 60).padStart(2, '0')}p` : m ? `${m}p ${String(s % 60).padStart(2, '0')}s` : `${s}s`;
+}
+const QUIET_MS = 60_000;
+/** Dòng trạng thái khi đang chạy: thời gian đã chạy, và CLI im lặng bao lâu (phân biệt "đang làm lâu" với "đã treo"). */
+function WorkingLine({ kind, startedAt, activeAt, pending }: { kind: string; startedAt: number; activeAt: number; pending: boolean }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, []);
+  const quiet = now - activeAt;
+  return (
+    <div className="cli-working" role="status">
+      <LoaderCircle size={13} className="spin" />
+      <span>{pending ? t('Đang dừng lượt hiện tại để gửi tin nhắn mới…') : t('{kind} đang làm việc…', { kind })}</span>
+      {startedAt > 0 && <span className="cli-working-time">{duration(now - startedAt)}</span>}
+      {!pending && activeAt > 0 && quiet > QUIET_MS && <span className="cli-working-time">· {t('chưa có tiến độ mới {time}', { time: duration(quiet) })}</span>}
     </div>
   );
 }
@@ -265,6 +286,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
     onDrop: (e: DragEvent<HTMLDivElement>) => { if (!dragHasFiles(e)) return; e.preventDefault(); setDrag(false); if (canDrop) void addFiles(Array.from(e.dataTransfer.files || [])); }
   };
 
+  // Chỉ xoá đúng chữ vừa gửi; chữ người dùng gõ thêm trong lúc chờ được giữ lại.
+  const clearSent = (sent: string) => setText(cur => (cur.trim() === sent ? '' : cur));
   const send = useCallback(async (mode: SendMode) => {
     const prompt = text.trim();
     const att = filesRef.current;
@@ -278,7 +301,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
       setSending(true);
       try {
         await window.studio.cli.queue(sessionId, prompt, { profileId, model: modelId, effort, speed });
-        setText('');
+        clearSent(prompt);
         onToast(t('Đã xếp vào hàng đợi, tự chạy khi việc hiện tại xong.'));
       } catch (err) { onToast(errText(err)); }
       finally { setSending(false); }
@@ -288,7 +311,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
     try {
       const { cli } = window.studio;
       await (direct ? cli.sendNow! : cli.send)(sessionId, prompt, { profileId, model: modelId, effort, speed, attachments: att.length ? toPayload(att) : undefined });
-      setText('');
+      clearSent(prompt);
       if (att.length) setFiles(prev => { revokeAll(prev); return []; });
     } catch (err) { onToast(errText(err)); }
     finally { setSending(false); }
@@ -300,7 +323,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
     setSending(true);
     try {
       await window.studio.cli.queue(sessionId, prompt, { profileId, model: modelId, effort, speed, queueOnly: true });
-      setText('');
+      clearSent(prompt);
       onToast('Đã xếp nhiệm vụ vào hàng đợi CLI.');
     } catch (err) { onToast(errText(err)); }
     finally { setSending(false); }
@@ -353,9 +376,15 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
               </div>
             )}
             {grouped.map(e => e.type === 'group'
-              ? <ActivityGroup key={e.id} items={e.items} isFresh={it => it.at > openedAt} />
+              ? <ActivityGroup key={e.id} items={e.items} openedAt={openedAt} />
               : <ItemView key={e.item.id} item={e.item} fresh={e.item.at > openedAt} />)}
-            {running && <div className="cli-working"><LoaderCircle size={13} className="spin" /> {profile ? KIND_NAME[profile.kind] : 'CLI'} đang làm việc…</div>}
+            {state?.pending && (
+              <div className="cli-item user pending">
+                <div className="cli-user-text">{state.pending.text}</div>
+                <div className="cli-item-meta">{t('Sẽ gửi ngay khi lượt hiện tại dừng')}{state.pending.files ? ` · ${t('{n} tệp', { n: state.pending.files })}` : ''}</div>
+              </div>
+            )}
+            {running && <WorkingLine kind={profile ? KIND_NAME[profile.kind] : 'CLI'} startedAt={state?.startedAt || 0} activeAt={state?.activeAt || 0} pending={!!state?.pending} />}
           </div>
         </div>
       </div>
@@ -363,7 +392,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
       <div className={`cli-composer ${drag ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} {...dropProps}>
         <DropOverlay show={drag} />
         <QueueList
-          items={state?.queue || []}
+          items={(state?.queue || []).map(q => (q.files ? { ...q, text: `${q.text} · ${t('{n} tệp', { n: q.files })}` } : q))}
           onRunNext={!running && window.studio.cli.runNext ? () => void window.studio.cli.runNext!(sessionId).catch(err => onToast(errText(err))) : undefined}
           onSendNow={running && window.studio.cli.sendQueuedNow ? id => void window.studio.cli.sendQueuedNow!(sessionId, id).catch(err => onToast(errText(err))) : undefined}
           onRemove={window.studio.cli.unqueue && (id => void window.studio.cli.unqueue!(sessionId, id))}

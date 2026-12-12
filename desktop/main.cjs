@@ -468,7 +468,15 @@ app.whenReady().then(async () => {
     onProfiles: list => { send('studio:cli-profiles', list); if (remote) remote.broadcast('cli-profiles', remoteProfiles()); }
   });
   cli.emitNew = s => {
-    s.on('state', st => { send('studio:cli', st); if (remote) remote.broadcast('cli', st); });
+    // Giao diện nhận phần thay đổi; điện thoại nhận bản đủ, thưa hơn (transcript dài qua Wi-Fi).
+    let phoneTimer = null;
+    const toPhone = () => { phoneTimer = null; if (remote?.streams.size && cli.sessions.get(s.id) === s) remote.broadcast('cli', s.snapshot()); };
+    s.on('update', up => {
+      send('studio:cli', up);
+      if (!remote?.streams.size) return;
+      if (up.status !== 'running') { clearTimeout(phoneTimer); toPhone(); }
+      else phoneTimer ??= setTimeout(toPhone, 500);
+    });
     s.on('finished', info => {
       cli.invalidateQuota(info.profileId);
       cliHistory.addTokens(info.profileId, info.usage);

@@ -72,6 +72,8 @@
 .cli-item.plan { font-size: 13px; color: var(--text-muted); padding-left: 18px; }
 .cli-item.plan .done { color: var(--text-dim); text-decoration: line-through; }
 .cli-check { display: inline-block; width: 16px; color: var(--text-dim); }
+.cli-working-time { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.cli-item.user.pending { opacity: .65; }
 .cli-working { margin-top: 14px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); }
 
 /* Hạn mức */

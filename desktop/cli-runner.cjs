@@ -14,6 +14,8 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { EventEmitter } = require('node:events');
+const { StringDecoder } = require('node:string_decoder');
+const { killTree, onProcessEnd, exited } = require('./process-end.cjs');
 const { envFor, isSystemOpencode } = require('./cli-profiles.cjs');
 const attachmentsLib = require('./attachments.cjs');
 
@@ -29,7 +31,14 @@ const MAX_TEXT = 60_000;
 const MAX_TOOL_OUT = 4000;
 const MAX_PROMPT = 100_000;
 const MAX_QUEUE = 20;
+/** CLI đã báo xong lượt mà tiến trình chưa thoát / đã yêu cầu dừng mà chưa chết: chờ thêm rồi tự chốt, không treo phiên. */
+const DONE_GRACE_MS = 10_000;
+const KILL_GRACE_MS = 5000;
+const SAVE_EVERY_MS = 15_000;
 const QUOTA_ERR_RE = /\b(usage[_ -]limit|rate[_ -]limit(ed)?|quota[_ -]exceeded|exceeded your current quota|insufficient_quota|too many requests|http 429|\b429\b|limit reached|out of credits|try again in \d+|exhausted.*quota|quota.*exhausted|hết hạn mức)\b/i;
+
+/** CLI không tìm thấy hội thoại cần nối tiếp (Codex chưa kịp lưu lượt đầu vừa bị ngắt, file phiên đã bị xoá…). */
+const THREAD_LOST_RE = /no rollout found|thread\/resume failed|\b(thread|session|conversation)\b[^\n]{0,80}\b(not found|does not exist)\b/i;
 
 function isQuotaError(text) {
   return QUOTA_ERR_RE.test(String(text || ''));
@@ -136,14 +145,6 @@ function resolveExe(kind, env = process.env) {
       : 'Không tìm thấy Antigravity CLI (agy).');
   }
   return r;
-}
-
-function killTree(child) {
-  if (!child || child.exitCode !== null) return;
-  try {
-    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    else child.kill('SIGTERM');
-  } catch { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
 }
 
 /** Chạy lệnh ngắn (models/usage), trả stdout. */
@@ -373,7 +374,7 @@ function codexEventOps(ev) {
   const t = ev.type;
   if (t === 'thread.started' && typeof ev.thread_id === 'string') return [{ op: 'thread', id: ev.thread_id }];
   if (t === 'turn.completed') return [{ op: 'usage', usage: ev.usage || null }, { op: 'done' }];
-  if (t === 'turn.failed') return [{ op: 'error', message: clip((ev.error && ev.error.message) || 'Lượt chạy thất bại.', 1000) }];
+  if (t === 'turn.failed') return [{ op: 'error', message: clip((ev.error && ev.error.message) || 'Lượt chạy thất bại.', 1000) }, { op: 'done', failed: true }];
   if (t === 'error') return [{ op: 'error', message: clip(ev.message || 'Lỗi.', 1000) }];
   if (!/^item\.(started|updated|completed)$/.test(t || '') || !ev.item) return [];
   const it = ev.item, key = `c:${it.id || ''}`, done = t === 'item.completed';
@@ -404,8 +405,9 @@ function agyEventOps(ev) {
   if (ev.event === 'init' && ev.conversation_id) return [{ op: 'thread', id: String(ev.conversation_id) }];
   if (ev.event === 'result' && ev.result) {
     const ops = [{ op: 'usage', usage: ev.result.usage || null }];
-    if (ev.result.status && ev.result.status !== 'SUCCESS') ops.push({ op: 'error', message: clip(ev.result.error || ev.result.response || `agy kết thúc: ${ev.result.status}`, 1000) });
-    ops.push({ op: 'done' });
+    const failed = !!ev.result.status && ev.result.status !== 'SUCCESS';
+    if (failed) ops.push({ op: 'error', message: clip(ev.result.error || ev.result.response || `agy kết thúc: ${ev.result.status}`, 1000) });
+    ops.push(failed ? { op: 'done', failed } : { op: 'done' });
     return ops;
   }
   if (ev.event === 'error') return [{ op: 'error', message: clip(ev.message || (ev.error && ev.error.message) || 'Lỗi agy.', 1000) }];
@@ -666,6 +668,15 @@ class CliSession extends EventEmitter {
     this._turnDir = '';
     this.child = null;
     this._emitTimer = null;
+    this._doneTimer = null;
+    this._killTimer = null;
+    this._end = null;              // chốt lượt đang chạy ngay (xem onProcessEnd)
+    this._doneGraceMs = deps.doneGraceMs || DONE_GRACE_MS;
+    this._killGraceMs = deps.killGraceMs || KILL_GRACE_MS;
+    this._savedAt = 0;
+    this._seq = 0;                 // số thứ tự bản cập nhật gửi cho giao diện
+    this._dirty = new Set();       // mục đã đổi từ bản cập nhật trước
+    this._full = true;             // bản cập nhật kế tiếp phải gửi đủ (phiên mới / đặt lại)
     this._keys = new Map();
     this.state = this._fresh();
     const root = this.getRoot();
@@ -684,10 +695,15 @@ class CliSession extends EventEmitter {
   restoreSaved(root, saved) {
     if (saved.root !== root || !Array.isArray(saved.queue)) throw new Error('Không đọc được hàng đợi CLI của dự án.');
     this.state = this._fresh();
+    this._full = true;
     this.state.historyId = cliHistoryId(saved, this.id);
     this.state.title = saved.title || saved.goal || '';
     this.state.queue = saved.queue.filter(q => q && typeof q.id === 'string' && typeof q.text === 'string' && q.text.length <= MAX_PROMPT && q.opts && typeof q.opts.profileId === 'string').slice(0, MAX_QUEUE)
       .map(q => ({ id: q.id, text: q.text, createdAt: Number(q.createdAt) || 0, opts: { profileId: q.opts.profileId, model: q.opts.model, effort: q.opts.effort, speed: q.opts.speed === true } }));
+    // Tin "Gửi ngay" chưa kịp gửi trước khi app đóng: trả về đầu hàng đợi, người dùng tự bấm chạy.
+    if (saved.pending && typeof saved.pending.text === 'string' && saved.pending.text && saved.pending.text.length <= MAX_PROMPT) {
+      this._requeue(saved.pending.text, { profileId: String(saved.profileId || ''), model: saved.model, effort: saved.effort, speed: saved.speed === true });
+    }
     Object.assign(this.state, { root, thread: THREAD_RE.test(saved.thread) ? saved.thread : '', profileId: String(saved.profileId || ''), kind: CLI_KINDS.includes(saved.kind) ? saved.kind : '', status: saved.running ? 'cancelled' : 'idle' });
     if (Array.isArray(saved.items)) this.state.items = saved.items.slice(-MAX_ITEMS).filter(item => item && typeof item.id === 'string' && typeof item.role === 'string');
     else if (saved.goal) this._push({ role: 'user', text: String(saved.goal).slice(0, MAX_PROMPT), status: 'done' });
@@ -703,25 +719,57 @@ class CliSession extends EventEmitter {
     const st = this.state;
     const goal = st.items.findLast(i => i.role === 'user')?.text;
     if (!goal && !st.queue.length) { fs.rmSync(this._queueFile, { force: true }); return; }
-    fs.mkdirSync(path.dirname(this._queueFile), { recursive: true });
+    this._savedAt = Date.now();
     if (!st.title) st.title = st.items.find(i => i.role === 'user')?.text?.slice(0, 160) || goal;
-    const saved = { ...st, root: this.getRoot(), goal, savedAt: Date.now(), running: st.status === 'running' };
-    fs.writeFileSync(this._queueFile + '.tmp', JSON.stringify(saved));
-    fs.renameSync(this._queueFile + '.tmp', this._queueFile);
-    this.onSave?.(saved.root, this.id, saved);
+    // Tệp đính kèm chỉ nằm trong bộ nhớ, không ghi ra đĩa.
+    const queue = st.queue.map(q => (q.opts.attachments ? { ...q, opts: { ...q.opts, attachments: undefined } } : q));
+    const saved = { ...st, queue, root: this.getRoot(), goal, savedAt: Date.now(), running: st.status === 'running' };
+    // Không ghi được (ổ đầy, phần mềm diệt virus đang giữ file…) thì lượt chạy vẫn phải tiếp tục; lần lưu sau ghi lại.
+    try {
+      fs.mkdirSync(path.dirname(this._queueFile), { recursive: true });
+      fs.writeFileSync(this._queueFile + '.tmp', JSON.stringify(saved));
+      fs.renameSync(this._queueFile + '.tmp', this._queueFile);
+      this.onSave?.(saved.root, this.id, saved);
+    } catch (err) { console.error('Không lưu được phiên CLI:', err.message); }
   }
   _fresh() {
-    return { id: this.id, historyId: require('node:crypto').randomUUID(), title: '', status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], queue: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '' };
+    return { id: this.id, historyId: require('node:crypto').randomUUID(), title: '', status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], queue: [], pending: null, usage: null, error: '', startedAt: 0, activeAt: 0, finishedAt: 0, root: '' };
   }
-  snapshot() { return { ...this.state, items: this.state.items.map(i => ({ ...i })), queue: (this.state.queue || []).map(q => ({ id: q.id, text: q.text, createdAt: q.createdAt })) }; }
+  _head() {
+    return { ...this.state, queue: (this.state.queue || []).map(q => ({ id: q.id, text: q.text, createdAt: q.createdAt, ...(q.opts.attachments?.length ? { files: q.opts.attachments.length } : {}) })), seq: this._seq };
+  }
+  snapshot() { return { ...this._head(), items: this.state.items.map(i => ({ ...i })) }; }
+  /**
+   * Bản cập nhật cho giao diện: chỉ các mục đã đổi kể từ bản trước (transcript dài có thể tới hàng trăm KB, gửi lại toàn bộ
+   * nhiều lần mỗi giây làm giao diện giật). Giao diện ghép bằng `applyCliUpdate`; lệch `base` thì hỏi lại bản đủ.
+   */
+  _update() {
+    const base = this._seq++;
+    const all = this.state.items;
+    const full = this._full;
+    const items = (full ? all : all.filter(i => this._dirty.has(i))).map(i => ({ ...i }));
+    this._dirty.clear();
+    this._full = false;
+    return { ...this._head(), items, ...(full ? {} : { patch: { base, first: all[0]?.id || '', count: all.length } }) };
+  }
+  _send() {
+    clearTimeout(this._emitTimer);
+    this._emitTimer = null;
+    this.emit('update', this._update());
+    if (this.listenerCount('state')) this.emit('state', this.snapshot());
+  }
   _emit(now = false) {
-    if (now) { this._saveQueue(); clearTimeout(this._emitTimer); this._emitTimer = null; this.emit('state', this.snapshot()); return; }
+    if (now) { this._saveQueue(); this._send(); return; }
     if (this._emitTimer) return;
-    this._emitTimer = setTimeout(() => { this._emitTimer = null; this.emit('state', this.snapshot()); }, 120);
+    this._emitTimer = setTimeout(() => {
+      this._send();
+      if (this.child && Date.now() - this._savedAt > SAVE_EVERY_MS) this._saveQueue();
+    }, 120);
   }
   _push(item) {
     const it = { id: `ci_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`, at: Date.now(), ...item };
     this.state.items.push(it);
+    this._dirty.add(it);
     if (this.state.items.length > MAX_ITEMS) this.state.items.splice(0, this.state.items.length - MAX_ITEMS);
     return it;
   }
@@ -730,12 +778,13 @@ class CliSession extends EventEmitter {
     if (op.op === 'thread') { if (THREAD_RE.test(op.id) && op.id !== st.thread) { st.thread = op.id; this._saveQueue(); } return; }
     if (op.op === 'usage') { st.usage = op.usage && typeof op.usage === 'object' ? op.usage : null; return; }
     if (op.op === 'error') { st.error = op.message; this._push({ role: 'error', text: op.message, status: 'done' }); return; }
-    if (op.op === 'done') { this._sawDone = true; return; }
+    if (op.op === 'done') { this._turnEnd = op.failed ? 'failed' : 'ok'; if (!op.failed) st.error = ''; return; }
     if (op.op === 'append') {
       let it = this._keys.get(op.key);
       if (!it) { it = this._push({ role: op.role, text: '', status: 'running' }); this._keys.set(op.key, it); }
       it.text = clip(it.text + op.delta, MAX_TEXT);
       it.status = op.status;
+      this._dirty.add(it);
       return;
     }
     if (op.op === 'item') {
@@ -746,7 +795,7 @@ class CliSession extends EventEmitter {
         if (op.item.role === 'file') op.item.title = op.item.changes.map(c => c.path).join(', ');
       }
       const it = this._keys.get(op.key);
-      if (it) Object.assign(it, op.item);
+      if (it) { Object.assign(it, op.item); this._dirty.add(it); }
       else this._keys.set(op.key, this._push(op.item));
     }
   }
@@ -777,7 +826,7 @@ class CliSession extends EventEmitter {
       text,
       autoFailover: opts.autoFailover !== false,
       tried: new Set(),
-      opts: { model, effort, speed }
+      opts: { model, effort, speed, attachments: opts.attachments }
     };
     this._activeRequest.tried.add(profile.id);
     // Đổi profile/loại CLI hoặc project ⇒ không thể nối tiếp hội thoại cũ.
@@ -824,9 +873,12 @@ class CliSession extends EventEmitter {
       if (effort) args.push('--effort', effort);
       if (resume) args.push('--conversation', resume);
     }
-    Object.assign(st, { status: 'running', profileId: profile.id, kind: profile.kind, model, effort, speed: profile.kind === 'codex' && speed, error: '', usage: null, startedAt: Date.now(), finishedAt: 0, root });
+    Object.assign(st, { status: 'running', profileId: profile.id, kind: profile.kind, model, effort, speed: profile.kind === 'codex' && speed, error: '', usage: null, pending: null, startedAt: Date.now(), activeAt: Date.now(), finishedAt: 0, root });
     this._keys = new Map();
-    this._sawDone = false;
+    this._turnEnd = '';
+    this._resumed = !!resume;
+    clearTimeout(this._doneTimer);
+    clearTimeout(this._killTimer);
     if (!opts._failoverState) {
       this._push({ role: 'user', text: clip(opts._displayText || text, MAX_TEXT), status: 'done', ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}), meta: `${KIND_NAME[profile.kind] || profile.kind} · ${profile.name}${model ? ' · ' + model : ''}${effort ? ' · ' + effort : ''}${st.speed ? ' · Fast' : ''}${resume ? ' · tiếp tục' : ''}` });
     }
@@ -842,25 +894,39 @@ class CliSession extends EventEmitter {
     this.child = child;
     const parse = profile.kind === 'codex' ? codexEventOps : profile.kind === 'opencode' ? opencodeParser() : agyEventOps;
     let buf = '', errBuf = '';
+    // Một chữ có dấu có thể bị cắt giữa hai gói dữ liệu ⇒ giải mã theo luồng.
+    const outText = new StringDecoder('utf8'), errText = new StringDecoder('utf8');
+    const handle = raw => {
+      const line = raw.trim();
+      if (!line.startsWith('{')) return;
+      let ev; try { ev = JSON.parse(line); } catch { return; }
+      this.state.activeAt = Date.now();
+      for (const op of parse(ev)) this.apply(op);
+      // Đã xong lượt mà tiến trình không thoát (chờ máy chủ MCP, công cụ nền…) ⇒ tự dừng sau một lúc im lặng.
+      clearTimeout(this._doneTimer);
+      if (this._turnEnd) this._doneTimer = setTimeout(() => this._stopChild(child), this._doneGraceMs);
+      this._emit();
+    };
     child.stdout.on('data', d => {
-      buf += d.toString('utf8');
+      if (this.child !== child) return;   // lượt cũ đã chốt: chỉ đọc bỏ
+      buf += outText.write(d);
       let nl;
       while ((nl = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, nl).trim();
+        const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
-        if (!line.startsWith('{')) continue;
-        let ev; try { ev = JSON.parse(line); } catch { continue; }
-        for (const op of parse(ev)) this.apply(op);
-        this._emit();
+        handle(line);
       }
       if (buf.length > 4 * 1024 * 1024) buf = '';
     });
-    child.stderr.on('data', d => { errBuf = tail(errBuf + d.toString('utf8'), 4000); });
-    child.on('error', err => this._finish('error', `Không chạy được CLI: ${err.message}`));
-    child.on('close', code => {
+    child.stderr.on('data', d => { if (this.child === child) errBuf = tail(errBuf + errText.write(d), 4000); });
+    child.on('error', err => { if (this.child === child && !child.pid) this._finish('error', `Không chạy được CLI: ${err.message}`); });
+    this._end = onProcessEnd(child, code => {
       if (this.child !== child) return;
+      handle(buf + outText.end());
+      // Bấm Dừng khi lượt đã xong hẳn vẫn là "xong" (hàng đợi không tự chạy tiếp vì _cancelled).
+      if (this._turnEnd === 'ok') return this._finish('done', '');
       if (this._cancelled) return this._finish('cancelled', '');
-      if (code === 0 || this._sawDone) return this._finish(this.state.error && !this._sawDone ? 'error' : 'done', '');
+      if (code === 0) return this._finish(this.state.error ? 'error' : 'done', '');
       // Lỗi đã được CLI báo qua luồng JSON (state.error) thì không thêm dòng "thoát với mã" trùng lặp.
       const msg = (errBuf.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^Reading additional input/i.test(l)).slice(-6).join('\n')) || (this.state.error ? '' : `CLI thoát với mã ${code}.`);
       this._finish('error', msg);
@@ -882,6 +948,21 @@ class CliSession extends EventEmitter {
       return { path: p, kind: f.kind, size: f.size, name: f.name };
     });
   }
+  /** Dừng tiến trình của lượt này; đã thoát hoặc không chịu chết thì vẫn chốt lượt, không chờ ống xuất. */
+  _stopChild(child) {
+    if (!child || this.child !== child) return;
+    if (exited(child)) { this._end(); return; }
+    killTree(child);
+    clearTimeout(this._killTimer);
+    this._killTimer = setTimeout(() => { if (this.child === child) this._end(); }, this._killGraceMs);
+  }
+  /** Đưa một tin chưa gửi được về đầu hàng đợi để không mất (hàng đợi không tự chạy sau khi dừng/lỗi). */
+  _requeue(text, opts) {
+    this.state.queue.unshift({
+      id: `cq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`, text, createdAt: Date.now(),
+      opts: { profileId: String(opts.profileId || this.state.profileId || ''), model: String(opts.model || ''), effort: String(opts.effort || ''), speed: opts.speed === true, ...(opts.attachments?.length ? { attachments: opts.attachments } : {}) }
+    });
+  }
   _cleanupTurn() {
     const dir = this._turnDir;
     this._turnDir = '';
@@ -901,20 +982,23 @@ class CliSession extends EventEmitter {
     const text = prev ? `${prev.text}\n\n${typed}` : typed;
     if (text.length > MAX_PROMPT) throw new Error('Yêu cầu quá dài.');
     this._interrupt = { text, opts: { model: opts.model, effort: opts.effort, speed: opts.speed === true, attachments } };
-    if (!prev) { this._cancelled = true; killTree(this.child); }
+    // Hiện và lưu ngay: tin nhắn không được biến mất trong lúc chờ lượt cũ dừng.
+    this.state.pending = { text, files: files.length };
+    this._emit(true);
+    if (!prev) { this._cancelled = true; this._stopChild(this.child); }
     return { ok: true, interrupted: true };
   }
   /** Lượt cũ đã dừng hẳn ⇒ gửi tin nhắn "Gửi ngay". */
-  _sendInterrupt({ text, opts }, oldRequest) {
+  _sendInterrupt({ text, opts }, oldRequest, turnDone) {
     const note = 'Lượt trước bị người dùng ngắt giữa chừng để gửi tin nhắn này. File có thể đang sửa dở: kiểm tra trạng thái thật trên đĩa trước khi làm tiếp.';
     // CLI chưa kịp báo mã hội thoại ⇒ không nối tiếp được, phải nhắc lại yêu cầu vừa bị ngắt.
-    const full = this.state.thread || !oldRequest ? `(${note})\n\n${text}` : `(${note})\n\nYêu cầu bị ngắt:\n${oldRequest.text}\n\nTin nhắn mới:\n${text}`;
+    const full = turnDone && this.state.thread ? text : this.state.thread || !oldRequest ? `(${note})\n\n${text}` : `(${note})\n\nYêu cầu bị ngắt:\n${oldRequest.text}\n\nTin nhắn mới:\n${text}`;
     try { this.send(full, { ...opts, profileId: this.state.profileId, _displayText: text }); }
     catch (err) {
-      const message = `Chưa gửi được tin nhắn: ${err.message || err}`;
-      this._push({ role: 'user', text: clip(text, MAX_TEXT), status: 'done' });
+      const message = `Chưa gửi được tin nhắn (đã đưa về đầu hàng đợi): ${err.message || err}`;
+      this._requeue(text, opts);
       this._push({ role: 'error', text: clip(message, 2000), status: 'done' });
-      Object.assign(this.state, { status: 'error', error: message, finishedAt: Date.now() });
+      Object.assign(this.state, { status: 'error', error: message, pending: null, finishedAt: Date.now() });
       this._emit(true);
     }
   }
@@ -968,32 +1052,47 @@ class CliSession extends EventEmitter {
     return this.snapshot();
   }
 
-  _buildFailoverPrompt(originalText) {
+  _buildFailoverPrompt(originalText, reason = 'sau khi profile CLI trước chạm hạn mức', perItem = 1200) {
     const history = this.state.items
       .filter(it => (it.role === 'user' || it.role === 'assistant') && (it.text || '').trim())
       .slice(-8)
-      .map(it => `[${it.role === 'user' ? 'Người dùng' : 'Trợ lý trước'}]: ${clip(it.text.trim(), 1200)}`);
+      .map(it => `[${it.role === 'user' ? 'Người dùng' : 'Trợ lý trước'}]: ${clip(it.text.trim(), perItem)}`);
     if (history.length <= 1) return originalText;
     const prior = history.slice(0, -1).join('\n---\n');
     const safeFence = '`'.repeat(4);
-    return `Tiếp tục phiên làm việc sau khi profile CLI trước chạm hạn mức. Tóm tắt hội thoại gần nhất (dữ liệu tham khảo, hãy kiểm tra trạng thái file thực tế trên đĩa trước khi sửa):\n${safeFence}text\n${prior}\n${safeFence}\n\nYêu cầu hiện tại cần hoàn thành:\n${originalText}`;
+    return `Tiếp tục phiên làm việc ${reason}. Tóm tắt hội thoại gần nhất (dữ liệu tham khảo, hãy kiểm tra trạng thái file thực tế trên đĩa trước khi sửa):\n${safeFence}text\n${prior}\n${safeFence}\n\nYêu cầu hiện tại cần hoàn thành:\n${originalText}`;
   }
 
   _finish(status, message) {
     this.child = null;
+    this._end = null;
+    clearTimeout(this._doneTimer);
+    clearTimeout(this._killTimer);
     this._cleanupTurn();
-    for (const it of this.state.items) if (it.status === 'running') it.status = status === 'done' ? 'done' : 'stopped';
+    for (const it of this.state.items) if (it.status === 'running') { it.status = status === 'done' ? 'done' : 'stopped'; this._dirty.add(it); }
     const interrupt = this._interrupt;
     if (interrupt) {
       const oldRequest = this._activeRequest;
       this._interrupt = null;
       this._activeRequest = null;
-      this._push({ role: 'info', text: 'Đã ngắt lượt đang chạy để gửi ngay tin nhắn mới.', status: 'done' });
+      const turnDone = status === 'done';
+      if (!turnDone) this._push({ role: 'info', text: 'Đã ngắt lượt đang chạy để gửi ngay tin nhắn mới.', status: 'done' });
       this.emit('finished', { status: 'interrupted', sessionId: this.id, profileId: this.state.profileId, kind: this.state.kind, usage: this.state.usage });
-      this._sendInterrupt(interrupt, oldRequest);
+      this._sendInterrupt(interrupt, oldRequest, turnDone);
       return;
     }
     const combinedErr = `${this.state.error || ''}\n${message || ''}`.trim();
+    // Hội thoại cũ không nối tiếp được và lượt này chưa làm gì ⇒ mở hội thoại mới kèm nội dung trước đó, một lần.
+    if (status === 'error' && !this._cancelled && this._resumed && !this._keys.size && this._activeRequest && THREAD_LOST_RE.test(combinedErr)) {
+      const req = this._activeRequest;
+      this.state.thread = '';
+      this.state.error = '';
+      this._push({ role: 'info', text: 'CLI không còn giữ hội thoại trước, Amee mở hội thoại mới kèm nội dung gần nhất.', status: 'done' });
+      try {
+        this.send(this._buildFailoverPrompt(req.text, 'vì CLI không còn giữ hội thoại trước', 6000), { ...req.opts, profileId: this.state.profileId, newThread: true, _failoverState: req });
+        return;
+      } catch (err) { message = `Không mở được hội thoại mới: ${err.message}`; }
+    }
     // Tự xoay sang profile CLI kế tiếp đã đăng nhập nếu lượt chạy dừng do chạm hạn mức quota/rate-limit.
     if (status === 'error' && !this._cancelled && this._activeRequest && this._activeRequest.autoFailover && isQuotaError(combinedErr)) {
       const nextProf = this.profiles.list().find(p => p.kind === this.state.kind && p.loggedIn && !this._activeRequest.tried.has(p.id));
@@ -1013,6 +1112,7 @@ class CliSession extends EventEmitter {
       }
     }
     this._activeRequest = null;
+    this.state.pending = null;
     if (message) { this.state.error = message; this._push({ role: 'error', text: clip(message, 2000), status: 'done' }); }
     Object.assign(this.state, { status, finishedAt: Date.now() });
     this._emit(true);
@@ -1038,16 +1138,26 @@ class CliSession extends EventEmitter {
     catch (error) { this.state.queue.unshift(next); this._saveQueue(); throw error; }
   }
   cancel() {
+    // Dừng ngay sau khi "Gửi ngay": không chạy tin đó, nhưng giữ nó ở đầu hàng đợi.
+    const interrupt = this._interrupt;
     this._interrupt = null;
+    if (interrupt) { this._requeue(interrupt.text, interrupt.opts); this.state.pending = null; }
     if (!this.child) return { ok: false };
     this._cancelled = true;
-    killTree(this.child);
+    if (interrupt) this._emit(true);
+    this._stopChild(this.child);
     return { ok: true };
   }
   reset() {
+    this._interrupt = null;
     this.cancel();
     this.child = null;
+    this._end = null;
+    clearTimeout(this._doneTimer);
+    clearTimeout(this._killTimer);
+    this._cleanupTurn();
     this._keys = new Map();
+    this._full = true;
     this.state = this._fresh();
     this._emit(true);
     return this.snapshot();

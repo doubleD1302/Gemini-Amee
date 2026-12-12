@@ -368,8 +368,16 @@ export interface CliHistory { series: CliHistorySeries[]; days: { day: string; t
 /** Số liệu hạn mức gần nhất của một profile; error ≠ '' ⇒ lần đọc mới nhất lỗi, quota là số liệu cũ (hoặc null). */
 export interface CliQuotaEntry { quota: CliQuota | null; error: string; checkedAt: number; }
 export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: { path: string; kind: string }[]; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean }[]; }
-export interface CliQueuedPrompt { id: string; text: string; createdAt: number; }
-export interface CliSessionState { id: string; historyId?: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; queue?: CliQueuedPrompt[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string; }
+export interface CliQueuedPrompt { id: string; text: string; createdAt: number; files?: number; }
+export interface CliSessionState { id: string; historyId?: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; queue?: CliQueuedPrompt[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string;
+  /** Tin "Gửi ngay" đang chờ lượt cũ dừng. */
+  pending?: { text: string; files: number } | null;
+  /** Lần cuối CLI báo tiến độ. */
+  activeAt?: number;
+  seq?: number;
+  /** Có ⇒ `items` chỉ gồm mục đã đổi so với bản `base`; ghép bằng applyCliUpdate. */
+  patch?: { base: number; first: string; count: number };
+}
 export interface CliSendOptions { profileId: string; model?: string; effort?: string; speed?: boolean; newThread?: boolean; queueOnly?: boolean; attachments?: { name: string; base64: string }[]; }
 export interface CliApi {
   profiles(refresh?: boolean): Promise<CliProfile[]>;

@@ -9,6 +9,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { killTree, onProcessEnd } = require('./process-end.cjs');
 const workspace = require('./workspace.cjs');
 const { unifiedDiff, diffExtras } = require('./diff.cjs');
 const { parsePlanBody, MAX_ITEMS } = require('./plan.cjs');
@@ -458,11 +459,9 @@ function dangerousCommand(command) {
 }
 
 /* ---------- run_command ---------- */
-function killTree(child) {
-  try {
-    if (process.platform === 'win32') spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-    else process.kill(-child.pid, 'SIGKILL');
-  } catch { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
+function killCommand(child) {
+  if (process.platform === 'win32') return killTree(child);
+  try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
 }
 const run_command = {
   name: 'run_command', kind: 'exec', autoExec: true,
@@ -504,13 +503,19 @@ const run_command = {
       };
       child.stdout.setEncoding('utf8').on('data', add);
       child.stderr.setEncoding('utf8').on('data', add);
-      const timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
-      const onAbort = () => { timedOut = true; killTree(child); };
+      let giveUp = null;
+      // Dừng mà tiến trình không chịu thoát ⇒ vẫn trả kết quả sau 3 giây, không treo phiên Agent.
+      const stop = () => { if (giveUp) return; timedOut = true; killCommand(child); giveUp = setTimeout(() => done(null), 3000); };
+      const timer = setTimeout(stop, timeoutMs);
+      const onAbort = stop;
       if (ctx.signal) ctx.signal.addEventListener('abort', onAbort, { once: true });
       const done = (code, err) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        clearTimeout(giveUp);
+        child.stdout.removeListener('data', add).resume();
+        child.stderr.removeListener('data', add).resume();
         if (ctx.signal) ctx.signal.removeEventListener('abort', onAbort);
         const head = err ? `Không chạy được lệnh: ${err.message}` : timedOut ? `Lệnh bị dừng (hết ${timeoutMs / 1000}s hoặc bị huỷ).` : `Exit code: ${code}`;
         if (log && !log.closed) ctx.terminal.closeCommandLog(log);
@@ -519,7 +524,8 @@ const run_command = {
         resolve({ output: head + hint + (logWarning ? '\n'+logWarning : '') + '\n' + (out || '(không có output)') + middle, exitCode: code, ok: !err && !timedOut && code === 0 });
       };
       child.on('error', err => done(null, err));
-      child.on('close', code => done(code));
+      // Lệnh để lại tiến trình nền (Gradle daemon, dev server…) vẫn giữ ống xuất: xong khi chính lệnh đã thoát.
+      onProcessEnd(child, code => done(code));
     });
   }
 };

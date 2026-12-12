@@ -15,6 +15,25 @@ export function nextCliId(ids: string[]): string {
   return `cli${n}`;
 }
 
+interface UpdateLike { historyId?: string; seq?: number; items: { id: string }[]; patch?: { base: number; first: string; count: number } }
+/**
+ * Ghép bản cập nhật từng phần của phiên CLI vào trạng thái đang có; mục không đổi giữ nguyên tham chiếu để không phải vẽ lại.
+ * null ⇒ không khớp (lỡ một bản cập nhật), phải hỏi lại trạng thái đầy đủ.
+ */
+export function applyCliUpdate<T extends UpdateLike>(prev: T | undefined, next: T): T | null {
+  if (!next.patch) return next;
+  if (!prev || prev.historyId !== next.historyId || prev.seq === undefined || prev.seq < next.patch.base) return null;
+  if (next.seq !== undefined && prev.seq >= next.seq) return prev;   // trạng thái đầy đủ vừa tải đã mới hơn
+  const changed = new Map(next.items.map(i => [i.id, i]));
+  const items = prev.items.map(i => { const n = changed.get(i.id); if (n) changed.delete(i.id); return n || i; });
+  items.push(...changed.values());
+  const start = next.patch.first ? items.findIndex(i => i.id === next.patch!.first) : items.length;
+  const kept = start > 0 ? items.slice(start) : items;
+  if (start < 0 || kept.length !== next.patch.count) return null;
+  const { patch: _patch, ...rest } = next;
+  return { ...rest, items: kept } as unknown as T;
+}
+
 /** Phiên trống: chưa chạy, chưa có transcript, không có hàng đợi ⇒ dùng lại được cho việc mới. */
 export function isBlankSession(st: SessionLike | undefined): boolean {
   if (!st) return true;

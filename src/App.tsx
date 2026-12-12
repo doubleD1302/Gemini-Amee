@@ -33,7 +33,7 @@ import { ContextIndicator } from './components/ContextUsage';
 import { carryOnSwitch, chatHistoryForAgent } from './utils/chatCarry';
 import { AgentBackendPicker } from './components/AgentBackendPicker';
 import { isCliBackend, type AgentBackend, type CliKindId } from './utils/agentBackend';
-import { forgetSession, nextCliId, targetSessionForNewTask } from './utils/cliSessions';
+import { applyCliUpdate, forgetSession, nextCliId, targetSessionForNewTask } from './utils/cliSessions';
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { QueueList, SendModeToggle } from './components/SendQueue';
@@ -310,6 +310,7 @@ function MainApp() {
   });
   const [activeCliId, setActiveCliId] = useState<string>('cli1');
   const [cliStates, setCliStates] = useState<Record<string, CliSessionState>>({});
+  const cliLive = useRef<Record<string, CliSessionState>>({});   // bản mới nhất đã nhận, để ghép cập nhật từng phần
   const [showModeMenu, setShowModeMenu] = useState(false);
   const [showManualMenu, setShowManualMenu] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
@@ -390,10 +391,13 @@ function MainApp() {
   useEffect(() => {
     if (!window.studio?.cli) return undefined;
     let alive = true;
-    for (const id of cliIds) window.studio.cli.state(id).then(st => { if (alive) setCliStates(prev => ({ ...prev, [id]: st })); }).catch(() => undefined);
+    const put = (id: string, st: CliSessionState) => { cliLive.current[id] = st; setCliStates(prev => ({ ...prev, [id]: st })); };
+    for (const id of cliIds) window.studio.cli.state(id).then(st => { if (alive) put(id, st); }).catch(() => undefined);
     const off = window.studio.cli.onState(st => {
       if (!alive) return;
-      setCliStates(prev => ({ ...prev, [st.id]: st }));
+      const merged = applyCliUpdate(cliLive.current[st.id], st);
+      if (merged) put(st.id, merged);
+      else window.studio.cli.state(st.id).then(full => { if (alive) put(st.id, full); }).catch(() => undefined);
       // Phiên được điều khiển từ điện thoại: hiện trong thanh trái nếu chưa có.
       if (st.status === 'running') setCliIds(prev => (prev.includes(st.id) || prev.length >= 8 ? prev : [...prev, st.id]));
     });

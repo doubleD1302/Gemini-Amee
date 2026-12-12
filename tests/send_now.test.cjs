@@ -196,14 +196,16 @@ test('cli: interrupted before the CLI reported a conversation id, the old reques
   assert.match(calls[1].stdin, /Yêu cầu bị ngắt:\nLÂU việc một\n\nTin nhắn mới:\nđổi hướng/);
 });
 
-test('cli: Stop right after send now cancels both; a queued item can be sent right away', async () => {
+test('cli: Stop right after send now keeps the message at the head of the queue; a queued item can be sent right away', async () => {
   const { session, calls } = cliEnv();
   session.send('LÂU một', OPTS);
   await until(() => session.state.items.some(i => i.role === 'assistant'));
   session.sendNow('hai', OPTS);
   session.cancel();
   await until(() => session.state.status === 'cancelled');
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 1, 'nothing runs after Stop');
+  assert.deepEqual(session.snapshot().queue.map(q => q.text), ['hai'], 'the message is not lost');
+  session.removeQueued(session.state.queue[0].id);
   session.send('LÂU ba', OPTS);
   session.enqueue('A', OPTS); session.enqueue('B', OPTS);
   await until(() => session.state.items.filter(i => i.role === 'assistant').length === 2);
