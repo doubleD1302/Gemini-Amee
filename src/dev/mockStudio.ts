@@ -38,8 +38,19 @@ function demoProjectById(id: string) {
 }
 function demoWorkspace() {
   const root = projectDemo.active?.root;
-  return root ? { name: root.split('/').pop() || root, root, files, skipped: 3, truncated: false } : null;
+  if (!root) return null;
+  const project = projectDemo.projects.find(p => p.id === projectDemo.active?.projectId);
+  const folders = (project?.together ?? []).filter(folder => folder !== root).map(folder => {
+    const name = folder.split('/').pop() || folder;
+    return { alias: name, name, root: folder, fileCount: files.length, readOnly: false, missing: false };
+  });
+  return {
+    name: root.split('/').pop() || root, root, skipped: 3, truncated: false, folders,
+    files: [...files, ...folders.flatMap(folder => files.map(file => ({ ...file, path: folder.alias + ':/' + file.path })))]
+  };
 }
+const workspaceListeners = new Set<(index: ReturnType<typeof demoWorkspace>) => void>();
+function saveDemoFolders() { const saved = saveDemoLibrary(); workspaceListeners.forEach(fn => fn(demoWorkspace())); return saved; }
 const demoProjectApi: ProjectsApi = {
   list: async () => demoLibrary(),
   open: async (id, root) => {
@@ -52,9 +63,19 @@ const demoProjectApi: ProjectsApi = {
   },
   addFolders: async id => {
     const project = demoProjectById(id);
-    project.folders.push('C:/demo-folder-' + crypto.randomUUID().slice(0, 4));
-    return saveDemoLibrary();
+    const folder = 'C:/demo-folder-' + crypto.randomUUID().slice(0, 4);
+    project.folders.push(folder);
+    project.together = [...(project.together?.length ? project.together : [projectDemo.active?.root ?? project.folders[0]]), folder];
+    return saveDemoFolders();
   },
+  setTogether: async (id, root, on) => {
+    const project = demoProjectById(id);
+    const group = project.together?.length ? project.together : [projectDemo.active?.root ?? project.folders[0]];
+    const next = on ? [...group, root] : group.filter(folder => folder !== root);
+    project.together = next.length > 1 ? next : [];
+    return saveDemoFolders();
+  },
+  onWorkspace: callback => { workspaceListeners.add(callback); return () => { workspaceListeners.delete(callback); }; },
   edit: async (id, patch) => {
     const project = demoProjectById(id);
     if (patch.name) project.name = patch.name;
@@ -84,7 +105,8 @@ const demoProjectApi: ProjectsApi = {
     const project = demoProjectById(id);
     if (project.folders.length < 2 || projectDemo.active?.root === root) throw new Error('Không thể gỡ thư mục này.');
     project.folders = project.folders.filter(folder => folder !== root);
-    return saveDemoLibrary();
+    project.together = project.together?.filter(folder => folder !== root);
+    return saveDemoFolders();
   },
   remove: async id => {
     projectDemo.projects = projectDemo.projects.filter(project => project.id !== id);
@@ -143,8 +165,9 @@ const mockInfo = (id: string) => {
 const jobListeners = new Set<(job: MockJob) => void>();
 let mockJobSeq = 0;
 const MOCK_ANSWER = '## Kiến trúc (dữ liệu giả)\n\nĐây là **câu trả lời giả lập** từ `mockStudio.ts` để xem giao diện.\n\n- `src/App.tsx` – giao diện chính\n- `src/auth/login.ts` – đăng nhập\n\n```ts\nexport async function loginUser(name: string) {\n  return createSession(name);\n}\n```\n';
+const mockJobs = new Map<string, (patch: Partial<MockJob>) => void>();
 function simulateJob(job: MockJob) {
-  const emit = (patch: Partial<MockJob>) => { Object.assign(job, patch); jobListeners.forEach(fn => fn({ ...job })); };
+  const emit = (patch: Partial<MockJob>) => { if (job.status === 'cancelled') return; Object.assign(job, patch); jobListeners.forEach(fn => fn({ ...job })); };
   let i = 0;
   // Các bước suy nghĩ giả: cùng dạng Gemini Web hiện thật (mỗi bước một dòng, lần lượt).
   const steps = ['Đọc cấu trúc thư mục và package.json', 'Xác định luồng đăng nhập trong src/auth/login.ts', 'Đối chiếu cách App.tsx gọi loginUser', 'Soạn câu trả lời ngắn gọn kèm ví dụ'];
@@ -162,6 +185,7 @@ function simulateJob(job: MockJob) {
     }
     else emit({ status: 'streaming', answer: MOCK_ANSWER.slice(0, i), thinkingMs: Date.now() - started });
   }, 120); }, 500 + steps.length * 900);
+  return emit;
 }
 
 // Model + cấp độ tư duy giả: CÙNG cấu trúc với menu thật của Gemini Web (chụp 2026-12-09).
@@ -210,8 +234,8 @@ const cliProfiles = [
 // 18 model đọc thật từ OpenCode 2.5.1 (2026-12-10) để xem giao diện chọn model.
 const OPENCODE_MOCK_MODELS = [{"id":"google-ai-plan/gemini-3.5-flash-lite","label":"google-ai-plan/gemini-3.5-flash-lite · Gemini 3.5 Flash-Lite","group":"google-ai-plan","efforts":["minimal","low","medium","high"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-4-carbon","label":"google-ai-plan/gemini-4-carbon · Gemini 4 Carbon","group":"google-ai-plan","efforts":["low","medium","high"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-4-hydrogen","label":"google-ai-plan/gemini-4-hydrogen · Gemini 4 Hydrogen","group":"google-ai-plan","efforts":["low","medium","high","xhigh"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-4-neon","label":"google-ai-plan/gemini-4-neon · Gemini 4 Neon","group":"google-ai-plan","efforts":["low","medium","high","xhigh"],"defaultEffort":"","speed":""},{"id":"google-ai-plan/gemini-flash-lite-latest","label":"google-ai-plan/gemini-flash-lite-latest · Gemini Flash-Lite Latest","group":"google-ai-plan","efforts":["minimal","low","medium","high"],"defaultEffort":"","speed":""},{"id":"opencode/big-pickle","label":"opencode/big-pickle · Big Pickle","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/deepseek-v4.1-flash-free","label":"opencode/deepseek-v4.1-flash-free · DeepSeek V4.1 Flash Free","group":"opencode","efforts":["low","high","max"],"defaultEffort":"","speed":""},{"id":"opencode/flint-v1.1-free","label":"opencode/flint-v1.1-free · Flint 1.1 Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/hy4-flash-free","label":"opencode/hy4-flash-free · Hy4 flash Free","group":"opencode","efforts":["none","high"],"defaultEffort":"","speed":""},{"id":"opencode/iceman-free","label":"opencode/iceman-free · Iceman Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/mimo-v2.6-flash-free","label":"opencode/mimo-v2.6-flash-free · MiMo-V2.6-Flash Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/muse-ember-1.1-free","label":"opencode/muse-ember-1.1-free · Muse Ember 1.1 Free","group":"opencode","efforts":["minimal","low","medium","high","xhigh","max"],"defaultEffort":"","speed":""},{"id":"opencode/nemotron-3.5-lightning-free","label":"opencode/nemotron-3.5-lightning-free · Nemotron 3.5 Lightning Free","group":"opencode","efforts":[],"defaultEffort":"","speed":""},{"id":"opencode/nemotron-3.5-super-vl-free","label":"opencode/nemotron-3.5-super-vl-free · Nemotron 3.5 Super VL Free","group":"opencode","efforts":["none","minimal","low","medium","high","xhigh"],"defaultEffort":"","speed":""},{"id":"opencode/seaglass-alpha-free","label":"opencode/seaglass-alpha-free · Seaglass Alpha Free","group":"opencode","efforts":["minimal","low","medium","high","xhigh","max"],"defaultEffort":"","speed":""},{"id":"opencode/subq-savant-1.4-free","label":"opencode/subq-savant-1.4-free · SubQ Savant 1.4 Free","group":"opencode","efforts":["low","high","max"],"defaultEffort":"","speed":""},{"id":"opencode/tidepool-alpha-free","label":"opencode/tidepool-alpha-free · Tidepool Alpha Free","group":"opencode","efforts":["minimal","low","medium","high","xhigh","max"],"defaultEffort":"","speed":""},{"id":"opencode/tinsel-alpha-free","label":"opencode/tinsel-alpha-free · Tinsel Alpha Free","group":"opencode","efforts":["max"],"defaultEffort":"","speed":""}];
 const MOCK_KIND_LABEL: Record<string, string> = { codex: 'Codex CLI', agy: 'Antigravity CLI', opencode: 'OpenCode CLI' };
-const cliState: Record<string, { id: string; status: string; profileId: string; kind: string; model: string; effort: string; speed: boolean; thread: string; items: MockCliItem[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string }> = {};
-const cliGet = (sid: string) => (cliState[sid] ||= { id: sid, status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '' });
+const cliState: Record<string, { id: string; status: string; profileId: string; kind: string; model: string; effort: string; speed: boolean; thread: string; items: MockCliItem[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string; queue: { id: string; text: string; createdAt: number }[]; run?: number }> = {};
+const cliGet = (sid: string) => (cliState[sid] ||= { id: sid, status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '', queue: [] });
 const cliEmit = (sid: string) => { const st = JSON.parse(JSON.stringify(cliGet(sid))); cliListeners.forEach(fn => fn(st)); };
 // Số đã dùng [5 giờ, tuần] và giờ hồi của từng profile Codex giả; lịch sử bên dưới được dựng cho khớp.
 const MOCK_CODEX: Record<string, { used: [number, number]; reset: [number, number]; tokens: number[] }> = {
@@ -267,15 +291,29 @@ const cli = {
     Object.assign(st, { status: 'running', profileId: opts.profileId, kind: opts.profileId.split(':')[0], model: opts.model || '', effort: opts.effort || '', speed: !!opts.speed });
     st.items.push(mk({ role: 'user', text: prompt, status: 'done', meta: `${opts.profileId.replace(':', ' · ')}${opts.model ? ' · ' + opts.model : ''}${opts.speed ? ' · Fast' : ''}` }));
     cliEmit(sid);
+    const run = st.run = (st.run || 0) + 1;
     const steps: (() => void)[] = [
       () => st.items.push(mk({ role: 'tool', title: 'rg -n "loginUser" src', detail: 'src/auth/login.ts:3:export async function loginUser', status: 'done' })),
       () => st.items.push(mk({ role: 'file', title: 'src/auth/login.ts', changes: [{ path: 'src/auth/login.ts', kind: 'update' }, { path: 'tests/login.test.ts', kind: 'add' }], status: 'done' })),
       () => st.items.push(mk({ role: 'tool', title: 'npm test', detail: '> demo@1.0.0 test\n> node --test\n\n# pass 12\n# fail 0', status: 'done' })),
       () => { st.items.push(mk({ role: 'assistant', text: 'Đã thêm kiểm tra **mật khẩu rỗng** trong `src/auth/login.ts` và một test mới. `npm test`: 12/12 đạt.', status: 'done' })); Object.assign(st, { status: 'done', usage: { input_tokens: 18419, output_tokens: 412 }, thread: '01a256ef-e86e-7640' }); }
     ];
-    steps.forEach((f, i) => setTimeout(() => { f(); cliEmit(sid); }, 700 * (i + 1)));
+    steps.forEach((f, i) => setTimeout(() => {
+      if (st.run !== run || st.status !== 'running') return;
+      f(); cliEmit(sid);
+      const next = i === steps.length - 1 && st.queue.shift();
+      if (next) void cli.send(sid, next.text, opts);
+    }, 1500 * (i + 1)));
     return { ok: true };
   },
+  sendNow: async (sid: string, prompt: string, opts: { profileId: string }): Promise<unknown> => {
+    cliGet(sid).items.push({ id: `i${Date.now()}`, at: Date.now(), role: 'info', text: 'Đã ngắt lượt đang chạy để gửi ngay tin nhắn mới.', status: 'done' });
+    return cli.send(sid, prompt, opts);
+  },
+  queue: async (sid: string, text: string) => { cliGet(sid).queue.push({ id: `q${Math.random().toString(36).slice(2, 8)}`, text, createdAt: Date.now() }); cliEmit(sid); return { ok: true, queued: true }; },
+  unqueue: async (sid: string, id: string) => { const st = cliGet(sid); st.queue = st.queue.filter(q => q.id !== id); cliEmit(sid); return st; },
+  clearQueue: async (sid: string) => { const st = cliGet(sid); st.queue = []; cliEmit(sid); return st; },
+  sendQueuedNow: async (sid: string, id: string) => { const st = cliGet(sid); const q = st.queue.find(x => x.id === id); await cli.unqueue(sid, id); if (q) await cli.sendNow(sid, q.text, { profileId: st.profileId }); return st; },
   cancel: async (sid: string) => { Object.assign(cliGet(sid), { status: 'cancelled' }); cliEmit(sid); return { ok: true }; },
   reset: async (sid: string) => { delete cliState[sid]; cliEmit(sid); return cliGet(sid); },
   close: async (sid: string) => { delete cliState[sid]; return { ok: true }; },
@@ -322,7 +360,7 @@ const handlers: Record<string, unknown> = {
   prepare: async (question: string) => ({ prompt: `[prompt giả] ${question}`, included: ['package.json', 'src/App.tsx'], totalFiles: files.length, truncated: false, characters: 1200 }),
   send: async (question: string, _p?: string, _f?: boolean, opts?: { tool?: string }) => {
     const job: MockJob = { id: `mock-${Date.now().toString(36)}-${++mockJobSeq}`, question, included: ['package.json', 'src/App.tsx'], status: 'queued', tool: opts?.tool || '' };
-    simulateJob(job);
+    mockJobs.set(job.id, simulateJob(job));
     return { ...job };
   },
   onJob: (fn: (job: MockJob) => void) => { jobListeners.add(fn); return () => jobListeners.delete(fn); },
@@ -390,7 +428,7 @@ const handlers: Record<string, unknown> = {
   pairInfo: async () => '{ "url": "http://127.0.0.1:47821", "token": "…" }',
   copy: async () => true,
   readClipboard: async () => '',
-  cancelJob: async () => true,
+  cancelJob: async (id: string) => { mockJobs.get(id)?.({ status: 'cancelled' }); return true; },
   resetChat: async () => true,
   proposeWrite: async (p: string) => ({ id: 'act_demo', path: p }),
   agent,

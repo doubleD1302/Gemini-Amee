@@ -22,13 +22,17 @@ Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc ch�
 | **Agent** | Giao việc nhiều bước cho Gemini. Amee hiện kế hoạch và diff, tạo điểm hoàn tác và hỗ trợ tối đa ba phiên Agent song song. |
 | **CLI** | Chạy Codex CLI, Antigravity CLI hoặc OpenCode CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. |
 
-Khi mở lại dự án, chọn **Tiếp tục phiên trước** để xem chặng đang làm và các chặng còn chờ. Worktree riêng giữ bản sửa qua lần đóng app. Trong CLI, dùng **Chạy chặng kế tiếp** để tiếp tục hàng đợi. Khi Agent hoàn thành chặng có sửa mã, thẻ kết quả liệt kê các lệnh kiểm tra đã đạt. Với JavaScript và TypeScript, Agent có thể tìm định nghĩa và các nơi sử dụng ký hiệu theo vị trí dòng, cột.
+Khi mở lại dự án, chọn **Tiếp tục phiên trước** để xem chặng đang làm và các chặng còn chờ. Worktree riêng giữ bản sửa qua lần đóng app. Trong CLI, dùng **Chạy tiếp** để tiếp tục hàng đợi. Khi Agent hoàn thành chặng có sửa mã, thẻ kết quả liệt kê các lệnh kiểm tra đã đạt. Với JavaScript và TypeScript, Agent có thể tìm định nghĩa và các nơi sử dụng ký hiệu theo vị trí dòng, cột.
+
+Khi Gemini, Agent hoặc CLI đang làm việc, bạn vẫn gửi được tin nhắn: **Gửi ngay** ngắt việc đang chạy để gửi liền, **Xếp hàng** chờ việc hiện tại xong rồi tự gửi. `Ctrl+Enter` gửi theo cách còn lại.
 
 Chọn **Tiếng Việt hoặc English** cho giao diện desktop chính và đặt ngôn ngữ Gemini trả lời riêng trong **Cài đặt → Ngôn ngữ**. Một số nhãn trong bảng Agent, Git, Terminal, CLI, Hướng dẫn và giao diện điện thoại vẫn dùng tiếng Việt.
 
 Vào **Cài đặt → Lối tắt** để gán lại phím hoặc bấm **Ctrl+/** để xem các phím đang dùng. Mặc định **Ctrl+K** tìm file, **Ctrl+N** mở chat mới và **Ctrl+Shift+A** chuyển giữa Chat và Agent.
 
 Mở mục **Dự án** ở thanh bên để gom các thư mục và chat, chọn thư mục chính, tìm file trong nhiều thư mục, ghim hoặc lưu trữ chat. Bạn có thể ghim dự án, xếp vào nhóm có tên và đổi thứ tự trong nhóm. Lệnh lưu sẵn chạy ở thư mục chính khi bấm **Chạy**. Amee tự mở lại thư mục dùng gần nhất ở lần khởi động sau.
+
+**Làm việc với nhiều thư mục cùng lúc.** Trong **Dự án → Thư mục**, bấm **Thêm thư mục** và tích các thư mục cần dùng (tối đa 8, gồm cả thư mục chính). Chat, Agent và CLI đọc, tìm và sửa được file trong mọi thư mục đang bật. File ở thư mục mở kèm có dạng `api:/src/server.ts`, ghim bằng `@api:/src/server.ts`. Bảng Git và Terminal có ô chọn thư mục. Phiên Agent chạy trong worktree riêng chỉ đọc được các thư mục mở kèm.
 
 Trong **Agent → Lịch sử lỗi build**, mỗi lần kiểm tra hiện lệnh đã chạy, file Agent vừa sửa và lỗi còn lặp. Amee lấy mã lỗi, đường dẫn và dòng khi trình biên dịch cung cấp. Bấm **Xem điểm hoàn tác** để xem lại các bản sửa.
 

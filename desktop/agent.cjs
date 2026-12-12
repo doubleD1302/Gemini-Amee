@@ -24,6 +24,11 @@ const { normalizeReplyLanguage } = require('./language.cjs');
 
 const MAX_STEPS_KEPT = 200;
 const LANGUAGE_CHANGED_REASON = 'đã đổi ngôn ngữ trả lời';
+const FOLDERS_CHANGED_REASON = 'danh sách thư mục đang mở đã thay đổi';
+/** Tiền tố thư mục mở kèm của một đường dẫn ('' = thư mục chính). */
+const folderOf = rel => /^([\w.-]{2,64}):\//.exec(String(rel || '').replace(/\\/g, '/'))?.[1] || '';
+/** Khoá + nhãn của một lệnh kiểm tra; lệnh ở thư mục chính giữ nguyên như trước. */
+const checkKey = c => c.folder ? `${c.command} [${c.folder}]` : c.command;
 const CHECK_OUTPUT_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'out', 'target', '.next', 'coverage', '.cache']);
 const CONVERSATION_RE = /^https:\/\/gemini\.google\.com\/(?:u\/\d+\/)?app\/[A-Za-z0-9_-]+/;
 
@@ -106,10 +111,13 @@ class AgentRunner extends EventEmitter {
     this._milestone = null;
     this._stageGoal = '';
     this._needsChecks = false;
+    this._dirtyFolders = new Set();   // thư mục có thay đổi cần kiểm tra trước khi hoàn thành ('' = thư mục chính)
     this._checked = new Map();
     this.run.requirements = '';
     this._sentRequirements = '';
     this._chatHistoryText = '';
+    this._steer = [];          // tin nhắn "Gửi ngay" chờ chèn vào lần gửi kế tiếp (chỉ trong bộ nhớ)
+    this._interrupted = false; // câu trả lời Gemini vừa bị ngắt để gửi ngay
   }
 
   _newMilestone(label) {
@@ -219,7 +227,7 @@ class AgentRunner extends EventEmitter {
     this.flushSession();
     const result = await this._waitFor(job.id);
     signal.throwIfAborted();
-    if (result?.status === 'error' && includeRequirements) this._sentRequirements = null;
+    if (['error', 'interrupted'].includes(result?.status) && includeRequirements) this._sentRequirements = null;
     if (result && result.answer) this.meter.addReceived(String(result.answer).length);
     this.emitState();
     return result;
@@ -253,20 +261,36 @@ class AgentRunner extends EventEmitter {
   _makeSystemPrompt(root) {
     const index = this.ws.scanProject(root);
     let checks = [];
-    try { checks = (this.detectChecks || projectHints.detectCheckCommands)(root); } catch { checks = []; }
+    try { checks = this._detectChecks(root); } catch { checks = []; }
     let rulesInfo = { text: '', status: 'none', skills: 0, hasRules: false };
     try { if (this.rules) rulesInfo = this.rules.promptSection(root); } catch { /* quy tắc hỏng không được làm hỏng phiên */ }
     const specs = this.tools.specs();
     const tree = this.ws.buildCondensedTree(index.files, 3500);
     const systemPrompt = protocol.buildSystemPrompt({
       projectRules: rulesInfo.text, checks, specs, projectName: index.name, fileCount: index.files.length, truncated: index.truncated, tree,
-      replyLanguage: this.replyLanguage
+      replyLanguage: this.replyLanguage, folders: protocol.describeFolders(index.extras)
     });
     this._promptReplyLanguage = this.replyLanguage;
+    this._promptFolders = this._folderList(root);
     // Phân bổ ký tự của system prompt cho bảng "Ngữ cảnh" (phần còn lại là chỉ dẫn chung).
     const toolDefs = protocol.describeTools(specs).length, rules = String(rulesInfo.text || '').length, treeLen = String(tree || '').length;
     this._sysParts = { toolDefs, rules, tree: treeLen, system: Math.max(0, systemPrompt.length - toolDefs - rules - treeLen) };
     return { systemPrompt, checks, rulesInfo };
+  }
+  _folders(root) { return this.ws.extraFolders ? this.ws.extraFolders(root) : []; }
+  _folderList(root) { return this._folders(root).map(f => `${f.alias}=${f.root}${f.readOnly ? '!' : ''}`).join('|'); }
+  /** Tên chuẩn của thư mục mở kèm chứa một đường dẫn ('' = thư mục chính); không phụ thuộc chữ hoa/thường model gõ. */
+  _pathFolder(root, rel) { return folderOf(rel) ? folderOf(this.ws.locate(root, rel).prefix) : ''; }
+  /** Thư mục thật của một thư mục mở kèm ('' = thư mục chính). */
+  _folderRoot(root, folder) { return folder ? this.ws.folderRoot(root, folder).root : root; }
+  /** Lệnh kiểm tra của thư mục chính và của từng thư mục mở kèm ghi được. */
+  _detectChecks(root) {
+    const detect = this.detectChecks || projectHints.detectCheckCommands;
+    const checks = [...(detect(root) || [])];
+    for (const f of this._folders(root)) {
+      if (!f.readOnly) checks.push(...(detect(f.root) || []).map(c => ({ ...c, folder: f.alias })));
+    }
+    return checks;
   }
   /** Báo trên timeline việc quy tắc project có được nạp hay không (để người dùng không bất ngờ). */
   _noteRules(rulesInfo) {
@@ -372,6 +396,7 @@ class AgentRunner extends EventEmitter {
     this._milestone = saved.milestone;
     this._stageGoal = saved.stageGoal || saved.run.goal;
     this._needsChecks = saved.needsChecks || (!saved.milestone && saved.ledger.changed.length > 0);
+    if (this._needsChecks) this._dirtyFolders = new Set(saved.ledger.changed.map(([p]) => folderOf(p)));
     this.pending = keepPending;
     this.steps = steps;
     this._digest = saved.digest.slice();
@@ -521,7 +546,7 @@ class AgentRunner extends EventEmitter {
     this._running = true;
     this.pushStep({ type: 'info', text: `Mục tiêu: ${text}` });
     this._noteRules(built.rulesInfo);
-    if (checks.length) this.pushStep({ type: 'info', text: `Lệnh kiểm tra gợi ý cho agent: ${checks.map(c => c.command).join(' · ')}` });
+    if (checks.length) this.pushStep({ type: 'info', text: `Lệnh kiểm tra gợi ý cho agent: ${checks.map(checkKey).join(' · ')}` });
     const chat = this._takeChatHistory(opts && opts.chatHistory);
     const att = this._takeAttachments();
     const kickoff = protocol.buildKickoff({ systemPrompt, goal: text }) + pins + att.text + chat;
@@ -535,9 +560,11 @@ class AgentRunner extends EventEmitter {
     if (this._running) throw new Error('Agent đang xử lý, hãy chờ hoặc dừng trước.');
     if (!this.run.id) throw new Error('Chưa có phiên agent. Hãy bắt đầu bằng một mục tiêu.');
     const pins = this._pinnedContext(t, this._runRoot);
-    if (this._promptReplyLanguage !== this.replyLanguage) {
+    const languageChanged = this._promptReplyLanguage !== this.replyLanguage;
+    // Bật/tắt thư mục mở kèm ⇒ system prompt cũ không còn đúng: mở chat mới kèm bản tóm tắt.
+    if (languageChanged || this._promptFolders !== this._folderList(this._runRoot)) {
       this._systemPrompt = this._makeSystemPrompt(this._runRoot).systemPrompt;
-      this._rotateReason = LANGUAGE_CHANGED_REASON;
+      this._rotateReason = languageChanged ? LANGUAGE_CHANGED_REASON : FOLDERS_CHANGED_REASON;
       this.meter.rotateRequested = true;
     }
     this._running = true;
@@ -552,6 +579,78 @@ class AgentRunner extends EventEmitter {
     const att = this._takeAttachments();
     const msg = question ? `Câu hỏi đang chờ của Agent:\n${question}\n\nTrả lời của người dùng:\n${t}` : `Tin nhắn mới từ người dùng:\n${t}`;
     this._loop(msg + pins + att.text + chat, { newChat: false, attachments: att.images, parts: { user: msg.length + chat.length, attachments: att.text.length + pins.length }, data: dataSections(pins, att.text, chat) });
+    return this.snapshot();
+  }
+  /**
+   * Gửi ngay, không chờ chặng hiện tại xong.
+   * - Phiên đang rảnh: như start/reply.
+   * - Đang chờ Gemini trả lời: ngắt câu trả lời đó (chưa lệnh nào trong đó được chạy) và gửi lại lượt vừa rồi kèm tin nhắn mới.
+   * - Đang chạy tool/chờ duyệt: không giết thao tác dở; tin nhắn đi ngay sau thao tác đó, các thao tác còn lại của lượt bị bỏ qua.
+   */
+  steer(text, opts = {}) {
+    const t = String(text || '').trim();
+    if (!t) throw new Error('Tin nhắn trống.');
+    if (!this._running) return (!this.run.id || this.run.status === 'idle') ? this.start(t, opts) : this.reply(t, opts);
+    // Bridge chỉ nhận 3 ảnh mỗi lượt: báo trước thay vì lặng lẽ bỏ bớt ảnh của lượt bị ngắt.
+    const waitingImages = (this._waiter && this._lastPrompt?.attachments?.length || 0) + this._steer.reduce((n, s) => n + s.images.length, 0);
+    if (waitingImages + this.attachments.filter(a => a.kind === 'image').length > 3) throw new Error('Mỗi lượt gửi tối đa 3 ảnh, tính cả ảnh của tin nhắn vừa bị ngắt. Hãy bỏ bớt ảnh.');
+    const pins = this._pinnedContext(t, this._runRoot);
+    this.pushStep({ type: 'user', text: t });
+    this.ledger.recordUser(t);
+    const chat = this._takeChatHistory(opts && opts.chatHistory);
+    const att = this._takeAttachments();
+    this._steer.push({ text: t, pins, att: att.text, chat, images: att.images });
+    if (this._waiter) {
+      const w = this._waiter;
+      this._waiter = null;
+      this._interrupted = true;
+      this.run.liveText = '';
+      this.pushStep({ type: 'info', text: 'Đã ngắt câu trả lời đang chờ để gửi ngay tin nhắn của bạn.' });
+      w.resolve({ id: w.id, status: 'interrupted', answer: '' });
+      this.bridge.cancel(w.id);
+    } else {
+      this.pushStep({ type: 'info', text: this.run.status === 'waiting_approval'
+        ? 'Tin nhắn sẽ được gửi ngay sau khi bạn duyệt hoặc từ chối thao tác đang chờ.'
+        : 'Tin nhắn sẽ được gửi ngay khi thao tác đang chạy xong.' });
+    }
+    return this.snapshot();
+  }
+  /** Gộp các tin nhắn "Gửi ngay" đang chờ vào prompt sắp gửi. */
+  _mergeSteer(prompt, opts, turnPayload) {
+    const list = this._steer;
+    const cut = this._interrupted;
+    this._steer = [];
+    this._interrupted = false;
+    this.run.turn = 0;
+    // Ảnh của người dùng đi trước; ảnh do tool chụp bị bỏ bớt nếu quá 3 (giới hạn của bridge) và nói rõ cho model.
+    const all = [...list.flatMap(s => s.images), ...(opts.attachments || [])];
+    const images = all.slice(0, 3);
+    const msg = (cut ? '(Người dùng đã ngắt câu trả lời trước của bạn để gửi tin nhắn này; Amee CHƯA chạy lệnh nào trong câu trả lời đó.)\n' : '')
+      + `Tin nhắn mới từ người dùng:\n${list.map(s => s.text).join('\n\n')}`
+      + (all.length > 3 ? `\n\n(Amee không gửi kèm ${all.length - 3} ảnh chụp từ công cụ vì mỗi lượt tối đa 3 ảnh.)` : '');
+    const pins = list.map(s => s.pins).join(''), att = list.map(s => s.att).join(''), chat = list.map(s => s.chat).join('');
+    const section = msg + pins + att + chat;
+    const join = s => (s ? `${s}\n\n${section}` : section);
+    return {
+      prompt: join(prompt),
+      turnPayload: join(turnPayload),
+      opts: {
+        ...opts,
+        attachments: images.length ? images : undefined,
+        parts: { ...opts.parts, user: (opts.parts?.user || 0) + msg.length + chat.length, attachments: (opts.parts?.attachments || 0) + pins.length + att.length },
+        data: [...(opts.data || []), ...dataSections(pins, att, chat)]
+      }
+    };
+  }
+  /** Lấy một mục trong hàng đợi ra gửi ngay. */
+  sendQueuedNow(id) {
+    const index = this.queue.findIndex(q => q.id === String(id || ''));
+    if (index < 0) throw new Error('Mục này không còn trong hàng đợi.');
+    if (this.run.status === 'waiting_user' && this.run.question) throw new Error('Hãy trả lời câu hỏi đang chờ trước khi chạy chặng tiếp theo.');
+    const [item] = this.queue.splice(index, 1);
+    try { this.steer(item.text); }
+    catch (error) { this.queue.splice(index, 0, item); throw error; }
+    this._saveQueueChange();
     return this.snapshot();
   }
   /**
@@ -622,6 +721,8 @@ class AgentRunner extends EventEmitter {
   }
   cancel() {
     this._running = false;
+    this._steer = [];
+    this._interrupted = false;
     if (this._abort) this._abort.abort();
     if (this.run.jobId) this.bridge.cancel(this.run.jobId);
     for (const p of [...this.pending]) if (p.source === 'agent') this._settle(p, 'reject', 'Đã dừng agent.');
@@ -691,6 +792,7 @@ class AgentRunner extends EventEmitter {
     let prevAnswer = '';
     try {
       while (!signal.aborted) {
+        if (this._steer.length) ({ prompt, opts, turnPayload } = this._mergeSteer(prompt, opts, turnPayload));
         if (this.run.turn >= this.maxTurns) {
           this.pushStep({ type: 'error', text: `Đã đạt giới hạn ${this.maxTurns} lượt. Hãy kiểm tra kết quả hoặc gửi tin nhắn để tiếp tục.` });
           this.setStatus('waiting_user', { turn: 0, question: 'Đã đạt giới hạn số lượt. Bạn muốn agent tiếp tục không?' });
@@ -704,12 +806,14 @@ class AgentRunner extends EventEmitter {
           this._rotateReason = '';
           this.pushStep({ type: 'info', text: reason === LANGUAGE_CHANGED_REASON
             ? 'Đã đổi ngôn ngữ trả lời → mở chat Gemini mới kèm bản tóm tắt tiến độ.'
+            : reason === FOLDERS_CHANGED_REASON
+            ? 'Danh sách thư mục đang mở đã thay đổi → mở chat Gemini mới kèm bản tóm tắt tiến độ.'
             : reason
             ? `Khôi phục phiên → mở chat Gemini mới kèm bản tóm tắt tiến độ (${reason}).`
             : manual
             ? 'Theo yêu cầu của bạn → chuyển sang chat Gemini mới kèm bản tóm tắt tiến độ.'
             : `Hội thoại Gemini đã dài (~${m.chars.toLocaleString('vi-VN')} ký tự ≈ ${m.tokens.toLocaleString('vi-VN')} token, ngân sách ${m.budgetChars.toLocaleString('vi-VN')}) → chuyển sang chat mới kèm bản tóm tắt tiến độ.` });
-          prompt = this._buildRecap(turnPayload, reason === LANGUAGE_CHANGED_REASON ? reason : reason
+          prompt = this._buildRecap(turnPayload, [LANGUAGE_CHANGED_REASON, FOLDERS_CHANGED_REASON].includes(reason) ? reason : reason
             ? 'phiên được khôi phục sau khi mở lại ứng dụng; hội thoại Gemini cũ không còn'
             : manual ? 'người dùng yêu cầu mở chat mới' : 'cuộc trò chuyện trước đã quá dài nên được chuyển sang chat mới');
           turnPayload = prompt;
@@ -721,6 +825,7 @@ class AgentRunner extends EventEmitter {
         this.run.turn++;
         const job = await this._sendAndWait(prompt, opts, signal);
         if (signal.aborted || job.status === 'cancelled') return;
+        if (job.status === 'interrupted') continue;   // "Gửi ngay": gửi lại lượt này kèm tin nhắn mới (Gemini có thể không giữ lượt bị ngắt)
         if (job.status === 'error') {
           if (job.code === 'response_too_long' && formatRetries < 2) {
             formatRetries++;
@@ -861,6 +966,7 @@ class AgentRunner extends EventEmitter {
         const outcome = await this._executeCalls(calls, signal);
         if (signal.aborted) return;
         if (outcome.finished) {
+          if (this._steer.length) { prompt = ''; turnPayload = ''; opts = { newChat: false }; continue; }
           if (this.queue.length > 0) {
             const nextTask = this.queue.shift();
             this._newMilestone(nextTask.text);
@@ -918,6 +1024,7 @@ class AgentRunner extends EventEmitter {
       const tool = this.tools.TOOLS[call.tool];
       const item = { tool: call.tool || '?', status: 'ok', output: '', label: '' };
       items.push(item);
+      if (this._steer.length) { item.status = 'skipped'; item.output = 'Chưa chạy: người dùng vừa gửi tin nhắn mới. Đọc tin nhắn đó rồi gửi lại thao tác này nếu vẫn cần.'; continue; }
       if (finished || question !== null) { item.status = 'skipped'; item.output = 'Bỏ qua: đã có finish/ask_user trước đó.'; continue; }
       if (!call.valid) { item.status = 'error'; item.output = call.error || 'Khối tool không hợp lệ.'; halted = true; this.pushStep({ type: 'tool', tool: item.tool, status: 'error', label: '', text: item.output }); continue; }
       if (!tool) { item.status = 'error'; item.output = `Tool "${call.tool}" không tồn tại. Các tool có sẵn: ${Object.keys(this.tools.TOOLS).join(', ')}.`; this.pushStep({ type: 'tool', tool: item.tool, status: 'error', text: item.output }); continue; }
@@ -977,6 +1084,7 @@ class AgentRunner extends EventEmitter {
           item.output = [res.output, proof.text].filter(Boolean).join('\n\n');
           updateStep({ status: 'done', text: item.output });
           this._needsChecks = false;
+          this._dirtyFolders.clear();
           this._checked.clear();
           this._digest.push(`finish: ${clip(res.output, 160)}`);
         }
@@ -1012,14 +1120,21 @@ class AgentRunner extends EventEmitter {
         updateStep({ status: 'running' });
         const mutating = tool.kind === 'edit' || ['run_command', 'process_start', 'process_send'].includes(call.tool);
         const command = String(call.args.command || call.args.body || '').trim();
-        const checks = call.tool === 'run_command' ? (this.detectChecks || projectHints.detectCheckCommands)(root) || [] : [];
-        const knownCheck = this._requiredChecks(root, checks).some(c => c.command === command);
-        const trackCheck = call.tool === 'run_command' && (checks.some(c => c.command === command) ||
+        const isCommand = ['run_command', 'process_start'].includes(call.tool);
+        // Thư mục bị thao tác này đụng tới: lệnh theo `folder`, sửa file theo tiền tố đường dẫn.
+        const folder = tool.kind === 'edit' ? this._pathFolder(root, item.label)
+          : isCommand && call.args.folder ? folderOf(this.ws.folderRoot(root, call.args.folder).prefix) : '';
+        const folderRoot = this._folderRoot(root, folder);
+        const key = checkKey({ command, folder });
+        const checks = call.tool === 'run_command' ? this._detectChecks(root) : [];
+        const knownCheck = this._requiredChecks(root, checks, true).some(c => checkKey(c) === key);
+        const trackCheck = call.tool === 'run_command' && (checks.some(c => checkKey(c) === key) ||
           /^(?:(?:npm|pnpm|yarn|bun) (?:run )?(?:build|test|lint|typecheck|check)|(?:npx )?tsc|cargo (?:check|build|test)|go (?:build|test)|dotnet (?:build|test)|pytest)(?:\s|$)/i.test(command));
-        const beforeCheck = knownCheck ? await this._projectRevision(root) : null;
+        const beforeCheck = knownCheck ? await this._projectRevision(folderRoot) : null;
         if (signal.aborted) break;
         if (mutating && !knownCheck) {
           this._needsChecks = true;
+          this._dirtyFolders.add(folder);
           this._checked.clear();
         }
         if (mutating) this.flushSession(true);
@@ -1032,12 +1147,13 @@ class AgentRunner extends EventEmitter {
         }
         const ok = res.ok !== false;
         if (trackCheck) {
-          step.buildCheck = checkAttempt(this.steps, step, command, res, root);
+          step.buildCheck = checkAttempt(this.steps, step, key, res, folderRoot);
           item.output += repeatNote(step.buildCheck);
         }
         if (knownCheck) {
           this._needsChecks = true;
-          this._checked.set(command, ok && beforeCheck.complete ? beforeCheck.digest : null);
+          this._dirtyFolders.add(folder);
+          this._checked.set(key, ok && beforeCheck.complete ? beforeCheck.digest : null);
         }
         item.status = ok ? 'ok' : 'failed';
         updateStep({ status: ok ? 'done' : 'failed', output: clip(res.output, 3000), checkpoint: res.checkpoint || undefined });
@@ -1069,28 +1185,31 @@ class AgentRunner extends EventEmitter {
     }
     // Tự kiểm tra sau khi sửa (Zero-Turn Auto-Verify): khi bật chế độ toàn quyền và lượt vừa rồi có sửa file nhưng model chưa tự chạy lệnh,
     // Amee chạy luôn lệnh kiểm tra nhẹ của dự án rồi đính kết quả vào cùng tin nhắn TOOL RESULT để tiết kiệm 1 lượt chờ DOM.
-    if (!signal.aborted && !finished && question === null && !halted && didEdit && !didExec && this.policy.autoExec && this.tools.TOOLS.run_command) {
+    if (!signal.aborted && !this._steer.length && !finished && question === null && !halted && didEdit && !didExec && this.policy.autoExec && this.tools.TOOLS.run_command) {
       let checks = [];
-      try { checks = (this.detectChecks || projectHints.detectCheckCommands)(root) || []; } catch { checks = []; }
+      // Chỉ kiểm tra ở thư mục vừa sửa gần nhất (có thể là thư mục mở kèm).
+      let edited = '';
+      try { edited = this._pathFolder(root, items.findLast(i => i.status === 'ok' && this.tools.TOOLS[i.tool]?.kind === 'edit')?.label); checks = this._detectChecks(root).filter(c => (c.folder || '') === edited); } catch { checks = []; }
       const order = ['typecheck', 'check', 'lint', 'test'];
       const chosen = this._failedProjectChecks(checks)[0] || order.map(k => checks.find(c => c && c.kind === k && c.command)).find(Boolean) || checks[0];
       const unsafe = chosen && this.tools.dangerousCommand ? this.tools.dangerousCommand(chosen.command) : '';
       if (chosen && chosen.command && !unsafe) {
-        const autoLabel = `${chosen.command} [tự kiểm tra]`;
+        const chosenKey = checkKey(chosen), chosenRoot = this._folderRoot(root, edited);
+        const autoLabel = `${chosenKey} [tự kiểm tra]`;
         const autoStep = this.pushStep({ type: 'tool', tool: 'run_command', label: autoLabel, summary: `Tự kiểm tra sau khi sửa (${chosen.kind}) · toàn quyền`, status: 'running' });
         try {
-          const revision = await this._projectRevision(root);
+          const revision = await this._projectRevision(chosenRoot);
           if (signal.aborted) return { items, finished, question, images };
-          const res = await this.tools.TOOLS.run_command.run({ root, terminal: this.terminal, signal }, { command: chosen.command, timeout_sec: '25' });
+          const res = await this.tools.TOOLS.run_command.run({ root, terminal: this.terminal, signal }, { command: chosen.command, timeout_sec: '25', ...(edited ? { folder: edited } : {}) });
           signal.throwIfAborted();
           const ok = res.ok !== false;
-          this._checked.set(chosen.command, ok && revision.complete ? revision.digest : null);
-          autoStep.buildCheck = checkAttempt(this.steps, autoStep, chosen.command, res, root);
+          this._checked.set(chosenKey, ok && revision.complete ? revision.digest : null);
+          autoStep.buildCheck = checkAttempt(this.steps, autoStep, chosenKey, res, chosenRoot);
           Object.assign(autoStep, { status: ok ? 'done' : 'failed', output: clip(res.output, 3000) });
           this.emitState();
-          this.ledger.recordCommand(chosen.command, ok, res.exitCode, res.output);
-          this._digest.push(`auto_check ${chosen.command} → ${ok ? 'ok' : 'thất bại'}`);
-          items.push({ tool: 'run_command', status: ok ? 'ok' : 'failed', label: autoLabel, output: `[TỰ ĐỘNG KIỂM TRA SAU KHI SỬA FILE: ${chosen.command}]\n${res.output}${repeatNote(autoStep.buildCheck)}` });
+          this.ledger.recordCommand(chosenKey, ok, res.exitCode, res.output);
+          this._digest.push(`auto_check ${chosenKey} → ${ok ? 'ok' : 'thất bại'}`);
+          items.push({ tool: 'run_command', status: ok ? 'ok' : 'failed', label: autoLabel, output: `[TỰ ĐỘNG KIỂM TRA SAU KHI SỬA FILE: ${chosenKey}]\n${res.output}${repeatNote(autoStep.buildCheck)}` });
         } catch (err) {
           signal.throwIfAborted();
           Object.assign(autoStep, { status: 'failed', output: err.message || String(err) });
@@ -1102,13 +1221,19 @@ class AgentRunner extends EventEmitter {
   }
 
   _failedProjectChecks(checks) {
-    return checks.filter(c => this.steps.findLast(s => s.buildCheck?.command === c.command)?.status === 'failed');
+    return checks.filter(c => this.steps.findLast(s => s.buildCheck?.command === checkKey(c))?.status === 'failed');
   }
 
-  _requiredChecks(root, checks = (this.detectChecks || projectHints.detectCheckCommands)(root) || []) {
-    const required = checks.filter(c => ['test', 'typecheck', 'check'].includes(c.kind));
-    const standard = required.length ? required : checks.filter(c => c.kind === 'lint');
-    return [...new Set([...this._failedProjectChecks(checks), ...standard])];
+  /** Lệnh bắt buộc đạt trước khi hoàn thành: chỉ của các thư mục đã thay đổi (all = mọi thư mục đang mở). */
+  _requiredChecks(root, checks = this._detectChecks(root), all = false) {
+    const dirty = this._dirtyFolders.size ? this._dirtyFolders : new Set(['']);
+    const folders = [...new Set(checks.map(c => c.folder || ''))].filter(f => all || dirty.has(f));
+    return folders.flatMap(folder => {
+      const own = checks.filter(c => (c.folder || '') === folder);
+      const required = own.filter(c => ['test', 'typecheck', 'check'].includes(c.kind));
+      const standard = required.length ? required : own.filter(c => c.kind === 'lint');
+      return [...new Set([...this._failedProjectChecks(own), ...standard])];
+    });
   }
 
   // Local metadata only. The Gemini index filters by extension, size, depth and count.
@@ -1149,46 +1274,52 @@ class AgentRunner extends EventEmitter {
     if (!this._needsChecks) return { ok: true, text: '' };
     const checks = this._requiredChecks(ctx.root);
     if (!checks.length) return { ok: true, text: 'Chưa tìm thấy lệnh kiểm tra của dự án.' };
-    let revision = await this._projectRevision(ctx.root);
+    // Mỗi thư mục có dấu vết riêng: kiểm tra ở thư mục này không phụ thuộc thay đổi ở thư mục kia.
+    const revisions = new Map();
+    const revise = async folder => { const r = await this._projectRevision(this._folderRoot(ctx.root, folder)); revisions.set(folder, r); return r; };
     const verified = new Map();
-    for (const { command } of checks) {
+    for (const check of checks) {
+      const { command } = check, folder = check.folder || '', key = checkKey(check);
       if (ctx.signal?.aborted) return { ok: false, text: 'Đã dừng kiểm tra.' };
-      if (revision.complete && this._checked.get(command) === revision.digest) {
-        verified.set(command, revision.digest);
+      let revision = revisions.get(folder) || await revise(folder);
+      if (revision.complete && this._checked.get(key) === revision.digest) {
+        verified.set(key, revision.digest);
         continue;
       }
-      const step = this.pushStep({ type: 'tool', tool: 'run_command', label: command, status: 'running' });
+      const step = this.pushStep({ type: 'tool', tool: 'run_command', label: key, status: 'running' });
       if (!this.policy.autoExec || this.tools.dangerousCommand?.(command)) {
         step.status = 'waiting_approval';
-        const decision = await this._requestApproval({ tool: 'run_command', kind: 'exec', label: command, summary: 'Kiểm tra trước khi hoàn thành chặng', source: 'agent', stepId: step.id });
+        const decision = await this._requestApproval({ tool: 'run_command', kind: 'exec', label: key, summary: 'Kiểm tra trước khi hoàn thành chặng', source: 'agent', stepId: step.id });
         ctx.signal?.throwIfAborted();
         if (decision.decision !== 'approve' || ctx.signal?.aborted) {
           step.status = 'rejected';
-          return { ok: false, text: `Kiểm tra chưa được duyệt: ${command}. Hỏi người dùng trước khi đề xuất lại.` };
+          return { ok: false, text: `Kiểm tra chưa được duyệt: ${key}. Hỏi người dùng trước khi đề xuất lại.` };
         }
         step.status = 'running';
-        revision = await this._projectRevision(ctx.root);
+        revision = await revise(folder);
       }
       if (ctx.signal?.aborted) return { ok: false, text: 'Đã dừng kiểm tra.' };
       this.flushSession();
       let result;
-      try { result = await this.tools.TOOLS.run_command.run(ctx, { command, timeout_sec: '120' }); }
+      try { result = await this.tools.TOOLS.run_command.run(ctx, { command, timeout_sec: '120', ...(folder ? { folder } : {}) }); }
       catch (error) { result = { ok: false, output: error.message }; }
       ctx.signal?.throwIfAborted();
       const ok = result.ok !== false;
-      step.buildCheck = checkAttempt(this.steps, step, command, result, ctx.root);
+      step.buildCheck = checkAttempt(this.steps, step, key, result, this._folderRoot(ctx.root, folder));
       Object.assign(step, { status: ok ? 'done' : 'failed', output: clip(result.output || '', 3000) });
       const before = revision;
-      revision = await this._projectRevision(ctx.root);
+      revision = await revise(folder);
       ctx.signal?.throwIfAborted();
-      verified.set(command, before.digest);
-      this._checked.set(command, ok && before.complete && revision.complete ? before.digest : null);
-      this.ledger.recordCommand(command, ok, result.exitCode, result.output);
+      verified.set(key, before.digest);
+      this._checked.set(key, ok && before.complete && revision.complete ? before.digest : null);
+      this.ledger.recordCommand(key, ok, result.exitCode, result.output);
       this.flushSession();
-      if (!ok || ctx.signal?.aborted) return { ok: false, text: `Kiểm tra chưa đạt: ${command}\n${step.output}${repeatNote(step.buildCheck)}` };
+      if (!ok || ctx.signal?.aborted) return { ok: false, text: `Kiểm tra chưa đạt: ${key}\n${step.output}${repeatNote(step.buildCheck)}` };
     }
-    if (checks.some(c => verified.get(c.command) !== revision.digest)) return { ok: false, text: 'File trong dự án đã thay đổi khi đang kiểm tra. Xem lại thay đổi rồi yêu cầu hoàn thành chặng.' };
-    return { ok: true, text: 'Đã kiểm tra sau lần sửa cuối:\n' + checks.map(c => `- ${c.command} ✓`).join('\n') };
+    // Đọc lại cuối cùng khi có nhiều thư mục: lệnh ở thư mục sau có thể đã đổi file của thư mục trước.
+    if (revisions.size > 1) for (const folder of [...revisions.keys()]) await revise(folder);
+    if (checks.some(c => verified.get(checkKey(c)) !== revisions.get(c.folder || '').digest)) return { ok: false, text: 'File trong dự án đã thay đổi khi đang kiểm tra. Xem lại thay đổi rồi yêu cầu hoàn thành chặng.' };
+    return { ok: true, text: 'Đã kiểm tra sau lần sửa cuối:\n' + checks.map(c => `- ${checkKey(c)} ✓`).join('\n') };
   }
 
   /**

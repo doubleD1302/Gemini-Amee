@@ -1,10 +1,13 @@
 export interface ProjectFile { path:string; name:string; size:number; }
-export interface WorkspaceInfo { name:string; root:string; files:ProjectFile[]; skipped:number; truncated:boolean; }
+/** Thư mục mở kèm thư mục chính; file trong đó có đường dẫn `alias:/…`. */
+export interface WorkspaceFolder { alias: string; name: string; root: string; fileCount: number; readOnly: boolean; missing: boolean; }
+export interface WorkspaceInfo { name:string; root:string; files:ProjectFile[]; skipped:number; truncated:boolean; folders?: WorkspaceFolder[]; }
 export interface ProjectAction { name: string; command: string; }
 export interface LocalProject {
   id: string;
   name: string;
   folders: string[]; // Thư mục chính đứng đầu.
+  together?: string[]; // Các thư mục mở cùng lúc; rỗng khi chỉ mở một thư mục.
   pinned: boolean;
   section: string;
   order: number | null;
@@ -27,6 +30,8 @@ export interface ProjectsApi {
   edit(id: string, patch: ProjectPatch): Promise<ProjectLibrary>;
   reorder(id: string, direction: -1 | 1): Promise<ProjectLibrary>;
   removeFolder(id: string, root: string): Promise<ProjectLibrary>;
+  setTogether?(id: string, root: string, on: boolean): Promise<ProjectLibrary>;
+  onWorkspace?(callback: (index: WorkspaceInfo | null) => void): () => void;
   remove(id: string): Promise<ProjectLibrary>;
   reveal(id: string, root?: string): Promise<boolean>;
   search(id: string, query: string): Promise<ProjectSearchResult>;
@@ -181,6 +186,9 @@ export interface AgentApi {
   state(): Promise<AgentState>;
   start(goal: string, opts?: AgentSendOptions): Promise<AgentState>;
   reply(text: string, opts?: AgentSendOptions): Promise<AgentState>;
+  /** Gửi ngay, kể cả khi Agent đang làm việc (ngắt câu trả lời đang chờ; không giết thao tác đang chạy). */
+  sendNow?(text: string, opts?: AgentSendOptions): Promise<AgentState>;
+  sendQueuedNow?(id: string): Promise<AgentState>;
   queue?(text: string, opts?: { startIfIdle?: boolean }): Promise<AgentState>;
   unqueue?(id: string): Promise<AgentState>;
   clearQueue?(): Promise<AgentState>;
@@ -277,7 +285,7 @@ export interface TermProc { id: string; name: string; command: string; source: '
 export interface TermRead extends TermProc { text: string; from: number; to: number; lost: boolean; }
 export interface TerminalApi {
   list(): Promise<TermProc[]>;
-  start(command: string, name?: string): Promise<TermProc>;
+  start(command: string, name?: string, folder?: string): Promise<TermProc>;
   read(id: string, since?: number, tail?: number): Promise<TermRead>;
   send(id: string, input: string): Promise<{ id: string; sent: number }>;
   stop(id: string): Promise<TermProc>;
@@ -287,9 +295,9 @@ export interface TerminalApi {
 export interface GitFile { path: string; origPath: string|null; xy: string; untracked: boolean; conflict: boolean; staged: boolean; unstaged: boolean; label: string; blocked: boolean; }
 export interface GitStatus { repo: boolean; reason?: string; branch: string; detached: boolean; ahead: number; behind: number; noCommits: boolean; files: GitFile[]; outside: number; truncated?: boolean; prefix?: string; }
 export interface GitApi {
-  status(): Promise<GitStatus>;
-  diff(path: string, staged?: boolean): Promise<{ path: string; untracked: boolean; diff: string }>;
-  commit(req: { message: string; paths: string[]; hooks?: boolean }): Promise<{ ok: boolean; hash: string; summary: string; output: string; files: number }>;
+  status(folder?: string): Promise<GitStatus>;
+  diff(path: string, staged?: boolean, folder?: string): Promise<{ path: string; untracked: boolean; diff: string }>;
+  commit(req: { message: string; paths: string[]; hooks?: boolean; folder?: string }): Promise<{ ok: boolean; hash: string; summary: string; output: string; files: number }>;
 }
 export interface ProjectSkill { name: string; file: string; description: string; text: string; }
 export interface ProjectRules {
@@ -383,6 +391,9 @@ export interface CliApi {
   openFolder?(id: string): Promise<{ ok: boolean }>;
   state(sid: string): Promise<CliSessionState>;
   send(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean }>;
+  /** Gửi ngay: dừng lượt đang chạy rồi gửi tiếp trong cùng hội thoại. */
+  sendNow?(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean; interrupted?: boolean }>;
+  sendQueuedNow?(sid: string, qid: string): Promise<CliSessionState>;
   queue?(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean; queued?: boolean }>;
   unqueue?(sid: string, qid: string): Promise<CliSessionState>;
   clearQueue?(sid: string): Promise<CliSessionState>;

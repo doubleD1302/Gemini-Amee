@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+const { locate } = require('./workspace.cjs');
+
 const MAX_PER_WORKSPACE = 300;
 const sha = s => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
@@ -42,8 +44,9 @@ class CheckpointStore {
     const nextStr = String(next == null ? '' : next);
     if (previous !== null) fs.writeFileSync(path.join(d, `${id}.prev`), previous, 'utf8');
     if (!deleted) fs.writeFileSync(path.join(d, `${id}.next`), nextStr, 'utf8');
+    const folder = locate(root, relPath).mount?.root;   // file thuộc thư mục mở kèm: nhớ đúng thư mục thật
     const entry = {
-      id, path: relPath, created: previous === null, deleted, hasNext: !deleted, at: Date.now(),
+      id, path: relPath, ...(folder ? { folder } : {}), created: previous === null, deleted, hasNext: !deleted, at: Date.now(),
       prevHash: previous !== null ? sha(previous) : null,
       nextHash: deleted ? null : sha(nextStr),
       source: meta.source || 'agent', note: meta.note || '',
@@ -85,6 +88,10 @@ class CheckpointStore {
       }
     }
 
+    // Tên thư mục mở kèm có thể đã trỏ sang thư mục khác kể từ lúc ghi checkpoint.
+    for (const e of targets) {
+      if (e.folder && locate(root, e.path).mount?.root !== e.folder) throw new Error(`${e.path} thuộc thư mục ${e.folder}, hiện không còn mở cùng dự án. Hãy bật lại thư mục đó.`);
+    }
     const changes = new Map();
     const dir = this.wsDir(root);
     const conflicts = [];

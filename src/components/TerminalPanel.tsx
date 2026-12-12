@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Send, Square, TerminalSquare } from 'lucide-react';
-import type { TermProc } from '../types';
+import type { TermProc, WorkspaceFolder } from '../types';
+import { FolderSelect } from './GitPanel';
 import './AgentPanel.css';
 
 function errText(err: unknown): string {
@@ -13,7 +14,9 @@ const STATUS: Record<TermProc['status'], string> = { running: 'đang chạy', ex
  * Terminal tiến trình nền (Giai đoạn 3, mục 6). Bạn tự bấm "Chạy" = bạn chính là bên duyệt; tiến trình do agent đề xuất
  * chỉ chạy sau khi bạn duyệt thẻ "Chạy lệnh" ở timeline. Log và tên lệnh hiển thị dạng text thuần.
  */
-export function TerminalPanel({ defaultOpen = false }: { defaultOpen?: boolean }) {
+export function TerminalPanel({ folders, defaultOpen = false }: { folders?: WorkspaceFolder[]; defaultOpen?: boolean }) {
+  const [chosen, setChosen] = useState('');
+  const folder = folders?.some(f => f.alias === chosen) ? chosen : '';
   const [open, setOpen] = useState(defaultOpen);
   const [procs, setProcs] = useState<TermProc[]>([]);
   const [sel, setSel] = useState<string | null>(null);
@@ -44,7 +47,7 @@ export function TerminalPanel({ defaultOpen = false }: { defaultOpen?: boolean }
 
   const act = async (fn: () => Promise<unknown>) => { setErr(''); try { await fn(); } catch (e) { setErr(errText(e)); } };
   const start = () => act(async () => {
-    const p = await window.studio.terminal.start(cmd);
+    const p = await window.studio.terminal.start(cmd, undefined, folder || undefined);
     setCmd('');
     setSel(p.id);
   });
@@ -63,6 +66,7 @@ export function TerminalPanel({ defaultOpen = false }: { defaultOpen?: boolean }
         <div className="agent-rules-body">
           <p className="agent-rules-note">Chạy lệnh dài (dev server, watcher…) trong thư mục dự án, xem log trực tiếp và dừng được. Tiến trình do agent đề xuất chỉ chạy sau khi bạn duyệt. Tất cả bị dừng khi đổi project hoặc đóng ứng dụng.</p>
           <div className="agent-row">
+            <FolderSelect folders={folders} value={folder} onChange={setChosen} />
             <input className="agent-term-input" value={cmd} onChange={e => setCmd(e.target.value)} maxLength={1000} placeholder="Lệnh, ví dụ: npm run dev"
               onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && cmd.trim()) { e.preventDefault(); void start(); } }} />
             <button className="agent-btn primary" disabled={!cmd.trim()} onClick={start}>Chạy</button>

@@ -5,7 +5,7 @@ import {
   ArrowUp, Bot, BrainCircuit, CircleAlert,
   Check, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardCopy,
   Code2, Copy, Edit3, ExternalLink, FileCode2, FileJson2, FileText, Folder, Image as ImageIcon,
-  FolderOpen, Globe2, HelpCircle, History, KeyRound, Layers3,
+  FolderOpen, FolderPlus, Folders, Globe2, HelpCircle, History, KeyRound, Layers3,
   Lightbulb, LoaderCircle, LockKeyhole, MessageSquare, PanelLeft, PanelRight, Pin, PlugZap, Plus, RefreshCw, Save, Search,
   Send, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Square, TerminalSquare, Undo, WandSparkles, Wrench, X, Zap,
   AtSign, GitBranch, ListPlus, MoreHorizontal, Pencil, RotateCcw, Timer
@@ -13,7 +13,7 @@ import {
 import type {
   AgentState,
   CliSessionState,
-  BridgeConnection, FolderStats, ChatMessage, ChatSession, GeminiModelState,
+  BridgeConnection, WorkspaceFolder, FolderStats, ChatMessage, ChatSession, GeminiModelState,
   GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
 import type { AssistantSuggestion, AssistantWelcome, LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
@@ -36,6 +36,8 @@ import { isCliBackend, type AgentBackend, type CliKindId } from './utils/agentBa
 import { forgetSession, nextCliId, targetSessionForNewTask } from './utils/cliSessions';
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
+import { QueueList, SendModeToggle } from './components/SendQueue';
+import { loadChatQueues, MAX_CHAT_QUEUE, modeForKey, nextChatItem, saveChatQueues, useSendMode, withInterrupted, type ChatQueueItem, type ChatQueues, type SendMode } from './utils/sendMode';
 import { CliWorkspace } from './components/CliWorkspace';
 import { QuotaChip } from './components/CliQuota';
 import { SessionMenu } from './components/SessionMenu';
@@ -62,6 +64,7 @@ import {
 } from './utils/historyStorage';
 import { applyMention, mentionChoices, extractMentions, findMentionAt, rankMentionFiles, removeMention, type MentionQuery } from './utils/mentions';
 
+const NO_FOLDERS: WorkspaceFolder[] = [];
 type Message = ChatMessage;
 type InspectorTab = 'preview' | 'agent' | 'bridge' | 'settings';
 type FileFilter = 'all' | 'code' | 'docs' | 'config';
@@ -231,6 +234,16 @@ function MainApp() {
     }).catch(err => { if (alive) setError(normalizedError(err)); });
     return () => { alive = false; off?.(); };
   }, [projectLibrary.projects]);
+  // Bật/tắt thư mục mở kèm: chỉ danh sách file đổi, các phiên đang chạy giữ nguyên.
+  useEffect(() => window.studio.projects?.onWorkspace?.(next => {
+    if (!next || !sameProjectFolder(next.root, workspaceRootRef.current)) return;
+    setWorkspace(previous => {
+      const known = new Set(previous?.folders?.map(folder => folder.alias));
+      const added = (next.folders ?? []).filter(folder => !known.has(folder.alias)).map(folder => folder.alias + ':');
+      if (added.length) setExpandedDirs(dirs => new Set([...dirs, ...added]));
+      return next;
+    });
+  }), []);
   const [projectManager, setProjectManager] = useState<{ id?: string } | null>(null);
   const [projectDock, setProjectDock] = useState<{ tab: 'rules' | 'terminal' | 'changes'; revision: number } | null>(null);
   const projectTransition = useRef(false);
@@ -586,6 +599,24 @@ function MainApp() {
     [messages]
   );
 
+  // ---- Cách gửi khi đang có việc chạy + hàng đợi của Chat (Agent/CLI có hàng đợi riêng ở backend) ----
+  const sendMode = useSendMode();
+  const [chatQueues, setChatQueues] = useState<ChatQueues>(loadChatQueues);
+  useEffect(() => saveChatQueues(chatQueues), [chatQueues]);
+  useEffect(() => {
+    if (!sessions.length) return;   // lịch sử chưa nạp xong
+    setChatQueues(prev => {
+      const kept = Object.entries(prev).filter(([id, list]) => list.length && sessions.some(s => s.id === id));
+      return kept.length === Object.keys(prev).length ? prev : Object.fromEntries(kept);
+    });
+  }, [sessions]);
+  const chatQueue = (activeSession && chatQueues[activeSession.id]) || [];
+  const editChatQueue = useCallback((sessionId: string, edit: (list: ChatQueueItem[]) => ChatQueueItem[]) => {
+    setChatQueues(prev => ({ ...prev, [sessionId]: edit(prev[sessionId] || []) }));
+  }, []);
+
+  /** Khung nhập đang ở chế độ có việc chạy dở (Gemini trả lời Chat hoặc Agent làm việc). */
+  const composerWorking = agentMode ? activeAgentWorking : connection.connected && !!inFlightChatMsg;
   const recentSessions = useMemo(
     () => visibleSessions.filter(s => s.messages.length > 0 && s.id !== activeSession?.id).slice(0, 4),
     [visibleSessions, activeSession]
@@ -877,13 +908,18 @@ function MainApp() {
       const aParts = a.path.split('/'); const bParts = b.path.split('/');
       const min = Math.min(aParts.length, bParts.length);
       for (let i = 0; i < min; i++) {
-        if (aParts[i] !== bParts[i]) return aParts[i].localeCompare(bParts[i]);
+        if (aParts[i] !== bParts[i]) {
+          // Thư mục mở kèm (`tên:`) đứng sau cây của thư mục chính.
+          if (i === 0 && aParts[0].endsWith(':') !== bParts[0].endsWith(':')) return aParts[0].endsWith(':') ? 1 : -1;
+          return aParts[i].localeCompare(bParts[i]);
+        }
       }
       return aParts.length - bParts.length;
     });
   }, [search, displayFiles, allDirs, expandedDirs]);
 
   const projectStats = `${files.length} file${files.length !== 1 ? 's' : ''}`;
+  const extraFolders = workspace?.folders ?? NO_FOLDERS;
 
   const hasUnsavedChanges = useMemo(
     () => (activeFile ? editorContent !== fileContent : false),
@@ -945,6 +981,13 @@ function MainApp() {
     } finally { projectTransition.current = false; }
   }, [confirm, busy, isSavingFile, inFlightChatMsg, agentSessions, cliStates, confirmDiscardUnsaved, inform]);
 
+  const addProjectFolder = useCallback(async () => {
+    const api = window.studio.projects;
+    const id = projectLibrary.active?.projectId;
+    if (!api || !id) return;
+    try { setProjectLibrary(await api.addFolders(id)); } catch (error) { setError(normalizedError(error)); }
+  }, [projectLibrary.active]);
+
   const chooseWorkspace = useCallback(async () => {
     try {
       await runProjectTransition(async () => {
@@ -981,6 +1024,13 @@ function MainApp() {
     const api = window.studio.projects;
     const project = projectLibrary.projects.find(item => item.id === id);
     if (!api || !project) throw new Error(t('Dự án không còn trong danh sách.'));
+    // Kết quả tìm kiếm nằm trong thư mục đang mở kèm: mở ngay, không chuyển thư mục.
+    const attached = file && projectLibrary.active?.projectId === id ? extraFolders.find(folder => sameProjectFolder(folder.root, root)) : undefined;
+    if (file && attached) {
+      await openFileAtLine(`${attached.alias}:/${file.path}`, file.line);
+      setProjectManager(null);
+      return true;
+    }
     const changing = !sameProjectFolder(root ?? project.folders[0], workspaceRootRef.current);
     if (file && !changing && file.path !== activeFile && !await confirmDiscardUnsaved()) return false;
     return runProjectTransition(async () => {
@@ -1022,7 +1072,7 @@ function MainApp() {
       if (file) await openFileAtLine(file.path, file.line, true);
       return true;
     }, changing);
-  }, [projectLibrary.projects, activeFile, confirmDiscardUnsaved, runProjectTransition, adoptWorkspace, selectedModel, analysisMode, setAgentMode, setCliMode, openFileAtLine]);
+  }, [projectLibrary.projects, projectLibrary.active, extraFolders, activeFile, confirmDiscardUnsaved, runProjectTransition, adoptWorkspace, selectedModel, analysisMode, setAgentMode, setCliMode, openFileAtLine]);
 
   const removeProject = useCallback(async (id: string) => {
     const project = projectLibrary.projects.find(item => item.id === id);
@@ -1201,12 +1251,15 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     }
   };
 
-  const sendMessage = useCallback(async (customPrompt?: string, opts?: { replaceFromId?: string | null }) => {
-    if (projectTransition.current || !sameProjectFolder(workspace?.root, workspaceRootRef.current)) return;
+  // opts.queued: mục lấy ra từ hàng đợi Chat (không đụng tới chữ đang gõ). Trả về true khi đã gửi.
+  const sendMessage = useCallback(async (customPrompt?: string, opts?: { replaceFromId?: string | null; mode?: SendMode; queued?: ChatQueueItem }): Promise<boolean> => {
+    const mode = opts?.mode ?? sendMode;
+    const queued = opts?.queued;
+    if (projectTransition.current || !sameProjectFolder(workspace?.root, workspaceRootRef.current)) return false;
     // Tệp đính kèm chỉ đi cùng tin nhắn gõ tay (không áp dụng cho Tạo lại / câu hỏi mẫu).
     const files = customPrompt ? [] : composerFilesRef.current;
     const rawText = (customPrompt || question).trim() || (files.length ? 'Hãy xem các tệp đính kèm.' : '');
-    if (!rawText || !workspace || busy) return;
+    if (!rawText || !workspace || busy) return false;
     // Sửa & gửi lại / Tạo lại: thay các tin nhắn kể từ replaceFromId bằng cặp hỏi-đáp mới.
     const replaceFromId = opts?.replaceFromId !== undefined ? opts.replaceFromId : (!customPrompt ? editingFromId : null);
     const cutIndex = replaceFromId ? messages.findIndex(m => m.id === replaceFromId) : -1;
@@ -1223,14 +1276,15 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         const ag = window.studio.agentFor(activeAgentId);
         const st = await ag.state();
         const busyAgent = !(!st.id || st.status === 'idle' || st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error');
-        if (busyAgent) {
-          if (files.length) throw new Error('Tệp đính kèm chỉ gửi được khi Agent đang rảnh. Bỏ tệp đính kèm để xếp yêu cầu chữ vào hàng đợi nối tiếp.');
+        const steer = busyAgent && mode === 'now' && !!ag.sendNow;
+        if (busyAgent && !steer) {
+          if (files.length) throw new Error(t('Hàng đợi chỉ nhận chữ. Chọn Gửi ngay để gửi kèm tệp.'));
           if (!ag.queue) throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
           await ag.queue(rawText);
           setQuestion('');
           setMention(null);
-          inform('Đã xếp vào hàng đợi Agent — sẽ tự chạy tiếp khi chặng hiện tại hoàn tất.');
-          return;
+          inform(t('Đã xếp vào hàng đợi, tự chạy khi việc hiện tại xong.'));
+          return true;
         }
         // Đưa tệp vào hàng đính kèm của phiên Agent; lỗi giữa chừng thì gỡ những tệp đã thêm.
         const addedIds: string[] = [];
@@ -1241,27 +1295,50 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           throw e;
         }
         const agentOpts = carryHistory ? { chatHistory: carryHistory } : undefined;
-        if (!st.id || st.status === 'idle') await ag.start(rawText, agentOpts);
+        if (steer) {
+          const next = await ag.sendNow!(rawText, agentOpts).catch(async e => {
+            for (const id of addedIds) await ag.detach(id).catch(() => undefined);
+            throw e;
+          });
+          if (next.status === 'waiting_approval') inform(t('Tin nhắn sẽ được gửi ngay sau khi bạn duyệt hoặc từ chối thao tác đang chờ.'));
+        } else if (!st.id || st.status === 'idle') await ag.start(rawText, agentOpts);
         else if (st.status === 'waiting_user' || st.status === 'done' || st.status === 'cancelled' || st.status === 'error') await ag.reply(rawText, agentOpts);
         else throw new Error(`Agent đang bận (${st.status}). Hãy duyệt thao tác đang chờ hoặc bấm Dừng trước.`);
         if (agentOpts) setChatCarryId(null);
         setQuestion('');
         setMention(null);
         if (files.length) clearComposerFiles();
+        return true;
       } catch (err) {
         setError(normalizedError(err));
+        return false;
       } finally {
         setBusy(false);
       }
-      return;
+    }
+
+    // Gemini đang trả lời: xếp hàng, hoặc ngắt câu đó rồi gửi ngay.
+    const inFlight = connection.connected ? inFlightChatMsg : null;
+    if (inFlight?.jobId && activeSession && mode === 'queue' && !customPrompt && !replaceFromId) {
+      if (files.length) { setError(t('Hàng đợi chỉ nhận chữ. Chọn Gửi ngay để gửi kèm tệp.')); return false; }
+      if (chatQueue.length >= MAX_CHAT_QUEUE) { setError(t('Hàng đợi tối đa {n} tin nhắn.', { n: MAX_CHAT_QUEUE })); return false; }
+      const item: ChatQueueItem = { id: `cq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text: rawText, tool: geminiTool, analysisMode, afterJobId: inFlight.jobId };
+      editChatQueue(activeSession.id, list => [...list, item]);
+      setQuestion('');
+      setMention(null);
+      return true;
     }
 
     const isWebSynced = connection.connected;
     // Tạo ảnh/video/nhạc: gửi đúng câu mô tả của người dùng (không kèm chỉ dẫn phân tích/mã nguồn).
-    const tool = connection.connected ? geminiTool : '';
+    const tool = connection.connected ? (queued ? queued.tool as GeminiTool | '' : geminiTool) : '';
     const mediaTool = !!tool && MEDIA_TOOLS.has(tool);
-    const text = mediaTool ? rawText : getPromptWithMode(rawText, analysisMode, selectedModel, isWebSynced);
-    setBusy(true);
+    const cutAt = inFlight ? baseMessages.findIndex(m => m.id === inFlight.id) : -1;
+    const cutQuestion = cutAt > 0 ? baseMessages.slice(0, cutAt).reverse().find(m => m.role === 'user') : undefined;
+    const interrupted = cutQuestion && !(cutQuestion.tool && MEDIA_TOOLS.has(cutQuestion.tool as GeminiTool)) ? cutQuestion.text : '';
+    const text = mediaTool ? rawText : getPromptWithMode(withInterrupted(rawText, interrupted), queued ? (queued.analysisMode as ModeOption) || 'general' : analysisMode, selectedModel, isWebSynced);
+    // Mục tự gửi từ hàng đợi không khoá khung nhập (người dùng có thể đang gõ).
+    if (!queued) setBusy(true);
     setError('');
     const uid = `u-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
@@ -1275,6 +1352,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       const userMessage: Message = { id: uid, role: 'user', text: rawText, timestamp: Date.now(), ...(tool ? { tool } : {}), ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}) };
 
       if (connection.connected) {
+        if (inFlight?.jobId) await window.studio.cancelJob(inFlight.jobId);
         const job = await window.studio.send(text, activeFile, isFollowUp, sendOpts);
         // Không để cả giao diện sập (màn hình "Không thể hiển thị ứng dụng") nếu bridge trả về rỗng.
         if (!job || !job.id) throw new Error('Không tạo được yêu cầu gửi sang Gemini Web. Thử lại hoặc dùng chế độ copy/paste thủ công.');
@@ -1292,6 +1370,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             timestamp: Date.now()
           }
         ]);
+        // Các mục còn lại trong hàng đợi chờ câu vừa gửi.
+        if (activeSession) editChatQueue(activeSession.id, list => list.map(q => ({ ...q, afterJobId: job.id })));
       } else {
         await window.studio.copy(context.prompt);
         updateActiveSessionMessages(prev => [
@@ -1311,14 +1391,32 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       }
       if (!customPrompt) setQuestion('');
       if (files.length) clearComposerFiles();
-      setEditingFromId(null);
-      setMention(null);
+      if (!queued) { setEditingFromId(null); setMention(null); }
+      return true;
     } catch (err) {
       setError(normalizedError(err));
+      return false;
     } finally {
-      setBusy(false);
+      if (!queued) setBusy(false);
     }
-  }, [question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, geminiTool, personalIntel, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles, carryHistory]);
+  }, [sendMode, inFlightChatMsg, chatQueue.length, editChatQueue, question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, geminiTool, personalIntel, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles, carryHistory]);
+
+  // Gửi một mục trong hàng đợi Chat: lấy ra trước để không gửi hai lần; lỗi thì trả về đầu hàng, chờ người dùng bấm.
+  const sendingQueuedRef = useRef('');
+  const sendChatQueued = useCallback(async (item: ChatQueueItem) => {
+    if (!activeSession || sendingQueuedRef.current) return;
+    sendingQueuedRef.current = item.id;
+    const sessionId = activeSession.id;
+    editChatQueue(sessionId, list => list.filter(q => q.id !== item.id));
+    const sent = await sendMessage(item.text, { replaceFromId: null, mode: 'now', queued: item });
+    sendingQueuedRef.current = '';
+    if (!sent) editChatQueue(sessionId, list => [{ ...item, afterJobId: '' }, ...list]);
+  }, [activeSession, editChatQueue, sendMessage]);
+  useEffect(() => {
+    if (busy || !workspace || !connection.connected || !activeSession) return;
+    const item = nextChatItem(chatQueues[activeSession.id], messages, !!inFlightChatMsg);
+    if (item) void sendChatQueued(item);
+  }, [busy, workspace, connection.connected, activeSession, chatQueues, messages, inFlightChatMsg, sendChatQueued]);
 
   const handleCancelChatJob = useCallback(async (jobId?: string) => {
     const id = jobId || inFlightChatMsg?.jobId;
@@ -1413,9 +1511,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      void sendMessage();
+      void sendMessage(undefined, { mode: modeForKey(sendMode, event) });
     }
-  }, [sendMessage, mention, mentionResults, mentionIndex, pickMention, editingFromId]);
+  }, [sendMessage, sendMode, mention, mentionResults, mentionIndex, pickMention, editingFromId]);
 
   // ---- Tạo lại câu trả lời / Sửa & gửi lại câu hỏi ----
   const regenerateFrom = useCallback((assistantId: string) => {
@@ -2034,7 +2132,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 </div>
                 <div className="project-meta">
                   <strong>{activeProject?.name || workspace?.name || t("Chưa mở dự án")}</strong>
-                  <span>{workspace ? (activeProject && activeProject.folders.length > 1 ? workspace.name + ' · ' + projectStats : t('{stats} · chỉ mục BM25', { stats: projectStats })) : t('Nhấp để chọn thư mục code')}</span>
+                  <span>{workspace ? (extraFolders.length ? t('{count} thư mục', { count: extraFolders.length + 1 }) + ' · ' + projectStats : activeProject && activeProject.folders.length > 1 ? workspace.name + ' · ' + projectStats : t('{stats} · chỉ mục BM25', { stats: projectStats })) : t('Nhấp để chọn thư mục code')}</span>
                 </div>
                 <ChevronDown size={14} />
               </button>
@@ -2277,6 +2375,12 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               <span>{search.trim() ? t("KẾT QUẢ TÌM KIẾM") : t("CÂY THƯ MỤC")}</span>
               <span className="explorer-header-right">
                 {search.trim() ? t('{count} khớp', { count: displayFiles.length }) : projectStats}
+                {workspace && activeProject && !search.trim() && (
+                  <button type="button" className="explorer-collapse-btn" onClick={() => void addProjectFolder()}
+                    title={t('Thêm thư mục để làm việc cùng lúc')} aria-label={t('Thêm thư mục để làm việc cùng lúc')}>
+                    <FolderPlus size={12} />
+                  </button>
+                )}
                 {workspace && !search.trim() && allDirs.length > 0 && (
                   <button
                     type="button"
@@ -2305,17 +2409,20 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               )}
               {listRows.map(row => {
                 const depth = row.path.split('/').length - 1;
+                const mounted = row.type === 'folder' && depth === 0 ? extraFolders.find(folder => folder.alias + ':' === row.path) : undefined;
                 return row.type === 'folder' ? (
                   <button
                     key={'dir:' + row.path}
-                    className="file-row folder-row"
+                    className={'file-row folder-row' + (mounted ? ' mounted-folder' : '')}
+                    title={mounted?.root}
                     style={{ paddingLeft: `${10 + depth * 14}px` }}
                     data-path={row.path}
                     onClick={toggleDir}
                   >
                     {expandedDirs.has(row.path) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    <Folder size={14} className="folder-ico" />
-                    <span className="file-label">{row.path.split('/').at(-1)}</span>
+                    {mounted ? <Folders size={14} className="folder-ico" /> : <Folder size={14} className="folder-ico" />}
+                    <span className="file-label">{mounted ? mounted.alias : row.path.split('/').at(-1)}</span>
+                    {mounted && <span className="file-size-hint">{t('mở kèm')}</span>}
                   </button>
                 ) : (
                   <div key={'file:' + row.path} className="file-item-group">
@@ -2696,6 +2803,17 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           {/* Unified Scientific Composer */}
           <div className="composer-area">
             <div className={`composer ${agentMode ? 'is-agent-mode' : ''} ${composerDrag ? 'is-dragging' : ''}`} {...composerDropProps}>
+              {!agentMode && activeSession && (
+                <QueueList
+                  items={chatQueue}
+                  disabled={busy || !connection.connected}
+                  note={!connection.connected ? t('Chờ extension kết nối.') : !inFlightChatMsg && !nextChatItem(chatQueue, messages, false) ? t('Đang tạm dừng.') : undefined}
+                  onRunNext={inFlightChatMsg ? undefined : () => void sendChatQueued(chatQueue[0])}
+                  onSendNow={inFlightChatMsg ? id => { const item = chatQueue.find(q => q.id === id); if (item) void sendChatQueued(item); } : undefined}
+                  onRemove={id => editChatQueue(activeSession.id, list => list.filter(q => q.id !== id))}
+                  onClear={() => editChatQueue(activeSession.id, () => [])}
+                />
+              )}
               <DropOverlay show={composerDrag} />
               {/* Top Strip inside Composer: Pinned File & Prepared Context */}
               {editingFromId && (
@@ -3060,16 +3178,24 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                       <span>{t("Hàng đợi")}</span>
                     </button>
                   )}
+                  {composerWorking && (
+                    <SendModeToggle
+                      mode={sendMode}
+                      nowHint={agentMode
+                        ? t('Ngắt câu trả lời đang chờ và gửi ngay. Thao tác đang chạy vẫn chạy nốt.')
+                        : t('Dừng câu trả lời hiện tại và gửi ngay.')}
+                    />
+                  )}
                   <button
                     type="button"
                     className={`send-button-pill ${agentMode ? 'agent' : ''}`}
                     onClick={() => void sendMessage()}
                     disabled={!workspace || !question.trim() || busy}
-                    aria-label={agentMode ? (activeAgentWorking ? t("Xếp vào hàng đợi Agent") : t("Giao việc cho Agent")) : t("Gửi câu hỏi")}
-                    title={agentMode ? (activeAgentWorking ? t("Xếp vào hàng đợi nối tiếp (Enter)") : t("Giao việc cho Agent (Enter)")) : t("Gửi câu hỏi (Enter)")}
+                    aria-label={composerWorking ? (sendMode === 'now' ? t('Gửi ngay') : t('Xếp hàng')) : agentMode ? t("Giao việc cho Agent") : t("Gửi câu hỏi")}
+                    title={composerWorking ? (sendMode === 'now' ? t('Gửi ngay (Enter)') : t('Xếp hàng (Enter)')) : agentMode ? t("Giao việc cho Agent (Enter)") : t("Gửi câu hỏi (Enter)")}
                   >
-                    {busy ? <LoaderCircle size={15} className="spin" /> : (agentMode && activeAgentWorking) ? <ListPlus size={15} /> : <ArrowUp size={15} />}
-                    <span>{agentMode ? (activeAgentWorking ? t("Xếp hàng") : t("Giao Agent")) : t("Gửi")}</span>
+                    {busy ? <LoaderCircle size={15} className="spin" /> : composerWorking && sendMode === 'queue' ? <ListPlus size={15} /> : <ArrowUp size={15} />}
+                    <span>{composerWorking && sendMode === 'queue' ? t("Xếp hàng") : agentMode && !composerWorking ? t("Giao Agent") : t("Gửi")}</span>
                   </button>
                 </div>
               </div>
@@ -3278,6 +3404,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               <AgentPanel
                 key={`tools-${workspace?.root}-${activeAgentId}`}
                 layout="tools"
+                folders={extraFolders}
                 dockRequest={projectDock}
                 sessionId={activeAgentId}
                 connected={connected}

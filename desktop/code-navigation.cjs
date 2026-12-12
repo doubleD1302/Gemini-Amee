@@ -64,16 +64,18 @@ function navigationTool(name, description) {
     },
     async run(ctx, args) {
       this.prepare(ctx, args);
+      const at = workspace.locate(ctx.root, args.path);
       const compiler = process.versions.electron && require('electron').app.isPackaged
         ? path.join(process.resourcesPath, 'compiler', 'typescript.js') : require.resolve('typescript');
       const result = await new Promise((resolve, reject) => {
-        const worker = new Worker(__filename, { workerData: { root: ctx.root, file: args.path.replaceAll('\\', '/'), line: Number(args.line), column: Number(args.column), mode: name, compiler }, resourceLimits: { maxOldGenerationSizeMb: 384 } });
+        // Tra cứu trong đúng thư mục chứa file (worker không biết các thư mục mở kèm).
+        const worker = new Worker(__filename, { workerData: { root: at.root, file: at.rel.replaceAll('\\', '/'), line: Number(args.line), column: Number(args.column), mode: name, compiler }, resourceLimits: { maxOldGenerationSizeMb: 384 } });
         const timer = setTimeout(() => { reject(new Error('Tra cứu vượt thời gian.')); void worker.terminate(); }, 25000);
         worker.once('message', resolve);
         worker.once('error', reject);
         worker.once('exit', code => { clearTimeout(timer); if (code) reject(new Error('Tra cứu đã dừng.')); });
       });
-      return { output: result };
+      return { output: at.prefix ? result.replace(/^(?=.+:\d+:\d+$)/gm, at.prefix) : result };
     }
   };
 }

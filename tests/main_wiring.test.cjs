@@ -340,6 +340,65 @@ test('project IPC organizes folders, searches both sources and isolates jobs whe
   } finally { chosenFolders = [project]; }
 });
 
+test('several folders open together over IPC: files, terminal and Git reach them, sessions survive the toggle, chat resends its context', async () => {
+  await invoke('studio:choose-folder');
+  const { workspace: main, projects } = await invoke('studio:init');
+  const id = projects.active.projectId;
+  const dir = path.join(userData, 'cung-luc');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'b.ts'), 'export const both = 1;\n');
+  const added = fs.realpathSync(dir);
+  const updates = () => sent.filter(s => s.ch === 'studio:workspace').map(s => s.payload);
+  const answer = async job => http('/v1/result', 'POST', { id: job.id, status: 'final', text: 'ok', conversationUrl: 'https://gemini.google.com/app/multi' });
+  try {
+    await invoke('studio:send', 'Trước khi thêm', '', false);
+    await answer((await http('/v1/next')).job);
+    const agentId = (await invoke('agent:state')).id;
+    chosenFolders = [added];
+    const list = await invoke('projects:add-folders', id);
+    assert.deepEqual(list.projects.find(p => p.id === id).together, [main.root, added]);
+    const ws = updates().at(-1);
+    assert.equal(ws.root, main.root, 'thư mục chính không đổi');
+    assert.deepEqual(ws.folders.map(f => [f.alias, f.root]), [['cung-luc', added]]);
+    assert.ok(ws.files.some(f => f.path === 'cung-luc:/b.ts'));
+    assert.equal((await invoke('agent:state')).id, agentId, 'phiên Agent không bị đặt lại');
+    assert.equal(JSON.stringify(await http('/v1/workspace')).includes('"folders"'), false, 'đường dẫn thư mục không gửi sang extension');
+
+    assert.match((await invoke('studio:read-file', 'cung-luc:/b.ts')).content, /both/);
+    const saved = await invoke('studio:write-file', 'cung-luc:/b.ts', 'export const both = 2;\n');
+    assert.equal(fs.readFileSync(path.join(added, 'b.ts'), 'utf8'), 'export const both = 2;\n');
+    await invoke('agent:undo', saved.checkpoint, false);
+    assert.equal(fs.readFileSync(path.join(added, 'b.ts'), 'utf8'), 'export const both = 1;\n');
+    assert.equal((await invoke('git:status', 'cung-luc')).repo, false);
+    await assert.rejects(async () => invoke('term:start', 'node -v', 'x', 'khong-co'), /Không có thư mục/);
+    const proc = await invoke('term:start', 'node -p "process.cwd()"', 'cwd', 'cung-luc');
+    let log;
+    for (let i = 0; i < 100; i++) { log = await invoke('term:read', proc.id); if (log.text.includes('cung-luc')) break; await sleep(30); }
+    assert.ok(log.text.includes(added), log.text);
+
+    // Danh sách thư mục đổi ⇒ câu nối tiếp gửi lại toàn bộ ngữ cảnh; không đổi ⇒ vẫn nối tiếp như thường.
+    await invoke('studio:send', 'Hỏi tiếp', '', true);
+    let { job } = await http('/v1/next');
+    assert.equal(job.newChat, true);
+    assert.match(job.prompt, /cung-luc:\/b\.ts/);
+    await answer(job);
+    await invoke('studio:send', 'Hỏi tiếp nữa', '', true);
+    ({ job } = await http('/v1/next'));
+    assert.equal(job.newChat, false);
+    await answer(job);
+
+    const count = updates().length;
+    await invoke('projects:together', id, added, false);
+    assert.equal(updates().length, count + 1);
+    assert.deepEqual(updates().at(-1).folders, []);
+    await assert.rejects(async () => invoke('studio:read-file', 'cung-luc:/b.ts'));
+    await assert.rejects(async () => invoke('projects:together', id, path.join(userData, 'la'), true), /chưa được thêm/);
+  } finally {
+    chosenFolders = [project];
+    await invoke('projects:remove-folder', id, added);
+  }
+});
+
 test('a late reply in an earlier chat cannot change the active conversation for a new chat', async () => {
   await invoke('studio:choose-folder');
   const first = await invoke('studio:send', 'Earlier', '', false, { sessionId: 'earlier' });

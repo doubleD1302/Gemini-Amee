@@ -113,6 +113,9 @@
   border-radius: 7px;
   padding: 6px 8px;
 }
+.project-together { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.project-together:disabled { cursor: default; opacity: .55; }
+.file-row.mounted-folder { margin-top: 6px; font-weight: 600; }
 .project-muted { margin: 4px 0; color: var(--text-muted); font-size: 12px; }
 .project-error { margin: 3px 0; color: #f2aaa5; overflow-wrap: anywhere; }
 .project-manager {

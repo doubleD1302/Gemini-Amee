@@ -344,10 +344,16 @@ function ProjectDetails({ project, library, sessions, history, onOpenWork, activ
       {tab === 'folders' && (
         <>
           <button type="button" className="project-button" disabled={busy} onClick={() => void update(() => api.addFolders(project.id))}><FolderPlus size={15} /> {t('Thêm thư mục')}</button>
+          {project.folders.length > 1 && api.setTogether && <p className="project-muted">{t('Bật các thư mục cần dùng cùng lúc. Chat, Agent và CLI đọc và sửa được file trong mọi thư mục đang bật.')}</p>}
           {project.folders.map((root, i) => {
             const selected = active && sameProjectFolder(library.active?.root, root);
+            const isMain = sameProjectFolder(active ? library.active?.root : project.folders[0], root);
+            const together = isMain || !!project.together?.some(folder => sameProjectFolder(folder, root));
             return (
               <div className="project-detail-row" key={root}>
+                {project.folders.length > 1 && api.setTogether && <input type="checkbox" className="project-together" checked={together} disabled={busy || isMain}
+                  title={t(isMain ? 'Thư mục đang mở luôn được dùng' : 'Làm việc cùng lúc')} aria-label={t('Làm việc cùng lúc') + ' · ' + folderName(root)}
+                  onChange={() => void update(() => api.setTogether!(project.id, root, !together))} />}
                 <button type="button" className="project-pick" title={root} disabled={busy} aria-current={selected ? 'true' : undefined} onClick={() => void act(() => onOpen(project.id, root))}>
                   <Folder size={15} /><span>{folderName(root)}</span>
                   {i === 0 && <small>{t('Thư mục chính')}</small>}

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, GitBranch, GitCommitHorizontal, RefreshCw } from 'lucide-react';
-import type { GitFile, GitStatus } from '../types';
+import type { GitFile, GitStatus, WorkspaceFolder } from '../types';
+import { t } from '../i18n';
 import './AgentPanel.css';
 
 function errText(err: unknown): string {
@@ -8,12 +9,26 @@ function errText(err: unknown): string {
   return raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, '');
 }
 
+/** Chọn thư mục đang mở cho thao tác Git/Terminal; ẩn khi chỉ có một thư mục. */
+export function FolderSelect({ folders, value, disabled, onChange }: { folders?: WorkspaceFolder[]; value: string; disabled?: boolean; onChange: (alias: string) => void }) {
+  if (!folders?.length) return null;
+  return (
+    <select className="agent-folder-select" aria-label={t('Thư mục')} value={value} disabled={disabled} onChange={e => onChange(e.target.value)}>
+      <option value="">{t('Thư mục chính')}</option>
+      {folders.map(f => <option key={f.alias} value={f.alias}>{f.alias}</option>)}
+    </select>
+  );
+}
+
 /**
  * Git (Giai đoạn 3, mục 4): xem trạng thái + diff, tạo commit CÓ CHỦ ĐÍCH.
  * Không có push/pull/reset. Mỗi commit chỉ gồm các file bạn tick, và còn một hộp thoại xác nhận của hệ thống trước khi chạy.
  * Mọi văn bản (tên file, diff, thông điệp) hiển thị dạng text thuần.
  */
-export function GitPanel({ onToast, defaultOpen = false }: { onToast: (message: string) => void; defaultOpen?: boolean }) {
+export function GitPanel({ onToast, folders, defaultOpen = false }: { onToast: (message: string) => void; folders?: WorkspaceFolder[]; defaultOpen?: boolean }) {
+  const [chosen, setChosen] = useState('');
+  // Thư mục vừa bị tắt ⇒ quay về thư mục chính.
+  const folder = folders?.some(f => f.alias === chosen) ? chosen : '';
   const [open, setOpen] = useState(defaultOpen);
   const [st, setSt] = useState<GitStatus | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -23,19 +38,22 @@ export function GitPanel({ onToast, defaultOpen = false }: { onToast: (message: 
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const folderRef = useRef(folder);
+  folderRef.current = folder;
   const load = useCallback(() => {
     setBusy(true);
-    window.studio.git.status()
-      .then(s => { setSt(s); setErr(''); setPicked(prev => new Set([...prev].filter(p => s.files.some(f => f.path === p && !f.blocked && !f.conflict)))); })
-      .catch(e => setErr(errText(e)))
+    window.studio.git.status(folder || undefined)
+      .then(s => { if (folderRef.current !== folder) return; setSt(s); setErr(''); setPicked(prev => new Set([...prev].filter(p => s.files.some(f => f.path === p && !f.blocked && !f.conflict)))); })
+      .catch(e => { if (folderRef.current === folder) { setSt(null); setErr(errText(e)); } })
       .finally(() => setBusy(false));
-  }, []);
+  }, [folder]);
+  useEffect(() => { setSt(null); setPicked(new Set()); setDiff(null); setErr(''); }, [folder]);
   useEffect(() => { if (open) load(); }, [open, load]);
 
   const selectable = useMemo(() => (st ? st.files.filter(f => !f.blocked && !f.conflict) : []), [st]);
   const toggle = (f: GitFile) => setPicked(prev => { const n = new Set(prev); if (n.has(f.path)) n.delete(f.path); else n.add(f.path); return n; });
   const showDiff = (f: GitFile) => {
-    window.studio.git.diff(f.path, f.staged && !f.unstaged)
+    window.studio.git.diff(f.path, f.staged && !f.unstaged, folder || undefined)
       .then(d => setDiff({ path: f.path, text: d.diff || '(không có nội dung diff)' }))
       .catch(e => setErr(errText(e)));
   };
@@ -43,7 +61,7 @@ export function GitPanel({ onToast, defaultOpen = false }: { onToast: (message: 
     setBusy(true);
     setErr('');
     try {
-      const r = await window.studio.git.commit({ message, paths: [...picked], hooks });
+      const r = await window.studio.git.commit({ message, paths: [...picked], hooks, folder: folder || undefined });
       onToast(`Đã commit ${r.hash}: ${r.summary}`);
       setMessage('');
       setPicked(new Set());
@@ -62,6 +80,7 @@ export function GitPanel({ onToast, defaultOpen = false }: { onToast: (message: 
       {open && (
         <div className="agent-rules-body">
           <div className="agent-row">
+            <FolderSelect folders={folders} value={folder} disabled={busy} onChange={setChosen} />
             <button className="agent-btn small" disabled={busy} onClick={load}><RefreshCw size={12} /> Làm mới</button>
           </div>
           {st && !st.repo && <div className="agent-cp-empty">{st.reason || 'Không phải kho git.'}</div>}

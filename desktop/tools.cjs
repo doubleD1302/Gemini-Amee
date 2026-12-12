@@ -36,6 +36,12 @@ function needPath(args) {
   if (!p) throw new Error('Thiếu tham số "path".');
   return p;
 }
+/** Thư mục chạy lệnh: tham số `folder` chọn một thư mục mở kèm, bỏ trống = thư mục chính. */
+function commandFolder(ctx, args) {
+  const at = workspace.folderRoot(ctx.root, args.folder);
+  workspace.assertWritable(at.mount);
+  return { cwd: at.root, name: at.mount ? at.mount.alias : path.basename(ctx.root), label: at.mount ? ` [${at.mount.alias}]` : '' };
+}
 function eolOf(text) { return text.includes('\r\n') ? '\r\n' : '\n'; }
 function toLF(text) { return text.replace(/\r\n/g, '\n'); }
 function fromLF(text, eol) { return eol === '\r\n' ? text.replace(/\n/g, '\r\n') : text; }
@@ -118,7 +124,7 @@ const list_dir = {
       if (visited++ < offset) continue;
       if (lines.length === 300) break;
       const rel = base === '.' ? entry.path : path.posix.relative(base,entry.path) || path.posix.basename(entry.path);
-      const size = entry.directory ? null : (await fs.promises.stat(path.join(ctx.root,entry.path))).size;
+      const size = entry.directory ? null : (await fs.promises.stat(workspace.absolutePath(ctx.root,entry.path))).size;
       const item = entry.directory ? rel + '/' : `${rel}  (${size} B)`;
       if (lines.length && characters + item.length + base.length + 100 > (ctx.resultBudget || 24000)) break;
       lines.push(item);
@@ -461,21 +467,23 @@ function killTree(child) {
 const run_command = {
   name: 'run_command', kind: 'exec', autoExec: true,
   description: 'Chạy một lệnh shell trong thư mục gốc dự án (ví dụ chạy test, build, cài gói). Giới hạn thời gian mặc định 60 giây; với server/tiến trình lâu dài dùng process_start.',
-  usage: 'tool: run_command\ncommand: npm test\ntimeout_sec: 60     (tuỳ chọn, tối đa 300)',
+  usage: 'tool: run_command\ncommand: npm test\ntimeout_sec: 60     (tuỳ chọn, tối đa 300)\nfolder: api         (tuỳ chọn, chỉ khi có thư mục mở kèm)',
   prepare(ctx, args) {
     const command = String(args.command || args.body || '').trim();
     if (!command) throw new Error('Thiếu tham số "command".');
     if (command.length > 1000) throw new Error('Lệnh quá dài.');
-    return { label: command.slice(0, 200), summary: `Chạy lệnh trong ${path.basename(ctx.root)}` };
+    const at = commandFolder(ctx, args);
+    return { label: command.slice(0, 200) + at.label, summary: `Chạy lệnh trong ${at.name}` };
   },
-  run(ctx, args) {
+  async run(ctx, args) {
+    const { cwd } = commandFolder(ctx, args);
     const command = String(args.command || args.body || '').trim();
     const timeoutMs = int(args.timeout_sec, 60, 1, 300) * 1000;
     const outputLimit = Math.min(CMD_MAX_OUTPUT, (ctx.resultBudget || Infinity) - 250);
     return new Promise(resolve => {
       let out = '', tail = '', truncated = false, timedOut = false, settled = false;
       let log = null, logWarning = '';
-      const child = spawn(command, { cwd: ctx.root, shell: true, windowsHide: true, detached: process.platform !== 'win32', env: process.env });
+      const child = spawn(command, { cwd, shell: true, windowsHide: true, detached: process.platform !== 'win32', env: process.env });
       const add = text => {
         if (!truncated && out.length + text.length <= outputLimit) { out += text; return; }
         if (ctx.terminal && !logWarning) {
@@ -562,19 +570,20 @@ function fmtProc(p) {
 const process_start = {
   name: 'process_start', kind: 'exec', autoExec: true,
   description: 'Khởi động một tiến trình CHẠY LÂU ở nền (dev server, watcher, REPL...) trong thư mục gốc dự án; trả về id và đầu ra ban đầu. Dùng process_logs để xem log, process_send để gõ input, process_stop để dừng. Với lệnh chạy xong nhanh hãy dùng run_command.',
-  usage: 'tool: process_start\ncommand: npm run dev\nname: dev server        (tuỳ chọn)\nwait_sec: 3             (tuỳ chọn, 0-30: chờ đầu ra ban đầu)',
+  usage: 'tool: process_start\ncommand: npm run dev\nname: dev server        (tuỳ chọn)\nfolder: api             (tuỳ chọn, chỉ khi có thư mục mở kèm)\nwait_sec: 3             (tuỳ chọn, 0-30: chờ đầu ra ban đầu)',
   prepare(ctx, args) {
     const command = String(args.command || args.body || '').trim();
     if (!command) throw new Error('Thiếu tham số "command".');
     if (command.length > 1000) throw new Error('Lệnh quá dài.');
     const t = needTerminal(ctx);
     if (t.list().filter(p => p.status === 'running').length >= 4) throw new Error('Đang có 4 tiến trình chạy; hãy process_stop bớt một tiến trình trước.');
-    return { label: command.slice(0, 200), summary: `Tiến trình nền trong ${path.basename(ctx.root)} (chạy tới khi bạn/agent dừng hoặc đóng ứng dụng)` };
+    const at = commandFolder(ctx, args);
+    return { label: command.slice(0, 200) + at.label, summary: `Tiến trình nền trong ${at.name} (chạy tới khi bạn/agent dừng hoặc đóng ứng dụng)` };
   },
   async run(ctx, args) {
     const t = needTerminal(ctx);
     const command = String(args.command || args.body || '').trim();
-    const info = t.start(ctx.root, command, { name: args.name, source: 'agent' });
+    const info = t.start(commandFolder(ctx, args).cwd, command, { name: args.name, source: 'agent' });
     await t.waitForOutput(info.id, int(args.wait_sec, 3, 0, 30) * 1000);
     const r = t.read(info.id, { tail: 4000 });
     const running = r.status === 'running';
@@ -706,44 +715,77 @@ const preview_logs = {
 function commitPaths(args) {
   return String(args.body || '').split('\n').map(s => s.trim()).filter(Boolean);
 }
+/**
+ * Kho git mà thao tác nhắm tới: theo `folder`, hoặc theo tiền tố `tên:/` của các đường dẫn.
+ * Mỗi thao tác chỉ thuộc một thư mục (mỗi thư mục có thể là một kho git riêng).
+ */
+function gitTarget(ctx, args, paths = []) {
+  let at = String(args.folder || '').trim() ? workspace.folderRoot(ctx.root, args.folder) : null;
+  const rels = paths.map(raw => {
+    const p = workspace.locate(ctx.root, normPath(raw));
+    if (!p.mount && at?.mount) return p.rel;             // đã nêu folder: đường dẫn tính từ thư mục đó
+    if (at && at.prefix !== p.prefix) throw new Error('Các file thuộc nhiều thư mục khác nhau. Hãy tách mỗi thư mục thành một thao tác git riêng.');
+    at = at || p;
+    return p.rel;
+  });
+  return { root: at ? at.root : ctx.root, prefix: at ? at.prefix : '', mount: at ? at.mount : null, rels };
+}
 const git_status = {
   name: 'git_status', kind: 'read',
   description: 'Xem trạng thái git của dự án (nhánh, file đã đổi/mới/xoá). Chỉ đọc.',
-  usage: 'tool: git_status',
-  prepare() { return { label: 'git status' }; },
-  async run(ctx) {
-    const st = await git.status(ctx.root);
+  usage: 'tool: git_status\nfolder: api     (tuỳ chọn; bỏ trống = mọi thư mục đang mở)',
+  prepare(ctx, args) { return { label: `git status${args && args.folder ? ` [${args.folder}]` : ''}` }; },
+  async run(ctx, args = {}) {
+    if (args.folder) return this.one(gitTarget(ctx, args));
+    const extras = workspace.extraFolders(ctx.root);
+    const main = await this.one({ root: ctx.root, prefix: '' });
+    if (!extras.length) return main;
+    const parts = [`## Thư mục chính\n${main.output}`];
+    for (const m of extras) {
+      let text;
+      try { text = (await this.one(gitTarget(ctx, { folder: m.alias }))).output; } catch (err) { text = err.message; }
+      parts.push(`## ${m.alias}:/\n${text}`);
+    }
+    return { output: parts.join('\n\n') };
+  },
+  async one({ root, prefix }) {
+    const st = await git.status(root);
     if (!st.repo) return { output: st.reason };
     const head = `Nhánh: ${st.branch}${st.ahead ? ` · trước ${st.ahead}` : ''}${st.behind ? ` · sau ${st.behind}` : ''}${st.noCommits ? ' · chưa có commit nào' : ''}`;
     if (!st.files.length) return { output: `${head}\nKhông có thay đổi (working tree sạch).` };
-    const lines = st.files.map(f => `- [${f.label}${f.staged ? ', đã staged' : ''}${f.unstaged ? ', chưa staged' : ''}${f.blocked ? ', BỊ CHẶN' : ''}] ${f.path}${f.origPath ? ` (từ ${f.origPath})` : ''}`);
+    const lines = st.files.map(f => `- [${f.label}${f.staged ? ', đã staged' : ''}${f.unstaged ? ', chưa staged' : ''}${f.blocked ? ', BỊ CHẶN' : ''}] ${prefix}${f.path}${f.origPath ? ` (từ ${prefix}${f.origPath})` : ''}`);
     return { output: `${head}\n${lines.join('\n')}${st.truncated ? '\n… (danh sách bị cắt)' : ''}` };
   }
 };
 const git_diff = {
   name: 'git_diff', kind: 'read',
   description: 'Xem diff git của một file (hoặc toàn bộ nếu bỏ path). staged: true để xem phần đã staged. Chỉ đọc.',
-  usage: 'tool: git_diff\npath: src/a.ts      (tuỳ chọn)\nstaged: false       (tuỳ chọn)',
+  usage: 'tool: git_diff\npath: src/a.ts      (tuỳ chọn)\nstaged: false       (tuỳ chọn)\nfolder: api         (tuỳ chọn, xem diff của một thư mục mở kèm)',
   prepare(ctx, args) { return { label: `git diff ${normPath(args.path) || ''}`.trim() }; },
   async run(ctx, args) {
-    const d = await git.diff(ctx.root, { path: normPath(args.path), staged: bool(args.staged) });
+    const at = gitTarget(ctx, args, normPath(args.path) ? [args.path] : []);
+    const d = await git.diff(at.root, { path: at.rels[0] || '', staged: bool(args.staged) });
     return { output: d.diff.trim() ? d.diff : 'Không có thay đổi để hiển thị.' };
   }
 };
 const git_commit = {
   name: 'git_commit', kind: 'exec',
-  description: 'Đề xuất tạo MỘT commit git gồm đúng các file liệt kê (mỗi dòng sau "---" là một đường dẫn có trong git status). LUÔN cần người dùng duyệt. Không push. Chỉ dùng khi người dùng yêu cầu commit; thông điệp một dòng.',
+  description: 'Đề xuất tạo MỘT commit git gồm đúng các file liệt kê (mỗi dòng sau "---" là một đường dẫn có trong git status). LUÔN cần người dùng duyệt. Không push. Mỗi commit chỉ gồm file của một thư mục. Chỉ dùng khi người dùng yêu cầu commit; thông điệp một dòng.',
   usage: 'tool: git_commit\nmessage: Sửa lỗi đăng nhập khi mật khẩu rỗng\n---\nsrc/auth.ts\ntests/auth.test.ts',
   async prepare(ctx, args) {
-    const plan = await git.planCommit(ctx.root, { message: args.message, paths: commitPaths(args) });
-    const names = plan.files.map(f => `${f.path} (${f.label})`);
+    const at = gitTarget(ctx, args, commitPaths(args));
+    workspace.assertWritable(at.mount);
+    const plan = await git.planCommit(at.root, { message: args.message, paths: at.rels });
+    const names = plan.files.map(f => `${at.prefix}${f.path} (${f.label})`);
     return {
       label: `git commit: ${plan.message.split('\n')[0].slice(0, 100)}`,
       summary: `${plan.files.length} file → nhánh ${plan.branch}: ${names.slice(0, 8).join(', ')}${names.length > 8 ? `, … +${names.length - 8}` : ''}. Git hook của repo tắt; không push.`
     };
   },
   async run(ctx, args) {
-    const r = await git.commit(ctx.root, { message: args.message, paths: commitPaths(args), hooks: false });
+    const at = gitTarget(ctx, args, commitPaths(args));
+    workspace.assertWritable(at.mount);
+    const r = await git.commit(at.root, { message: args.message, paths: at.rels, hooks: false });
     return { output: `OK: đã commit ${r.hash} — ${r.summary} (${r.files} đường dẫn)`, exitCode: 0, ok: true };
   }
 };

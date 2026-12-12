@@ -119,6 +119,7 @@
 .cli-speed.on:hover { color: var(--accent-strong); }
 .cli-speed:has(input:focus-visible) { box-shadow: var(--ring); }
 .cli-grow { flex: 1; }
+.cli-send-group { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .cli-send, .cli-stop { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; border: 0; cursor: pointer; font-size: 12.5px; }
 .cli-send { width: 32px; margin-left: 6px; border-radius: 50%; background: var(--cta-bg); color: var(--cta-ink); transition: background-color .2s var(--ease), color .2s var(--ease), transform .2s var(--ease); }
 .cli-send:hover:not(:disabled) { background: var(--cta-bg-hover); transform: scale(1.05); }

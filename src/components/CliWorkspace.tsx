@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
-import { ArrowUp, ChevronRight, ChevronsDownUp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, RefreshCw, Square, Users, X, Zap } from 'lucide-react';
+import { ArrowUp, ChevronRight, ChevronsDownUp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, RefreshCw, Square, Users, Zap } from 'lucide-react';
 import type { CliItem, CliKind, CliModels, CliProfile, CliSessionState } from '../types';
 import { QuotaBars } from './CliQuota';
 import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
@@ -10,6 +10,8 @@ import { t, getUiLanguage } from '../i18n';
 import { groupLabel, groupTranscript, shortCommand, summarizeGroup } from '../utils/cliTranscript';
 import { AttachButton, AttachmentStrip, DropOverlay } from './ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from '../utils/attachments';
+import { QueueList, SendModeToggle } from './SendQueue';
+import { modeForKey, useSendMode, type SendMode } from '../utils/sendMode';
 import { AgentBackendPicker } from './AgentBackendPicker';
 import { pickProfileForKind } from '../utils/agentBackend';
 import { isBlankSession, rememberSessionProfile, sessionProfileId } from '../utils/cliSessions';
@@ -254,7 +256,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
     const list = filesFromClipboard(e);
     if (list.length) { e.preventDefault(); void addFiles(list); }
   };
-  const canDrop = workspaceOpen && !running;
+  const sendMode = useSendMode();
+  const canDrop = workspaceOpen;
   const dropProps = {
     onDragEnter: (e: DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && canDrop) { e.preventDefault(); setDrag(true); } },
     onDragOver: (e: DragEvent<HTMLDivElement>) => { if (dragHasFiles(e) && canDrop) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
@@ -262,27 +265,29 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
     onDrop: (e: DragEvent<HTMLDivElement>) => { if (!dragHasFiles(e)) return; e.preventDefault(); setDrag(false); if (canDrop) void addFiles(Array.from(e.dataTransfer.files || [])); }
   };
 
-  const send = useCallback(async (newThread = false) => {
+  const send = useCallback(async (mode: SendMode) => {
     const prompt = text.trim();
     const att = filesRef.current;
     if ((!prompt && !att.length) || !profileId) return;
-    if (running) {
+    const direct = running && mode === 'now' && !!window.studio.cli.sendNow;
+    if (running && !direct) {
       if (!prompt || att.length || !window.studio.cli.queue) {
-        if (att.length) onToast('Tệp đính kèm chỉ gửi được khi phiên CLI đang rảnh.');
+        if (att.length) onToast(t('Hàng đợi chỉ nhận chữ. Chọn Gửi ngay để gửi kèm tệp.'));
         return;
       }
       setSending(true);
       try {
         await window.studio.cli.queue(sessionId, prompt, { profileId, model: modelId, effort, speed });
         setText('');
-        onToast('Đã thêm vào hàng đợi CLI — sẽ tự chạy khi chặng hiện tại hoàn tất.');
+        onToast(t('Đã xếp vào hàng đợi, tự chạy khi việc hiện tại xong.'));
       } catch (err) { onToast(errText(err)); }
       finally { setSending(false); }
       return;
     }
     setSending(true);
     try {
-      await window.studio.cli.send(sessionId, prompt, { profileId, model: modelId, effort, speed, newThread, attachments: att.length ? toPayload(att) : undefined });
+      const { cli } = window.studio;
+      await (direct ? cli.sendNow! : cli.send)(sessionId, prompt, { profileId, model: modelId, effort, speed, attachments: att.length ? toPayload(att) : undefined });
       setText('');
       if (att.length) setFiles(prev => { revokeAll(prev); return []; });
     } catch (err) { onToast(errText(err)); }
@@ -302,7 +307,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   }, [text, profileId, sessionId, modelId, effort, speed, onToast]);
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(modeForKey(sendMode, e)); }
   };
 
   const closePanel = useCallback(() => setPanelOpen(false), []);
@@ -357,26 +362,13 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
 
       <div className={`cli-composer ${drag ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} {...dropProps}>
         <DropOverlay show={drag} />
-        {(state?.queue?.length || 0) > 0 && (
-          <div className="cli-queue-strip" style={{ padding: '6px 10px', borderBottom: '1px solid rgba(255,255,255,0.08)', fontSize: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-              <strong>Hàng đợi nối tiếp ({state!.queue!.length})</strong>
-              {!running && window.studio.cli.runNext && <button type="button" className="cli-text-btn" onClick={() => void window.studio.cli.runNext!(sessionId).catch(err => onToast(errText(err)))}>{t("Chạy chặng kế tiếp")}</button>}
-              {window.studio.cli.clearQueue && (
-                <button type="button" className="cli-text-btn subtle" onClick={() => { void window.studio.cli.clearQueue!(sessionId); }}>Xoá hết</button>
-              )}
-            </div>
-            {state!.queue!.map((qi, idx) => (
-              <div key={qi.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 0' }}>
-                <span style={{ opacity: 0.65 }}>#{idx + 1}</span>
-                <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={qi.text}>{qi.text}</span>
-                {window.studio.cli.unqueue && (
-                  <button type="button" className="cli-icon" onClick={() => { void window.studio.cli.unqueue!(sessionId, qi.id); }} aria-label="Bỏ khỏi hàng đợi"><X size={11} /></button>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        <QueueList
+          items={state?.queue || []}
+          onRunNext={!running && window.studio.cli.runNext ? () => void window.studio.cli.runNext!(sessionId).catch(err => onToast(errText(err))) : undefined}
+          onSendNow={running && window.studio.cli.sendQueuedNow ? id => void window.studio.cli.sendQueuedNow!(sessionId, id).catch(err => onToast(errText(err))) : undefined}
+          onRemove={window.studio.cli.unqueue && (id => void window.studio.cli.unqueue!(sessionId, id))}
+          onClear={window.studio.cli.clearQueue && (() => void window.studio.cli.clearQueue!(sessionId))}
+        />
         <AttachmentStrip files={files} onRemove={removeFile} />
         <textarea
           ref={taRef}
@@ -385,7 +377,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
           onKeyDown={onKey}
           onPaste={onPaste}
           rows={3}
-          placeholder={running ? 'CLI đang chạy — gõ yêu cầu kế tiếp để xếp vào hàng đợi (Enter)…' : profile ? `Giao việc cho ${KIND_NAME[profile.kind]} (${profile.name})…` : 'Chọn profile CLI…'}
+          placeholder={running ? (sendMode === 'now' ? t('CLI đang chạy. Enter để dừng lượt này và gửi ngay…') : t('CLI đang chạy. Enter để xếp vào hàng đợi…')) : profile ? `Giao việc cho ${KIND_NAME[profile.kind]} (${profile.name})…` : 'Chọn profile CLI…'}
           aria-label="Yêu cầu cho CLI"
           disabled={!workspaceOpen}
         />
@@ -434,7 +426,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
           )}
           <button type="button" className="cli-icon" onClick={() => profileId && loadModels(profileId, true)} title="Tải lại danh sách model"><RefreshCw size={12} /></button>
           <AttachButton
-            disabled={!workspaceOpen || running}
+            disabled={!workspaceOpen}
             count={files.length}
             onPick={list => void addFiles(list)}
             title={profile?.kind === 'agy' ? 'Đính kèm ảnh hoặc tệp văn bản (Antigravity đọc từ thư mục tạm ngoài dự án)' : profile?.kind === 'opencode' ? t('Đính kèm ảnh (gửi bằng -f) hoặc tệp văn bản (nhúng vào yêu cầu)') : 'Đính kèm ảnh (gửi bằng -i) hoặc tệp văn bản (nhúng vào yêu cầu)'}
@@ -445,12 +437,15 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
               <ListPlus size={13} /> Hàng đợi
             </button>
           )}
-          {running && (
-            <button type="button" className="cli-stop" onClick={() => { void window.studio.cli.cancel(sessionId); }}><Square size={11} /> Dừng</button>
-          )}
-          <button type="button" className="cli-send" disabled={(!text.trim() && (running || !files.length)) || !profileId || !workspaceOpen || sending} onClick={() => void send()} title={running ? 'Xếp vào hàng đợi (Enter)' : 'Gửi (Enter)'}>
-            {sending ? <LoaderCircle size={14} className="spin" /> : running ? <ListPlus size={14} /> : <ArrowUp size={14} />}
-          </button>
+          <div className="cli-send-group">
+            {running && (
+              <button type="button" className="cli-stop" onClick={() => { void window.studio.cli.cancel(sessionId); }}><Square size={11} /> Dừng</button>
+            )}
+            {running && <SendModeToggle mode={sendMode} nowHint={t('Dừng lượt đang chạy rồi gửi ngay trong cùng hội thoại.')} />}
+            <button type="button" className="cli-send" aria-label={running && sendMode === 'queue' ? t('Xếp hàng') : t('Gửi')} disabled={(!text.trim() && !files.length) || !profileId || !workspaceOpen || sending} onClick={() => void send(sendMode)} title={running ? (sendMode === 'now' ? t('Gửi ngay (Enter)') : t('Xếp hàng (Enter)')) : t('Gửi (Enter)')}>
+              {sending ? <LoaderCircle size={14} className="spin" /> : running && sendMode === 'queue' ? <ListPlus size={14} /> : <ArrowUp size={14} />}
+            </button>
+          </div>
         </div>
       </div>
       {panelOpen && !guideKind && (

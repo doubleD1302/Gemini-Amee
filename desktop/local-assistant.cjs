@@ -373,7 +373,7 @@ class LocalAssistant {
   _profile(root) {
     const hit = this.cache.get(root);
     if (hit && Date.now() - hit.at < 60 * 1000) return hit.profile;
-    const profile = profileProject(root, this.workspace.scanProject(root));
+    const profile = profileProject(root, this.workspace.scanFolder(root));
     this.cache.set(root, { at: Date.now(), profile });
     if (this.cache.size > 8) this.cache.delete(this.cache.keys().next().value);
     return profile;

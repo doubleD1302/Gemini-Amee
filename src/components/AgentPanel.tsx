@@ -7,7 +7,7 @@ import {
   FilePen, FileSearch, History, GitBranch, Globe, ListChecks, LoaderCircle, MessageSquareWarning,
   Paperclip, ScrollText, Play, RotateCcw, ShieldAlert, ShieldCheck, Square, TerminalSquare, Undo2, X
 } from 'lucide-react';
-import type { AgentAttachment, AgentPending, AgentPlan, AgentPlanStatus, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession, WorktreeDiffResult } from '../types';
+import type { AgentAttachment, AgentPending, AgentPlan, AgentPlanStatus, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession, WorktreeDiffResult, WorkspaceFolder } from '../types';
 import { LiveAgentProse, ProgressiveMarkdown } from './ProgressiveText';
 import { t } from '../i18n';
 import { RulesPanel } from './RulesPanel';
@@ -16,6 +16,7 @@ import { TerminalPanel } from './TerminalPanel';
 import { PreviewPanel } from './PreviewPanel';
 import { ContextUsagePanel, contextRows } from './ContextUsage';
 import { AgentActivity } from './AgentActivity';
+import { QueueList } from './SendQueue';
 import { describeActivity, summarizeLiveStream } from '../utils/agentActivity';
 import './AgentPanel.css';
 
@@ -409,7 +410,9 @@ function PinnedRequirements({ value, busy, onSave }: { value: string; busy: bool
   );
 }
 
-export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, onReviewCheckpoints, onDelegateToCli, layout = 'full', hidePlan = false, dockRequest }: {
+export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToast, onFilesChanged, onOpenFileInStudio, onReviewCheckpoints, onDelegateToCli, layout = 'full', hidePlan = false, dockRequest, folders }: {
+  /** Thư mục mở kèm, để chọn kho git / nơi chạy lệnh trong dock. */
+  folders?: WorkspaceFolder[];
   layout?: 'full' | 'transcript' | 'tools';
   /** Ẩn checklist kế hoạch (transcript) khi tab Agent bên phải đang hiện nó. */
   hidePlan?: boolean;
@@ -867,21 +870,13 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
             )}
           </div>
         )}
-        {(state.queue?.length || 0) > 0 && (
-          <div className="agent-step" style={{ marginTop: 8 }}>
-            <div className="agent-row" style={{ justifyContent: 'space-between' }}>
-              <strong>Hàng đợi nhiệm vụ nối tiếp ({state.queue!.length})</strong>
-              {api.clearQueue && <button type="button" className="agent-btn small ghost" disabled={busy} onClick={() => run(() => api.clearQueue!())}>Xoá hết</button>}
-            </div>
-            {state.queue!.map((q, qi) => (
-              <div key={q.id} className="agent-row" style={{ marginTop: 4, fontSize: 12 }}>
-                <span style={{ opacity: 0.7 }}>#{qi + 1}</span>
-                <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={q.text}>{q.text}</span>
-                {api.unqueue && <button type="button" className="agent-btn small ghost" disabled={busy} onClick={() => run(() => api.unqueue!(q.id))} aria-label="Bỏ khỏi hàng đợi"><X size={11} /></button>}
-              </div>
-            ))}
-          </div>
-        )}
+        <QueueList
+          items={state.queue || []}
+          disabled={busy}
+          onSendNow={api.sendQueuedNow && !state.question ? id => void run(() => api.sendQueuedNow!(id)) : undefined}
+          onRemove={api.unqueue && (id => void run(() => api.unqueue!(id)))}
+          onClear={api.clearQueue && (() => void run(() => api.clearQueue!()))}
+        />
         {isTranscript && state.attachments.length > 0 && (
           <AttachBar items={state.attachments} disabled={busy} onPick={addFiles} onRemove={removeAttachment} />
         )}
@@ -997,8 +992,8 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
                 ))}
               </div>
             )}
-            {current === 'git' && <GitPanel onToast={onToast} defaultOpen />}
-            {current === 'terminal' && <TerminalPanel defaultOpen />}
+            {current === 'git' && <GitPanel onToast={onToast} folders={folders} defaultOpen />}
+            {current === 'terminal' && <TerminalPanel folders={folders} defaultOpen />}
             {current === 'preview' && <PreviewPanel sessionId={sessionId} onToast={onToast} defaultOpen />}
             {current === 'rules' && <RulesPanel onToast={onToast} defaultOpen />}
           </div>

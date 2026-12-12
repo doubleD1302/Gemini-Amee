@@ -9,6 +9,8 @@ function agentApi(sid) {
     setRequirements: (text, runId) => invoke('agent:set-requirements', text, runId, sid),
     start: (goal, opts) => invoke('agent:start', goal, opts, sid),
     reply: (text, opts) => invoke('agent:reply', text, opts, sid),
+    sendNow: (text, opts) => invoke('agent:send-now', text, opts, sid),
+    sendQueuedNow: id => invoke('agent:send-queued-now', id, sid),
     queue: (text, opts) => invoke('agent:queue', text, opts, sid),
     unqueue: id => invoke('agent:unqueue', id, sid),
     clearQueue: () => invoke('agent:clear-queue', sid),
@@ -64,6 +66,12 @@ contextBridge.exposeInMainWorld('studio', {
     edit: (id, patch) => invoke('projects:edit', id, patch),
     reorder: (id, direction) => invoke('projects:reorder', id, direction),
     removeFolder: (id, root) => invoke('projects:remove-folder', id, root),
+    setTogether: (id, root, on) => invoke('projects:together', id, root, on),
+    onWorkspace: callback => {
+      const listener = (_event, index) => callback(index);
+      ipcRenderer.on('studio:workspace', listener);
+      return () => ipcRenderer.removeListener('studio:workspace', listener);
+    },
     remove: id => invoke('projects:remove', id),
     reveal: (id, root) => invoke('projects:reveal', id, root),
     search: (id, query) => invoke('projects:search', id, query),
@@ -175,7 +183,7 @@ contextBridge.exposeInMainWorld('studio', {
   },
   terminal: {
     list: () => invoke('term:list'),
-    start: (command, name) => invoke('term:start', command, name),
+    start: (command, name, folder) => invoke('term:start', command, name, folder),
     read: (id, since, tail) => invoke('term:read', id, since, tail),
     send: (id, input) => invoke('term:send', id, input),
     stop: id => invoke('term:stop', id),
@@ -187,8 +195,8 @@ contextBridge.exposeInMainWorld('studio', {
     }
   },
   git: {
-    status: () => invoke('git:status'),
-    diff: (path, staged) => invoke('git:diff', path, staged),
+    status: folder => invoke('git:status', folder),
+    diff: (path, staged, folder) => invoke('git:diff', path, staged, folder),
     commit: req => invoke('git:commit', req)
   },
   rules: {
@@ -237,6 +245,8 @@ contextBridge.exposeInMainWorld('studio', {
     quota: (id, refresh) => invoke('cli:quota', id, refresh === true),
     state: sid => invoke('cli:state', sid),
     send: (sid, prompt, opts) => invoke('cli:send', sid, prompt, opts),
+    sendNow: (sid, prompt, opts) => invoke('cli:send-now', sid, prompt, opts),
+    sendQueuedNow: (sid, qid) => invoke('cli:send-queued-now', sid, qid),
     queue: (sid, prompt, opts) => invoke('cli:queue', sid, prompt, opts),
     unqueue: (sid, qid) => invoke('cli:unqueue', sid, qid),
     clearQueue: sid => invoke('cli:clear-queue', sid),

@@ -238,7 +238,7 @@ async function createWorktree(mainRoot, targetDir) {
   if (add.code !== 0) throw new Error(`Không tạo được git worktree: ${add.stderr.trim() || add.stdout.trim() || 'không rõ'}`);
 
   // Đồng bộ trạng thái working tree hiện tại (các file văn bản an toàn trong chỉ mục) sang worktree để phiên mới thấy đúng code mới nhất.
-  const mainIndex = workspace.scanProject(mainRoot);
+  const mainIndex = workspace.scanFolder(mainRoot);
   const mainSet = new Set();
   const baseline = {};
   for (const f of mainIndex.files) {
@@ -252,7 +252,7 @@ async function createWorktree(mainRoot, targetDir) {
     }
     baseline[f.path] = sha256(content);
   }
-  const wtIndex = workspace.scanProject(absTarget);
+  const wtIndex = workspace.scanFolder(absTarget);
   for (const f of wtIndex.files) {
     if (!mainSet.has(f.path)) {
       try { workspace.removeProjectFile(absTarget, f.path); } catch { /* ignore */ }
@@ -269,7 +269,7 @@ function diffWorktree(mainRoot, wtDir, baseline = {}) {
   const absTarget = assertOutsideProject(mainRoot, wtDir);
   if (!fs.existsSync(absTarget)) throw new Error('Thư mục worktree không còn tồn tại.');
   workspace.clearScanCache();
-  const wtIndex = workspace.scanProject(absTarget);
+  const wtIndex = workspace.scanFolder(absTarget);
   const wtMap = new Map();
   for (const f of wtIndex.files) {
     try { wtMap.set(f.path, workspace.readProjectFile(absTarget, f.path).content); } catch { /* skip binary/excluded */ }
