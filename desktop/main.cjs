@@ -24,7 +24,8 @@ const { TerminalManager } = require('./terminal.cjs');
 const { WebPreview } = require('./web-preview.cjs');
 const { CliProfileStore } = require('./cli-profiles.cjs');
 const { CliWatcher } = require('./cli-watch.cjs');
-const { CliService, cliHistoryId, KIND_NAME: CLI_KIND_NAME } = require('./cli-runner.cjs');
+const { UsageHistory } = require('./cli-history.cjs');
+const { parseCodexRateLimits, CliService, cliHistoryId, KIND_NAME: CLI_KIND_NAME } = require('./cli-runner.cjs');
 const { WorkHistory, ChatHistory } = require('./work-history.cjs');
 const attachmentsLib = require('./attachments.cjs');
 const { planDelivery } = require('./delivery.cjs');
@@ -34,6 +35,7 @@ let cliProfiles = null;
 let received = null;          // tệp Gemini tạo ra (userData/received, NGOÀI dự án)
 let cli = null;
 let cliWatch = null;
+let cliHistory = null;
 let remote = null;            // điều khiển từ điện thoại (LAN); chỉ chạy khi bật trong Cài đặt
 let remoteTokenFile = '';
 const remoteAgentTimers = new Map();
@@ -427,16 +429,18 @@ app.whenReady().then(async () => {
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
   cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, attachDir: path.join(userData, 'cli-attachments'), sessionDir: path.join(userData, 'cli-sessions'),
     onSave: (root, slot, data) => history.save(root, 'cli', slot, root, data) });
+  cliHistory = new UsageHistory({ file: path.join(userData, 'cli-usage.json'), parseWindows: parseCodexRateLimits });
   cliWatch = new CliWatcher({
     service: cli,
     isVisible: () => (!!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) || (!!remote && remote.streams.size > 0),
-    onQuota: (id, entry) => { const ev = { id, entry }; send('studio:cli-quota', ev); if (remote) remote.broadcast('cli-quota', ev); },
+    onQuota: (id, entry) => { if (entry) cliHistory.record(id, entry); else cliHistory.breakLine(id); const ev = { id, entry }; send('studio:cli-quota', ev); if (remote) remote.broadcast('cli-quota', ev); },
     onProfiles: list => { send('studio:cli-profiles', list); if (remote) remote.broadcast('cli-profiles', remoteProfiles()); }
   });
   cli.emitNew = s => {
     s.on('state', st => { send('studio:cli', st); if (remote) remote.broadcast('cli', st); });
     s.on('finished', info => {
       cli.invalidateQuota(info.profileId);
+      cliHistory.addTokens(info.profileId, info.usage);
       void cliWatch.refresh(info.profileId);
       const cliName = CLI_KIND_NAME[info.kind] || 'CLI';
       if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, cliName);
@@ -965,7 +969,20 @@ app.whenReady().then(async () => {
   ipcMain.handle('cli:add-profile', (_event, kind, name) => { const p = cliProfiles.add(String(kind || ''), String(name || '')); cliWatch.profilesChanged(); return p; });
   ipcMain.handle('cli:remove-profile', (_event, id) => {
     for (const s of cli.sessions.values()) if (s.isRunning() && s.state.profileId === String(id)) throw new Error('Profile đang chạy trong một phiên CLI.');
-    return cliProfiles.remove(String(id || ''));
+    const r = cliProfiles.remove(String(id || ''));
+    cliHistory.remove(String(id || ''));
+    return r;
+  });
+  // Biểu đồ trong dashboard Profile: lịch sử hạn mức + token của mọi profile (chỉ con số, không có đường dẫn).
+  ipcMain.handle('cli:history', async () => {
+    const out = {};
+    for (const p of cliProfiles.list()) out[p.id] = await cliHistory.snapshot(p);
+    return out;
+  });
+  ipcMain.handle('cli:open-folder', async (_event, id) => {
+    const err = await shell.openPath(cliProfiles.get(String(id || '')).home);
+    if (err) throw new Error(err);
+    return { ok: true };
   });
   ipcMain.handle('cli:login', (_event, id) => cli.login(String(id || '')));
   ipcMain.handle('cli:models', (_event, id, refresh) => cli.models(String(id || ''), { refresh: refresh === true }));
@@ -991,4 +1008,4 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 });
 app.on('window-all-closed', () => { if(process.platform!=='darwin') app.quit(); });
-app.on('before-quit', () => { if (updater) updater.stop(); if (remote) remote.stop().catch(() => {}); if (cliWatch) cliWatch.stop(); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });
+app.on('before-quit', () => { if (updater) updater.stop(); if (remote) remote.stop().catch(() => {}); if (cliWatch) cliWatch.stop(); if (cliHistory) cliHistory.flush(); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });

@@ -353,7 +353,10 @@ export interface SelectorReport { current: Record<string,string>; matched: Recor
 export interface GeminiUsageWindow { used: number | null; reset: string }
 export type GeminiUsage = { session: GeminiUsageWindow; week: GeminiUsageWindow; checkedAt: number; zone: string }
   | { error: 'offline' | 'timeout' | 'unavailable' };
-export interface CliQuota { windows: CliQuotaWindow[]; at: number | null; note?: string; source?: string; today?: string; }
+export interface CliQuota { windows: CliQuotaWindow[]; at: number | null; note?: string; source?: string; today?: string; plan?: string; }
+/** points: [thời điểm, còn lại %, giờ hồi]; còn lại = null ⇒ ngắt đường (đăng nhập lại). */
+export interface CliHistorySeries { label: string; group: string; points: [number, number | null, number | null][]; }
+export interface CliHistory { series: CliHistorySeries[]; days: { day: string; tokens: number }[]; }
 /** Số liệu hạn mức gần nhất của một profile; error ≠ '' ⇒ lần đọc mới nhất lỗi, quota là số liệu cũ (hoặc null). */
 export interface CliQuotaEntry { quota: CliQuota | null; error: string; checkedAt: number; }
 export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: { path: string; kind: string }[]; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean }[]; }
@@ -375,6 +378,9 @@ export interface CliApi {
   onProfiles?(fn: (list: CliProfile[]) => void): () => void;
   /** Thư mục profile có sẵn trên máy nhưng chưa có trong danh sách. */
   availableProfiles?(): Promise<{ kind: CliKind; name: string }[]>;
+  /** Lịch sử hạn mức + token 7 ngày của mọi profile. */
+  history?(): Promise<Record<string, CliHistory>>;
+  openFolder?(id: string): Promise<{ ok: boolean }>;
   state(sid: string): Promise<CliSessionState>;
   send(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean }>;
   queue?(sid: string, prompt: string, opts: CliSendOptions): Promise<{ ok: boolean; queued?: boolean }>;

@@ -101,7 +101,7 @@ function appServer(reply) {
 test('codex limits are read live from app-server without running a turn', async () => {
   const codex = { limitId: 'codex', primary: { usedPercent: 2, windowDurationMins: 300, resetsAt: 1797045640 }, secondary: { usedPercent: 41, windowDurationMins: 10080, resetsAt: 1797534296 } };
   const f = appServer({ result: { accountId: 'secret', rateLimits: codex, rateLimitsByLimitId: { codex, mini: { limitId: 'mini', limitName: 'GPT mini', primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: null } } } } });
-  const windows = await lib.codexLiveLimits('codex', { CODEX_HOME: 'h' }, '.', { spawnImpl: f.impl });
+  const { windows } = await lib.codexLiveLimits('codex', { CODEX_HOME: 'h' }, '.', { spawnImpl: f.impl });
   assert.deepEqual(f.calls, ['app-server', 'h', 'initialize', 'initialized', 'account/rateLimits/read']);
   assert.deepEqual(windows, [
     { label: '5 giờ', usedPercent: 2, resetsAt: 1797045640000 },
@@ -118,7 +118,7 @@ test('codex quota falls back to the last run, and simultaneous readers share one
   fs.writeFileSync(path.join(day, 'rollout-1.jsonl'), JSON.stringify({ timestamp: '2026-12-11T00:00:00Z', payload: { rate_limits: { primary: { used_percent: 50, window_minutes: 300, resets_at: 1797045640 } } } }) + '\n');
   let n = 0, fail = true;
   const svc = new lib.CliService({ profiles: new CliProfileStore(path.join(home, 'ud', 'p.json'), { home }), getRoot: () => home, env: { GPS_CODEX_EXE: exe, PATH: '' },
-    codexLimitsImpl: async () => { n++; if (fail) throw new Error('offline'); return [{ label: '5 giờ', usedPercent: 10, resetsAt: null }]; } });
+    codexLimitsImpl: async () => { n++; if (fail) throw new Error('offline'); return { windows: [{ label: '5 giờ', usedPercent: 10, resetsAt: null }], plan: '' }; } });
   const old = await svc.quota('codex:main', { refresh: true });
   assert.equal(old.windows[0].usedPercent, 50); assert.equal(old.at, Date.parse('2026-12-11T00:00:00Z'));
   fail = false; n = 0;
@@ -224,22 +224,16 @@ test('quotaLeft picks one honest number per profile', () => {
   assert.deepEqual([5, 20, 60].map(quotaLevel), ['low', 'mid', '']);
 });
 
-test('profile dashboard: signed-in profiles first, steady order while numbers change, and the profile with the most left', () => {
+test('profile dashboard: signed-in profiles first, then by name', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'utils', 'cliQuota.ts'), 'utf8');
   const out = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const m = { exports: {} }; new Function('module', 'exports', 'require', out)(m, m.exports, () => ({}));
-  const { groupProfiles } = m.exports, now = 1000;
   const p = (name, loggedIn = true) => ({ id: 'codex:' + name, name, loggedIn });
-  const entry = used => ({ quota: { windows: [{ label: 'x', usedPercent: used, resetsAt: 2000 }], at: now }, error: '', checkedAt: now });
   const list = [p('account10'), p('old', false), p('account2'), p('blank')];
   const names = g => g.list.map(x => x.name);
-  const a = groupProfiles(list, { 'codex:account10': entry(90), 'codex:account2': entry(50), 'codex:old': entry(0) }, now);
+  const a = m.exports.groupProfiles(list);
   assert.deepEqual(names(a), ['account2', 'account10', 'blank', 'old']);
-  assert.deepEqual([a.signedIn, a.best], [3, { id: 'codex:account2', name: 'account2', left: 50 }], 'a signed-out profile is never recommended');
-  const b = groupProfiles(list, { 'codex:account10': entry(5), 'codex:account2': entry(80) }, now);
-  assert.deepEqual(names(b), names(a), 'cards do not jump when limits change');
-  assert.equal(b.best.name, 'account10');
-  assert.equal(groupProfiles(list, {}, now).best, null);
+  assert.equal(a.signedIn, 3);
   assert.deepEqual(names({ list }), ['account10', 'old', 'account2', 'blank'], 'the input is not reordered');
 });
 

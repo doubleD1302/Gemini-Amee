@@ -102,7 +102,7 @@ test('UI: auto-shows on first use of each CLI, reachable again from the Guide an
   assert.match(ws, /const first = takeFirstGuide\(kind\);/, 'also when picking a CLI that has no profile yet');
   assert.match(ws, /<CliSetupGuideModal kind=\{guideKind\}/);
   assert.match(ws, /onOpenGuide=\{setGuideKind\}/, 'the Profile dashboard opens it for a CLI that is not installed');
-  assert.match(read('src/components/CliProfilesDashboard.tsx'), /onClick=\{\(\) => onOpenGuide\(g\.kind\)\}/);
+  assert.match(read('src/components/CliProfilesDashboard.tsx'), /onClick=\{\(\) => onOpenGuide\(k\)\}/);
   const ob = read('src/components/OnboardingModal.tsx');
   assert.match(ob, /\{ id: 'cli', label: 'Cài & kết nối CLI', icon: TerminalSquare \}/);
   assert.match(ob, /section === 'cli' && \([\s\S]*<CliSetupGuide kind=\{cliKind\} onKindChange=\{setCliKind\} \/>/);
@@ -113,7 +113,7 @@ test('UI: auto-shows on first use of each CLI, reachable again from the Guide an
   assert.ok(!/dangerouslySetInnerHTML/.test(guide));
   // mọi chuỗi t('…') có bản dịch tiếng Anh
   const en = read('src/i18n.en.ts');
-  for (const file of ['src/components/CliSetupGuide.tsx', 'src/components/CliWorkspace.tsx', 'src/components/CliProfilesDashboard.tsx']) {
+  for (const file of ['src/components/CliSetupGuide.tsx', 'src/components/CliWorkspace.tsx', 'src/components/CliProfilesDashboard.tsx', 'src/components/CliDashCharts.tsx']) {
     const src = read(file);
     for (const m of src.matchAll(/\bt\('((?:[^'\\]|\\.)+)'/g)) {
       const key = m[1].replace(/\\'/g, "'");

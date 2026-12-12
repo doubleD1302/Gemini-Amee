@@ -222,6 +222,8 @@ contextBridge.exposeInMainWorld('studio', {
     models: (id, refresh) => invoke('cli:models', id, refresh === true),
     quotas: refresh => invoke('cli:quotas', refresh === true),
     availableProfiles: () => invoke('cli:available-profiles'),
+    history: () => invoke('cli:history'),
+    openFolder: id => invoke('cli:open-folder', id),
     onQuota: fn => {
       const listener = (_event, ev) => fn(ev);
       ipcRenderer.on('studio:cli-quota', listener);

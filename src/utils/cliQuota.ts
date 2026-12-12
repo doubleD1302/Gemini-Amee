@@ -27,17 +27,11 @@ export function quotaLeft(quota: CliQuota | null | undefined, now: number): numb
 }
 
 /**
- * Một loại CLI trong dashboard Profile: profile đã đăng nhập trước, rồi theo tên (không xếp theo hạn mức, để thẻ không nhảy chỗ khi số thay đổi);
- * best = profile còn nhiều hạn mức nhất (null khi chưa có số liệu).
+ * Một loại CLI trong dashboard Profile: profile đã đăng nhập trước, rồi theo tên (không xếp theo hạn mức, để hàng không nhảy chỗ khi số thay đổi).
  */
-export function groupProfiles<P extends { id: string; name: string; loggedIn: boolean }>(profiles: P[], quotas: CliQuotaMap, now: number): { list: P[]; signedIn: number; best: { id: string; name: string; left: number } | null } {
+export function groupProfiles<P extends { id: string; name: string; loggedIn: boolean }>(profiles: P[]): { list: P[]; signedIn: number } {
   const list = [...profiles].sort((a, b) => Number(b.loggedIn) - Number(a.loggedIn) || a.name.localeCompare(b.name, undefined, { numeric: true }));
-  let best: { id: string; name: string; left: number } | null = null;
-  for (const p of list) {
-    const left = p.loggedIn ? quotaLeft(quotas[p.id]?.quota, now) : null;
-    if (left !== null && (!best || left > best.left)) best = { id: p.id, name: p.name, left };
-  }
-  return { list, signedIn: list.filter(p => p.loggedIn).length, best };
+  return { list, signedIn: list.filter(p => p.loggedIn).length };
 }
 
 export function quotaLevel(left: number): 'low' | 'mid' | '' { return left < 10 ? 'low' : left < 30 ? 'mid' : ''; }

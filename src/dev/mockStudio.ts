@@ -213,7 +213,29 @@ const MOCK_KIND_LABEL: Record<string, string> = { codex: 'Codex CLI', agy: 'Anti
 const cliState: Record<string, { id: string; status: string; profileId: string; kind: string; model: string; effort: string; speed: boolean; thread: string; items: MockCliItem[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string }> = {};
 const cliGet = (sid: string) => (cliState[sid] ||= { id: sid, status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], usage: null, error: '', startedAt: 0, finishedAt: 0, root: '' });
 const cliEmit = (sid: string) => { const st = JSON.parse(JSON.stringify(cliGet(sid))); cliListeners.forEach(fn => fn(st)); };
+// Số đã dùng [5 giờ, tuần] và giờ hồi của từng profile Codex giả; lịch sử bên dưới được dựng cho khớp.
+const MOCK_CODEX: Record<string, { used: [number, number]; reset: [number, number]; tokens: number[] }> = {
+  'codex:main': { used: [62, 38], reset: [1.7, 92], tokens: [210e3, 480e3, 0, 1240e3, 860e3, 330e3, 590e3] },
+  'codex:personal': { used: [8, 71], reset: [3.4, 19], tokens: [0, 0, 95e3, 0, 410e3, 720e3, 60e3] },
+  'codex:work': { used: [91, 55], reset: [0.6, 61], tokens: [0, 0, 0, 0, 0, 0, 0] }
+};
+/** Răng cưa 5 giờ: tiêu dần rồi hồi; tuần: bậc thang đi xuống. */
+function mockHistory(id: string) {
+  const c = MOCK_CODEX[id];
+  if (!c) return { series: [], days: [] };
+  const now = Date.now(), H = 3600e3, five: [number, number | null, number | null][] = [], week: [number, number | null, number | null][] = [];
+  for (let k = 33; k >= 0; k--) {
+    const end = now + c.reset[0] * H - k * 5 * H, start = end - 5 * H;
+    const busy = k === 0 ? c.used[0] : [0, 35, 82, 18, 0, 64][(k * 7 + id.length) % 6];
+    for (let i = 0; i <= 20; i++) { const at = start + i * 0.24 * H; if (at > now - 3 * 60e3) break; const f = k === 0 ? Math.max(0, (at - start) / (now - start)) ** 1.4 : Math.min(1, i / 15); five.push([at, Math.round(100 - busy * f), end]); }
+  }
+  for (let i = 0; i <= 160; i++) week.push([now - (160 - i) * H, Math.round(100 - c.used[1] * Math.floor(i / 16) / 10), now + c.reset[1] * H]);
+  const days = c.tokens.map((tokens, i) => { const d = new Date(now - (6 - i) * 24 * H); return { day: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, tokens }; });
+  return { series: [{ label: '5 giờ', group: '', points: five }, { label: 'Tuần', group: '', points: week }], days };
+}
 const cli = {
+  history: async () => Object.fromEntries(cliProfiles.map(p => [p.id, mockHistory(p.id)])),
+  openFolder: async () => ({ ok: true }),
   profiles: async () => cliProfiles,
   installed: async () => { try { return JSON.parse(localStorage.getItem('mockCliInstalled') || ''); } catch { return { codex: true, agy: true, opencode: false }; } },
   addProfile: async (kind: string, name: string) => { const p = { id: `${kind}:${name}`, kind, kindLabel: MOCK_KIND_LABEL[kind] || kind, name, home: `C:/Users/demo/.${kind}-${name}`, exists: true, loggedIn: false, defaults: { model: '', effort: '', speed: false } }; cliProfiles.push(p); return p; },
@@ -228,15 +250,15 @@ const cli = {
   quotas: async () => { const out: Record<string, unknown> = {}; for (const p of cliProfiles) if (p.loggedIn) out[p.id] = { quota: await cli.quota(p.id), error: '', checkedAt: Date.now() }; return out; },
   onQuota: (fn: (ev: unknown) => void) => {
     // Hạn mức giảm dần để thấy giao diện tự cập nhật.
-    let used = 9;
-    const id = setInterval(() => { used = Math.min(99, used + 3); fn({ id: 'codex:main', entry: { quota: { windows: [{ label: '5 giờ', usedPercent: used, resetsAt: Date.now() + 3 * 3600e3 }, { label: 'Tuần', usedPercent: 40, resetsAt: Date.now() + 4 * 86400e3 }], at: Date.now() }, error: '', checkedAt: Date.now() } }); }, 4000);
+    let used = MOCK_CODEX['codex:main'].used[0];
+    const id = setInterval(() => { used = Math.min(99, used + 1); fn({ id: 'codex:main', entry: { quota: { windows: [{ label: '5 giờ', usedPercent: used, resetsAt: Date.now() + 1.7 * 3600e3 }, { label: 'Tuần', usedPercent: 38, resetsAt: Date.now() + 92 * 3600e3 }], at: Date.now(), plan: 'team' }, error: '', checkedAt: Date.now() } }); }, 15000);
     return () => clearInterval(id);
   },
   onProfiles: () => () => undefined,
   quota: async (id: string): Promise<unknown> => id.startsWith('opencode')
     ? { windows: [], at: Date.now(), source: 'OpenCode', today: '15.369 token vào · 112 ra (2 yêu cầu)', note: 'OpenCode không cung cấp hạn mức cho tài khoản của profile này (chỉ gói OpenCode Go/Zen có). Hôm nay: 15.369 token vào · 112 ra (2 yêu cầu).' }
     : id.startsWith('codex')
-    ? { windows: [{ label: '5 giờ', usedPercent: 9, resetsAt: Date.now() + 3 * 3600e3 }, { label: 'Tuần', usedPercent: 40, resetsAt: Date.now() + 4 * 86400e3 }], at: Date.now() }
+    ? (c => ({ windows: [{ label: '5 giờ', usedPercent: c.used[0], resetsAt: Date.now() + c.reset[0] * 3600e3 }, { label: 'Tuần', usedPercent: c.used[1], resetsAt: Date.now() + c.reset[1] * 3600e3 }], at: Date.now(), plan: 'team' }))(MOCK_CODEX[id] || { used: [0, 0], reset: [5, 168] })
     : { windows: [{ group: 'Gemini Models', label: 'Tuần', usedPercent: 97, resetsAt: Date.now() + 4 * 86400e3 }, { group: 'Gemini Models', label: '5 giờ', usedPercent: 1, resetsAt: Date.now() + 2 * 3600e3 }, { group: 'Claude and GPT models', label: 'Tuần', usedPercent: 100, resetsAt: Date.now() + 86400e3 }], at: Date.now() },
   state: async (sid: string) => cliGet(sid),
   send: async (sid: string, prompt: string, opts: { profileId: string; model?: string; effort?: string; speed?: boolean }) => {

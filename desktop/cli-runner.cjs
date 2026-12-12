@@ -244,7 +244,8 @@ function codexLiveLimits(exe, env, cwd, { spawnImpl = spawn, timeoutMs = 25_000 
           write({ id: 2, method: 'account/rateLimits/read' });
         } else if (m.id === 2) {
           if (m.error) return finish(new Error(/authentication required/i.test(m.error.message || '') ? 'Profile chưa đăng nhập.' : clip(m.error.message || 'Codex không trả hạn mức.', 200)));
-          return finish(null, parseCodexLiveLimits(m.result));
+          const plan = m.result && m.result.rateLimits && m.result.rateLimits.planType;
+          return finish(null, { windows: parseCodexLiveLimits(m.result), plan: /^[a-z0-9_ -]{1,24}$/i.test(String(plan || '')) && plan !== 'unknown' ? String(plan) : '' });
         }
       }
       if (buf.length > 1024 * 1024) buf = '';
@@ -937,7 +938,7 @@ class CliSession extends EventEmitter {
     if (message) { this.state.error = message; this._push({ role: 'error', text: clip(message, 2000), status: 'done' }); }
     Object.assign(this.state, { status, finishedAt: Date.now() });
     this._emit(true);
-    this.emit('finished', { status, sessionId: this.id, profileId: this.state.profileId, kind: this.state.kind });
+    this.emit('finished', { status, sessionId: this.id, profileId: this.state.profileId, kind: this.state.kind, usage: this.state.usage });
     // Hàng đợi nhiệm vụ nối tiếp: chặng trước xong sạch (status === 'done') ⇒ tự chạy chặng tiếp theo trong cùng phiên CLI.
     if (status === 'done' && !this._cancelled && Array.isArray(this.state.queue) && this.state.queue.length > 0) {
       this._push({ role: 'info', text: `Đã hoàn tất chặng hiện tại → tự chạy tiếp nhiệm vụ trong hàng đợi${this.state.queue.length ? ` (còn ${this.state.queue.length} mục chờ)` : ''}.`, status: 'done' });
@@ -1081,12 +1082,12 @@ class CliService {
   async _readQuota(p) {
     let value;
     if (p.kind === 'codex') {
-      let windows = [], why = '';
+      let windows = [], plan = '', why = '';
       try {
         const { exe, extraEnv } = resolveExe('codex', this.env);
-        windows = await this.codexLimits(exe, { ...envFor(p, this.env), ...extraEnv }, p.home);
+        ({ windows, plan } = await this.codexLimits(exe, { ...envFor(p, this.env), ...extraEnv }, p.home));
       } catch (err) { why = err.message; }
-      if (windows.length) return { windows, at: Date.now(), source: 'Codex' };
+      if (windows.length) return { windows, at: Date.now(), source: 'Codex', ...(plan ? { plan } : {}) };
       // Codex cũ / mất mạng: dùng số liệu của lượt chạy gần nhất.
       const r = newestRollout(p.home);
       value = r ? { windows: r.windows, at: r.at, source: 'Lượt chạy Codex gần nhất của profile' } : { windows: [], at: null, note: why || 'Codex chưa trả về hạn mức cho tài khoản này.' };
@@ -1207,5 +1208,5 @@ module.exports = {
   CliSession, CliService, codexEventOps, agyEventOps, parseCodexModels, parseAgyModels, parseAgyUsage, parseCodexRateLimits,
   lastRateLimits, newestRollout, resolveCodex, resolveAgy, resolveOpencode, windowLabel, AGY_EFFORTS, isQuotaError,
   opencodeParser, parseOpencodeModels, parseOpencodeModelLines, mergeOpencodeModels, parseOpencodeLimits, summarizeOpencodeStats, parseOpencodeAuth,
-  opencodeServerQuery, KIND_NAME, codexLiveLimits, parseCodexLiveLimits, parseAgyAuth, AGY_LOGIN_SCRIPT
+  opencodeServerQuery, KIND_NAME, codexLiveLimits, parseCodexLiveLimits, parseCodexRateLimits, parseAgyAuth, AGY_LOGIN_SCRIPT
 };
