@@ -1,4 +1,71 @@
-# Dựng nhân vật game trong Amee Studio 1.0
+# Làm game trong Amee Studio 1.1
+
+## Làm việc trong Studio
+
+Mở thư mục game trong Amee, chuyển sang **Studio** và chọn một trong 12 mẫu để mở thẳng trình chỉnh sửa tương ứng. Dùng **Dự án game** khi cần xem tài nguyên, đổi giới hạn hoặc kiểm tra trước khi xuất.
+
+Khi đã có asset, bấm **Thu gọn khu vực tạo mới** để dành màn hình cho thư viện. Bấm **Tạo mới** để hiện lại các mẫu. Studio ghi nhớ kiểu hiển thị và thứ tự sắp xếp. Khi mở một asset rồi quay về thư viện trong cùng dự án, bạn có thể tiếp tục ở vị trí và bộ lọc cũ.
+
+| Thao tác | Cách dùng |
+| --- | --- |
+| Tìm trong thư viện | **Ctrl+F** rồi gõ tên. Có thể gõ không dấu. **Esc** xoá từ khoá. |
+| Tập trung vào vùng vẽ hoặc mô hình | **F8** ẩn hai bảng bên và thanh dự án. Nhấn lần nữa để khôi phục. |
+| Đổi kích thước bảng | Kéo vạch ngăn, hoặc dùng **Tab** chọn vạch rồi nhấn phím mũi tên. **Home** hoặc nhấp đúp đặt lại kích thước. |
+| Vẽ bản đồ | Chọn loại ô rồi kéo trên lưới. **Ctrl+Z** lùi một nét, **Ctrl+Y** làm lại. |
+| Xem từng khung trong Game Kit | Kéo thanh thời gian để dừng tại khung mong muốn. Chọn **Phát** để xem tiếp. |
+
+## Chơi thử một màn trong Game Kit
+
+1. Mở thư mục dự án trong Amee. Trong **Studio**, chọn game ở danh sách dự án rồi bấm **Game Kit**. Nếu một kho mã có nhiều game, kiểm tra tên engine và đường dẫn ở đầu hộp thoại.
+2. Chọn **Bản đồ → Tạo bộ 12 asset** để tạo màn Starfall Vale kèm nhân vật, quái, vật phẩm, kỹ năng và nhiệm vụ. Bộ này lưu trong thư viện Studio. Bấm lại **Game Kit → Chơi thử map**.
+3. Di chuyển bằng phím mũi tên hoặc WASD. Bấm **Space** dùng phép và **E** để chờ. Bước đi và lượt chờ giúp hồi năng lượng và giảm thời gian hồi chiêu. Bạn cũng có thể dùng các nút dưới bản đồ.
+4. Thử đi sang phải năm ô để lấy bình và bảo vật. Bấm Space, đi tiếp ba ô sang phải rồi đi lên bảy ô qua vật phẩm thứ hai. Đi sang phải bảy ô đến cổng vàng. Bấm **Chơi lại** để thử cách khác.
+5. Muốn thay phép, bấm **Dừng thử** rồi chọn kỹ năng đã lưu ở danh sách trên khung xem trước. Chỉnh sức mạnh và bấm **Lưu thay đổi**. Để dùng kỹ năng mới, tạo asset riêng, mở lại map trong danh sách, vào **Liên kết map**, chọn kỹ năng và lưu.
+6. Mở map đã lưu rồi chọn **Dự án game → Kiểm thử & xuất → Kiểm thử asset**. Bấm **Lưu bản chơi thử HTML** để lưu một tệp chơi được ngay trong trình duyệt khi không có mạng. Chọn **Xuất vào game** để lưu dữ liệu vào thư mục dự án.
+
+### Các mẫu Game Kit
+
+| Nội dung | Có thể chỉnh |
+| --- | --- |
+| Bản đồ | Lưới 20 × 12 nhìn từ trên, địa hình theo hạt giống, bảng màu, điểm xuất phát, cổng và vật thể tương tác |
+| Nhân vật | Mèo, cáo, thỏ, máu, năng lượng, hồi theo lượt |
+| Kỹ năng | Sóng sao, hồi phục, kết giới, sức mạnh, chi phí, thời gian hồi, bán kính |
+| Vật phẩm | Bình máu, bình năng lượng, ngọc vàng, độ hiếm và giới hạn xếp chồng |
+| Vũ khí phép | Cầu sao, nguyệt ấn hoặc pha lê, độ hiếm và điểm cộng phép |
+| Quái & boss | Thạch, u linh, vua thạch, máu, chi phí khi chạm và vàng thưởng |
+| NPC & thoại | Hình nhân vật, lời thoại, quà gặp lần đầu |
+| Nhiệm vụ | Nhặt vật phẩm, gặp NPC hoặc dẹp quái, số lượng, mô tả và vàng thưởng |
+| Cửa hàng | Giá mua, loại hồi phục, số lượng, tồn kho |
+| Hiệu ứng | Tia sao, cổng, hào quang, số hạt và số vòng |
+| Giao diện | Thanh trạng thái chia đoạn hoặc nút có bốn trạng thái |
+| Âm thanh | Chuông, nhặt đồ, dịch chuyển, cao độ, âm lượng và thời lượng, xuất WAV đơn kênh 22.05 kHz |
+
+**Sửa map.** Chọn cọ và kéo trên lưới. Chọn **Lối đi** để xóa vật cản. **Lùi nét** trở về trước lần vẽ hoặc lần đổi địa hình. Đường chấm đánh dấu lối ngắn nhất tới cổng, chưa tính các điểm phải ghé để hoàn thành nhiệm vụ. Studio kiểm tra số điểm đầu và cuối, đường đi, mục tiêu tiếp cận được, năng lượng và loại phép cần cho nhiệm vụ. Hãy chơi thử để cân bằng độ khó.
+
+**Sửa hình.** Game Kit xem trước hình sinh từ mẫu. Dùng **Mở trình sửa** để chỉnh lớp, khung và điểm ảnh. Gói xuất và bản HTML dùng hình đã lưu của các asset liên kết. Khi lớp gốc đã được vẽ tay, tạo bản sao nếu muốn đổi mẫu mà vẫn giữ bản vẽ. Độ hiếm và giới hạn xếp chồng là dữ liệu cho engine. Bản chơi thử dùng vật phẩm ngay khi nhặt và có giao diện trạng thái riêng.
+
+**Dữ liệu xuất.** Tệp `*.level.json` có phiên bản, kích thước, loại ô, danh sách ô bị chặn, đường dẫn ảnh nền và các asset liên kết. Đọc ô tại `map.cells[y * cols + x]`, bắt đầu từ góc trên trái. Mỗi mục trong `assets` chứa thông số `kit`, tên ảnh, vùng và thời lượng từng khung. Mục âm thanh có thêm tên tệp WAV. Dữ liệu này cần được nối vào logic của game đích. Studio không tự sửa mã nguồn. Bản HTML chạy độc lập, dùng quy tắc theo lượt của Game Kit.
+
+**Agent.** Với asset kỹ năng, thử yêu cầu “Đọc asset_read, đổi tiêu hao năng lượng thành 8 và hồi chiêu thành 3 lượt, sau đó chạy check_asset.” Lệnh tương ứng là `{"op":"tune_kit","stats":{"cost":8,"cooldown":3}}`. Agent có thể chỉnh chỉ số và lời thoại trên toàn asset. Dùng Game Kit cho tham số dựng hình, âm thanh và liên kết bản đồ.
+
+## Làm việc với dự án có sẵn
+
+1. Trong **Studio**, bấm **Mở dự án** để chọn thư mục đầu tiên. Khi đã có nhiều thư mục, dùng danh sách cạnh **Thư viện dự án** để chuyển nhanh giữa chúng. Mở **Dự án game** và chọn game theo đường dẫn nếu kho mã có nhiều game. Mỗi game có danh sách asset liên kết và hạn mức riêng lưu trên máy.
+2. Trong **Phân tích**, tìm ảnh theo tên, lọc PNG trùng, lỗi hoặc quá lớn và xem các đường dẫn chưa tìm thấy. Bộ quét đọc đường dẫn tĩnh. Tài nguyên được nạp bằng tên ghép lúc chạy có thể không xuất hiện trong danh sách tham chiếu. Bấm **Quét lại** sau khi sửa tệp bên ngoài.
+3. Đặt giới hạn cạnh dài của atlas, bộ nhớ ảnh RGBA8 và số tam giác mỗi model. Bấm **Lưu cấu hình**. Bộ nhớ RGBA8 tính theo kích thước toàn atlas nhân 4 byte mỗi pixel, chưa tính mipmap hay bản sao của engine.
+4. Chọn **Dùng ảnh** để nhập bản sao PNG hoặc lấy màu cho Scout. Trong **Tạo & nhập**, chọn mẫu và bấm **Tạo và liên kết**. Với asset đã có trong Studio, mở asset rồi bấm **Liên kết asset đang mở**. Mỗi asset liên kết với một game. Agent nhận thông số của game và kiểm tra hạn mức khi sửa bản nháp.
+5. **Kiểm tra cả bộ** đo các phiên bản đã giữ. Mở asset cần sửa, chọn **Kiểm thử & xuất → Kiểm thử asset**. Nếu vượt hạn mức, chọn **Tạo nháp tối ưu** khi có, xem thay đổi, bấm **Giữ** rồi kiểm thử lại. Lớp bị khóa, ảnh chia lưới, ảnh chín lát, bản đồ và model có rig hoặc clip cần chỉnh thủ công.
+6. Với Godot, có thể kèm cảnh xương và bấm **Thử trong Godot**. Studio nhập gói vào dự án tạm để đo clip và khớp hoặc đối chiếu lưới 3D. Bước này không chạy mã game hay đo FPS trong màn chơi.
+7. Kiểm tra thư mục đích và các tệp đánh dấu trước khi **Xuất vào game**. Chỉ cho phép thay thế khi đúng tên. Có thể hoàn tác lần xuất khi các tệp vẫn giữ nguyên nội dung Studio vừa ghi.
+
+| Game | Gói 2D | Model 3D | Thư mục đích trong game |
+| --- | --- | --- | --- |
+| Godot | PNG, JSON, SpriteFrames và cảnh xương tùy chọn | GLB | `assets/amee` |
+| Unity | PNG, JSON và mẫu trình nhập | FBX | `Assets/Amee` |
+| Unreal | PNG, JSON và Paper2D | FBX | `Content/Amee` |
+| Phaser, PixiJS, Three.js, Babylon.js, Web và thư mục khác | PNG và JSON | GLB | `assets/amee` |
+
+Ví dụ, Scout với 17 khung 64 × 64 px tạo atlas 320 × 256 px. Nếu đổi hạn mức thành 128 px sau khi tạo, bản nháp giảm mỗi khung còn 25 × 25 px và atlas còn 125 × 100 px. Kiểm tra nét mặt và vùng va chạm trước khi giữ.
 
 ## Thử một vòng từ ảnh đến game
 
@@ -19,6 +86,28 @@ Dùng một lớp cho mỗi khúc tay, chân hoặc phụ kiện. Nếu ảnh ch
 - Chọn tóc hoặc khăn có khớp rồi mở **Vật lý** để thử tần số, giảm chấn và gió. Ghi chuyển động sẽ tạo mốc chỉnh được. **Mesh** dùng lưới 5 × 5 để biến dạng điểm ảnh. Nội suy lưới ghi vào các ô có ảnh của lớp trong đoạn. Có thể hoàn tác.
 - Trong **Graph**, chọn góc, X hoặc Y. Kéo điểm để chỉnh giá trị tại khung tương ứng và chọn kiểu nội suy. Đổi thời điểm bằng cách kéo mốc trong bảng mốc theo lớp.
 - **Skins** lưu bộ lớp đang hiện. Đặt tên trang phục, lưu rồi chọn tên đó để khôi phục các lớp. Các lớp khóa giữ trạng thái riêng.
+
+## Pose Studio
+
+Mở **Pose Studio** bên cạnh **Rig & Mesh**. Thư viện lưu tối đa 32 tư thế trong từng tài liệu. Mỗi tư thế lưu góc và độ dời của các khớp, không kèm ảnh hay trang phục. Khi dùng lại tư thế, Studio giữ hình vẽ của khung nguồn.
+
+1. Kéo **Khung nguồn** tới dáng cần lưu, nhập tên rồi bấm **Lưu khung nguồn**. Lặp lại ở khung khác. Chọn một hình thu nhỏ để đặt tư thế đích.
+2. So sánh khung gốc bên trái và kết quả bên phải. Chọn một khớp trên hình bên phải để chỉ chỉnh khớp đó và các khớp con. Bấm lần nữa để trở lại toàn bộ nhân vật. Các khớp khóa và tổ tiên của chúng được giữ nguyên.
+3. **Đổi trái / phải** ghép các lớp cùng tên có dấu bên như Arm L và Arm R, Tay trái và Tay phải. Tính năng này đổi góc và độ dời của xương, giữ nguyên nét vẽ. Dùng **Mức trộn** để điều chỉnh cường độ.
+4. **Một khung** chỉ áp dụng tư thế ở khung nguồn. Studio có thể bổ sung các mốc trong khoảng nội suy để giữ nguyên các khung xung quanh.
+5. **Đoạn mới** tạo chuyển động từ khung nguồn hoặc từ một tư thế đã lưu. Đặt tên đoạn, số khung, FPS và kiểu nội suy. Chọn **Vòng lặp đi và về** nếu muốn nhân vật trở về dáng ban đầu. Xem thử rồi bấm **Tạo đoạn chuyển động**. Mỗi khung mới sao chép hình vẽ và hitbox của khung nguồn. Gắn sự kiện sau khi tạo đoạn. Mở khóa các lớp trước khi thêm khung.
+
+Trong **Studio Ops**, có thể thử chuỗi sau trên nhân vật mẫu còn nguyên. Hai khung đầu vào dùng chỉ số bắt đầu từ 0.
+
+```json
+[
+  {"op":"save_pose","name":"Đứng","frame":0},
+  {"op":"save_pose","name":"Bước","frame":10},
+  {"op":"pose_clip","name":"Đổi chân","frame":0,"start":"Đứng","pose":"Bước","mirror":true,"mix":0.9,"count":16,"fps":16,"loop":true,"ease":"smooth"}
+]
+```
+
+Lệnh `apply_pose` nhận `frame`, `pose` và các tùy chọn `root` (mã lớp đầu nhánh), `mirror` và `mix` từ 0 đến 1. `remove_pose` nhận `name`. Muốn ghi đè tư thế có sẵn bằng `save_pose`, đặt `replace` thành `true`. Lưu một gói Amee để mang thư viện theo tài liệu.
 
 ## Tự động hóa và vibe coding
 

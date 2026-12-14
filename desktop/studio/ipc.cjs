@@ -57,6 +57,26 @@ function registerStudio(deps) {
   const on = (name, fn) => ipcMain.handle(`asset:${name}`, (_event, ...args) => fn(...args));
   on('catalog', () => { exe = getExe() || null; return svc.catalog(); });
   on('list', () => svc.list());
+  on('game-scan', (id,dir) => svc.games.inspect(id,dir));
+  on('game-save', (ticket,settings,id,link) => svc.games.save(ticket,settings,id,link));
+  on('game-create', (ticket,options) => svc.games.create(ticket,options));
+  on('game-kit', (ticket,options) => require('./game-kit.cjs').saveKit(svc.games,ticket,options));
+  on('game-playable', async (ticket,id,receipt) => {
+    const report=svc.games.tested(ticket,id,receipt);
+    const name=require('./document.cjs').slug(report.doc.name)+'.html';
+    const r=await dialog.showSaveDialog(getWindow(),{defaultPath:name,filters:[{name:'HTML',extensions:['html']}]});
+    if(r.canceled||!r.filePath)return false;
+    if(path.extname(r.filePath).toLowerCase()!=='.html')throw new Error('Expected .html');
+    const checked=svc.games.tested(ticket,id,receipt);
+    writeAtomic(r.filePath,require('./game-kit.cjs').playable(checked));
+    return true;
+  });
+  on('game-test', (ticket,id,rig) => svc.games.test(ticket,id,rig===true));
+  on('game-audit', ticket => svc.games.audit(ticket));
+  on('game-godot', (ticket,id,receipt) => svc.games.godot(ticket,id,receipt,getGodot()));
+  on('game-close', ticket => {if(ticket===svc.games.ticket)svc.games.reset();});
+  on('game-optimize', (ticket,id,receipt) => svc.games.optimize(ticket,id,receipt));
+  on('game-export', (ticket,id,receipt,replace) => svc.games.export(ticket,id,receipt,replace===true));
   on('create', opts => svc.create(opts && typeof opts === 'object' ? opts : {}));
   on('open', id => svc.snapshot(id));
   on('close', id => { svc.close(id); return { ok: true }; });

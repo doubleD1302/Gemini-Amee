@@ -78,10 +78,11 @@ class StudioTools {
     if(r.doc.kind==='image'){
       out.frames=r.doc.frames.length;
       out.joints=r.doc.layers.filter(l=>l.joint).length;
+      out.poses=(r.doc.poses||[]).map(p=>p.name);
       out.actions=r.doc.tags.map(t=>t.name);
     }
     if (r.doc.kind === 'model' && this.svc.worker.available()) {
-      const c = await this.svc.checkDoc(r.doc);
+      const c = await this.svc.check(run.id, 'draft');
       Object.assign(out, { tris: c.tris, size: (c.size || []).map(x => Number(x.toFixed(3))) });
       const bad = c.issues.filter(i => i.level === 'error' && i.code !== 'empty');
       if (bad.length) out.problems = bad.slice(0, 12).map(i => `${i.part ? `${i.part}: ` : ''}${i.text}`);
@@ -115,8 +116,8 @@ class StudioTools {
   }
   _pic(png, text) { return { text, images: [{ data: png, mime: 'image/png' }] }; }
   async check_asset(_a, run) {
-    const c = await this.svc.checkDoc(this.doc(run));
-    return { text: JSON.stringify({ ...(c.tris !== undefined ? { tris: c.tris, size: c.size, parts: c.parts.map(p => ({ id: p.id, tris: p.tris })) } : { w: c.w, h: c.h, frames: c.frames }), issues: c.issues }) };
+    const c = await this.svc.check(run.id, 'draft');
+    return { text: JSON.stringify({ ...(c.tris !== undefined ? { tris: c.tris, size: c.size, parts: c.parts.map(p => ({ id: p.id, tris: p.tris })) } : { w: c.w, h: c.h, frames: c.frames }), game: c.game, issues: c.issues }) };
   }
   studio_help(a, run) { return { text: P.refText(a.topic === 'image' ? 'image' : this.doc(run).kind, String(a.topic || 'ops')) }; }
   mesh_create(a) {

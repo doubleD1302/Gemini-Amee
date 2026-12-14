@@ -149,7 +149,7 @@ class StudioAgent {
     return r;
   }
   _note(run, text) { this.svc.addChat(run.id, { role: 'info', text }); }
-  _check(run) { return this.svc.checkDoc(this.svc.docOf(run.id, 'draft')); }
+  _check(run) { return this.svc.check(run.id, 'draft'); }
 
   async _go(run) {
     const { id, job } = run, svc = this.svc, brain = this._brain(id, job.brain), base = svc.docOf(id, 'draft');
@@ -159,6 +159,7 @@ class StudioAgent {
     if (run.mode === 'build' && !base.brief) svc.applyDraft(id, [{ op: 'set_meta', brief: job.text }], 'Ghi yêu cầu');
     const start = svc.docOf(id, 'draft');
     const images = job.images.map(b => svc.store.getBlob(b)), extra = [job.images.length ? `${job.images.length} reference picture(s) from the user are attached.` : '', job.context || ''];
+    if (svc.games) extra.push(svc.games.context(id));
     if (job.scope?.region || job.scope?.parts || !job.mode || job.mode === 'edit') {
       // Chỉnh sửa: cho AI thấy hiện trạng ngay từ đầu.
       const empty = start.kind === 'model' ? !start.parts.length : !start.frames.some(f => Object.keys(f.cels).length);
@@ -166,7 +167,7 @@ class StudioAgent {
     }
     const refs = (svc.customStyles[start.style]?.refs || []).filter(b => svc.store.hasBlob(b)).slice(0, Math.max(0, 3 - images.length));
     if (refs.length && brain.fresh()) { images.splice(job.images.length, 0, ...refs.map(b => svc.store.getBlob(b))); extra.splice(1, 0, `${job.images.length ? 'After those, the next' : 'The first'} ${refs.length} attached picture(s) only show the art style to match, not what to make.`); }
-    const before = run.mode === 'build' || !svc.worker.available() && start.kind === 'model' ? [] : errors(await svc.checkDoc(start).catch(() => ({ issues: [] })));
+    const before = run.mode === 'build' || !svc.worker.available() && start.kind === 'model' ? [] : errors(await this._check(run).catch(() => ({ issues: [] })));
     const first = await this._turn(run, brain, (doc, max, history) => P.task({ doc, text: job.text, scope: job.scope, faces: job.faces, mode: run.mode, variants: run.variants, history, max, extra: extra.filter(Boolean).join(' ') }), images);
     run.reply = run.note || first.text;
     const draft = () => svc.docOf(id, 'draft');

@@ -181,12 +181,12 @@ function resolveInside(root, relative) {
   const at = locate(root, relative);
   return resolveInFolder(at.root, at.rel);
 }
-function resolveInFolder(root, relative) {
+function resolveInFolder(root, relative, options) {
   validateRelative(relative);
   const base = fs.realpathSync(root);
   const dest = path.resolve(base, relative);
   if (dest === base || !isInside(base, dest)) throw new Error('Path outside project');
-  checkSegments(base, dest);
+  checkSegments(base, dest, options);
   const stat = fs.lstatSync(dest);
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('File is not a regular file');
   const real = fs.realpathSync(dest);
@@ -815,7 +815,28 @@ function buildContext(root, question, { activePath = '', maxFiles = ctxFiles, ma
   const folderStats = { included: folderIncluded, omitted: children.size - folderIncluded, characters: folderCharacters };
   return { prompt, dataSections, included, folderStats, pinned: included.filter(p => pinned.has(p) || children.has(p)), totalFiles: index.files.length, truncated: index.truncated, characters: prompt.length };
 }
+// Studio only reads an allowlist of game files. Keep PNGs out of the text index.
+function gameReader(root) {
+  const base = fs.realpathSync(root);
+  const rules = loadGitignore(base);
+  function allowed(rel, directory) {
+    const name = path.posix.basename(rel);
+    return !name.startsWith('.') && !/[:\\]/.test(rel) && !BLOCKED_DIRS.has(name)
+      && !isPrivate(directory ? name : name.replace(/\.png$/i, '')) && !gitignored(rules, rel, directory);
+  }
+  function resolve(rel) {
+    const parts = rel.split('/');
+    for (let i=0;i<parts.length;i++) {
+      const prefix=parts.slice(0,i+1).join('/');
+      if (!parts[i] || !allowed(prefix,i<parts.length-1) || fs.lstatSync(path.join(base,prefix)).isSymbolicLink())
+        throw new Error('Excluded game path');
+    }
+    return resolveInFolder(base,rel,{image:true});
+  }
+  return {base,allowed,resolve};
+}
 module.exports = {
+  gameReader,
   scanProject, scanFolder, setExtraFolders, extraFolders, locate, folderRoot, assertWritable, absolutePath, overlaps, MAX_EXTRA_FOLDERS, projectEntries, isListable, readProjectFile, writeProjectFile, removeProjectFile, searchProject, grepPage, grepProject, buildContext, buildCondensedTree,
   resolveInside, resolveWriteTarget, isPrivate, clearScanCache, pinnedPaths, configureContext, searchCode, ensureBm25, extractTerms, parseGitignore, gitignored,
   limits: { MAX_INDEX, MAX_TEXT_BYTES, CONTEXT_DEFAULT_FILES, CONTEXT_DEFAULT_CHARS }

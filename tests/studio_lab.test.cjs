@@ -35,6 +35,49 @@ function character(s) {
   );
   return id;
 }
+test('Pose Studio · shared sampler, mirror and isolate one key without changing neighbouring eased poses',t=>{
+  assert.equal(fs.readFileSync(path.join(__dirname,'../desktop/studio/poses.cjs'),'utf8').replace(/\r\n/g,'\n'),build('lab/poses.ts'));
+  const s=studio(t),id=character(s);
+  const {capturePose}=require('../desktop/studio/poses.cjs');
+  const pose=(doc,frame,layer)=>capturePose(doc,frame).find(k=>k.layer===layer);
+  const d=s.apply(id,[
+    {op:'auto_rig'},{op:'set_layer',layer:'arm',name:'Arm L'},
+    ...[2,3,4,5,6].map(i=>({op:'add_frame',id:'f'+i,copy:'f1',ms:90})),
+    {op:'key_pose',layer:'arm',frame:'f1',angle:50,dx:8,dy:2},
+    {op:'key_pose',layer:'right',frame:'f1',angle:5,ease:'smooth'},
+    {op:'key_pose',layer:'right',frame:'f6',angle:70},
+    {op:'save_pose',frame:'f1',name:'Lift'},
+  ]).doc;
+  const op={op:'apply_pose',root:'right',pose:'Lift',frame:'f3',mirror:true};
+  const mapped=s.apply(id,[op]).doc;
+  assert.deepEqual(pose(mapped,'f3','right'),{layer:'right',angle:-50,dx:-8,dy:2});
+  for(const f of d.frames)if(f.id!=='f3')assert.deepEqual(capturePose(mapped,f.id),capturePose(d,f.id));
+  assert.deepEqual(s.undo(id).doc,d);
+  assert.throws(()=>s.apply(id,[{op:'save_pose',frame:'f1',name:'Lift'}]));
+  assert.throws(()=>M.applyImageOps(d,[{op:'remove_pose',name:'Lift'}],{actor:'agent',scope:{layers:['arm']}}));
+  s.apply(id,[{op:'lock_layer',layer:'right',locked:true}]);
+  assert.throws(()=>s.apply(id,[op]));
+  s.undo(id);
+  s.apply(id,[{op:'resize',mode:'scale',w:24,h:24}]);
+  s.close(id);
+  assert.equal(s.snapshot(id).doc.poses[0].joints.find(k=>k.layer==='arm').dx,4);
+});
+test('Pose Studio · append transition as a single reversible edit with exact duration and copied hitbox',t=>{
+  const s=studio(t),id=character(s),hitbox={x:5,y:3,w:30,h:42};
+  const d=s.apply(id,[{op:'auto_rig'},{op:'set_frame',frame:'f1',hitbox,event:'hello'},
+    {op:'save_pose',name:'Rest',frame:'f1'},
+    {op:'key_pose',layer:'body',frame:'f1',angle:35},
+    {op:'save_pose',name:'Lean',frame:'f1'}]).doc;
+  const op={op:'pose_clip',name:'Bend',frame:'f1',start:'Rest',pose:'Lean',count:12,fps:12};
+  const next=s.previewOps(id,[op]).draft.doc;
+  assert.deepEqual(next.frames[0],d.frames[0]);
+  assert.equal(next.frames.slice(1).reduce((n,f)=>n+f.ms,0),1000);
+  assert.ok(next.frames.slice(1).every(f=>!f.event&&f.hitbox.w===hitbox.w));
+  assert.equal(next.layers.find(l=>l.id==='body').joint.keys.at(-1).angle,35);
+  s.keepDraft(id);
+  assert.throws(()=>s.apply(id,[op]));
+  assert.deepEqual(s.undo(id).doc,d);
+});
 test('Skeleton · editor and agent share rig solver and mesh identity', () => {
   assert.equal(
     fs.readFileSync(path.join(__dirname, '../desktop/studio/motion.cjs'), 'utf8').replace(/\r\n/g, '\n'),

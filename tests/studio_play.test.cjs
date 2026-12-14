@@ -17,7 +17,13 @@ const has = !!findBlender(), godot = findGodot();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-play-'));
 const worker = new BlenderWorker({ dir: path.join(dir, 'b'), blobs: path.join(dir, 'data', 'blobs') });
 const svc = new StudioService({ dir: path.join(dir, 'data'), worker, getRoot: () => '' });
-test.after(async () => { worker.kill(); for (let i = 0; i < 40; i++) { try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { await new Promise(r => setTimeout(r, 250)); } } });
+test.after(async () => {
+  // Cancel thumbnail timers and let already queued renders finish before stopping Blender.
+  svc.closeAll();
+  await worker._queue;
+  worker.kill();
+  await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 16, retryDelay: 100 });
+});
 
 /** Người que: thân uốn theo xương, đầu và mũ gắn cứng, kiếm quay riêng. */
 function hero() {

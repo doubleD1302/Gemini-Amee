@@ -9,6 +9,7 @@ const S = require('./schema.cjs');
 const I = require('./images.cjs');
 const R = require('./raster.cjs');
 const Motion = require('./motion.cjs');
+const Poses = require('./poses.cjs');
 const { cutKey, cutPose } = require('./anim.cjs');
 const { OpError, slug, freeId, EASES } = require('./document.cjs');
 
@@ -166,7 +167,81 @@ function gameData(d, f, data) {
     else f.hitbox = region(d, data.hitbox);
   }
 }
+function cleanPoses(d, raw) {
+  if (!Array.isArray(raw) || raw.length > 32) fail('Tối đa 32 tư thế trong một tài liệu.');
+  const available = new Set(d.layers.filter(l => l.joint).map(l => l.id));
+  const names = new Set();
+  d.poses = [];
+  for (const pose of raw) {
+    const title = name(pose?.name);
+    if (names.has(title)) fail('Tên tư thế đã tồn tại.');
+    names.add(title);
+    if (!Array.isArray(pose.joints) || pose.joints.length > MAX_LAYERS) fail('Mốc xương không hợp lệ.');
+    const seen = new Set(), joints = [];
+    for (const k of pose.joints) {
+      if (!isObj(k) || seen.has(k.layer)) fail('Mốc xương không hợp lệ.');
+      seen.add(k.layer);
+      if (available.has(k.layer)) joints.push({layer:k.layer, angle:num(k.angle,-3600,3600,'angle'), dx:num(k.dx,-8192,8192,'dx'), dy:num(k.dy,-8192,8192,'dy')});
+    }
+    if (joints.length) d.poses.push({name:title, joints});
+  }
+  if (!d.poses.length) delete d.poses;
+}
+function poseByName(d, title) {
+  const key = name(title);
+  return d.poses?.find(p => p.name === key) || fail('Không tìm thấy tư thế đã lưu.');
+}
+function poseOptions(d, op) {
+  const root = op.root ? layerOf(d, op.root).id : undefined;
+  if (!Poses.editableJoints(d,root).length) fail('Không có khớp nào có thể chỉnh.');
+  return {root, mix:num(op.mix ?? 1, 0, 1, 'mix'), mirror:op.mirror === true};
+}
 const OPS = {
+  save_pose(d,op) {
+    const title = name(op.name), f = frameOf(d,op.frame ?? 0);
+    const joints = Poses.capturePose(d,f.id);
+    if (!joints.length) fail('Không có khớp nào có thể chỉnh.');
+    const list = d.poses ||= [], old = list.find(p => p.name === title);
+    if (old) {
+      if (op.replace !== true) fail('Tên tư thế đã tồn tại.');
+      old.joints = joints;
+    } else {
+      if (list.length >= 32) fail('Tối đa 32 tư thế trong một tài liệu.');
+      list.push({name:title,joints});
+    }
+  },
+  remove_pose(d,op) {
+    const pose = poseByName(d,op.name);
+    d.poses.splice(d.poses.indexOf(pose),1);
+  },
+  apply_pose(d,op,io,ctx) {
+    const f = frameOf(d,op.frame), pose = poseByName(d,op.pose), opt = poseOptions(d,op);
+    const before = Poses.capturePose(d,f.id), after = Poses.destination(d,before,pose,opt);
+    after.forEach((value,i) => {
+      if (['angle','dx','dy'].every(k => value[k] === before[i][k])) return;
+      const l = layerOf(d,value.layer);
+      OPS.set_joint(d,{layer:l.id,joint:Poses.isolateKey(d,l,f.id,value)},io,ctx);
+    });
+  },
+  pose_clip(d,op,io,ctx) {
+    const source = frameOf(d,op.frame ?? 0), title = name(op.name);
+    if (d.tags.some(t => t.name === title)) fail('Tên đoạn đã tồn tại.');
+    if (!Object.keys(source.cels).length) fail('Ảnh đang trống.');
+    const start = op.start ? poseByName(d,op.start) : undefined;
+    const pose = poseByName(d,op.pose), opt = poseOptions(d,op);
+    const count = int(op.count ?? 12,2,120,'count'), fps = int(op.fps ?? 12,1,60,'fps');
+    const curve = op.ease ?? 'smooth', loop = op.loop === true;
+    if (!EASES.includes(curve)) fail(`ease phải là một trong: ${EASES.join(', ')}.`);
+    if (d.frames.length + count > MAX_FRAMES) fail(`Tối đa ${MAX_FRAMES} khung hình.`);
+    if (d.layers.some(l => l.locked)) fail('Mở khóa các lớp trước khi tạo đoạn mới.');
+    const samples = Poses.transition(d,source.id,pose,opt,count,curve,loop,start);
+    const from = d.frames.length, prefix = 'pose-'+crypto.randomBytes(5).toString('hex');
+    const ids = samples.map((_,i) => prefix+'-'+i);
+    const joints = d.layers.filter(l => l.joint).map(l => ({layer:l.id,joint:Poses.appendKeys(d,l,ids,samples)}));
+    ids.forEach((id,i) => OPS.add_frame(d,{id, at:from+i, copy:source.id, ms:Math.round((i+1)*1000/fps)-Math.round(i*1000/fps)}));
+    for (const cmd of joints) OPS.set_joint(d,cmd,io,ctx);
+    OPS.set_tags(d,{tags:[...d.tags,{name:title,from,to:from+count-1,loop}]});
+  },
   cut_part(d,op,io,ctx) {
     if(ctx.scope?.region||ctx.scope?.mask)fail('Không đổi xương khi chỉ giao một vùng.');
     const l=layerOf(d,op.layer),f=frameOf(d,op.frame??0);
@@ -223,6 +298,14 @@ const OPS = {
     const count=int(op.count??8,4,32,'count'),fps=int(op.fps??12,2,60,'fps');
     const commands=Motion.motionOps(d,d.frames.indexOf(source),op.motion,count,fps,num(op.strength??1,.1,1.5,'strength'));
     for(const cmd of commands)OPS[cmd.op](d,cmd,io,ctx);
+  },
+  tune_kit(d,op,io,ctx) {
+    if(!d.kit || ctx.scope?.region || ctx.scope?.layers || ctx.scope?.mask) fail('Game Kit · scope');
+    if(Object.keys(op.stats||{}).some(key=>!Object.hasOwn(d.kit.stats,key)) || (op.text!==undefined&&!d.kit.text))fail('Game Kit · stats');
+    if(['map','hud','effect','sound'].includes(d.kit.kind))fail('Game Kit · visual settings');
+    d.kit = require('./gameplay.cjs').validateKit({
+      ...d.kit, stats:{...d.kit.stats,...op.stats}, text:op.text??d.kit.text,
+    });
   },
   set_world(d,op) {
     if(!Array.isArray(op.cells)||op.cells.length!==32*18)fail('World · 32 × 18');
@@ -364,6 +447,10 @@ const OPS = {
       if (x < right && y < bottom) f.hitbox = {x,y,w:right-x,h:bottom-y};
       else delete f.hitbox;
     }
+    if (op.mode === 'scale') for (const pose of d.poses || []) for (const k of pose.joints) {
+      k.dx = num(k.dx*w/d.w,-8192,8192,'dx');
+      k.dy = num(k.dy*h/d.h,-8192,8192,'dy');
+    }
     for (const { joint: j } of d.layers) if (j) {
       const scale = op.mode === 'scale';
       j.x = Math.max(0,Math.min(w,scale ? j.x*w/d.w : j.x+ox));
@@ -448,11 +535,14 @@ function applyImageOps(doc, ops, { actor = 'user', scope = null, io } = {}) {
   ops.forEach((op, i) => {
     try {
       if (!isObj(op)) fail('lệnh phải là đối tượng có "op".');
+      if (actor !== 'user' && (scope?.layers || scope?.mask || scope?.region) && ['save_pose','remove_pose','pose_clip'].includes(op.op))
+        fail('Chỉ có thể sửa thư viện tư thế và tạo đoạn mới khi được giao toàn bộ ảnh.');
       if (op.op === 'lock_layer') { if (actor !== 'user') fail('Chỉ người dùng được khoá lớp.'); const l = layerOf(next, op.layer); if (op.locked) l.locked = true; else delete l.locked; return; }
       if (!Object.hasOwn(OPS, op.op)) fail(`không có lệnh "${op.op}" (có: ${Object.keys(OPS).join(', ')}).`);
       OPS[op.op](next, op, io, { scope: actor === 'user' ? null : scope });
     } catch (e) { throw new OpError(`Lệnh ${i + 1}${op && op.op ? ` (${op.op})` : ''}: ${e.message}`); }
   });
+  if(next.poses) cleanPoses(next,next.poses);
   if(next.game) OPS.set_game(next,{...next.game});
   guard(doc, next, actor, scope);
   return { doc: next, changed: next.layers.filter(l => next.frames.some(f => doc.frames.find(g => g.id === f.id)?.cels[l.id] !== f.cels[l.id])).map(l => l.id), created: next.layers.filter(l => !doc.layers.some(x => x.id === l.id)).map(l => l.id) };
@@ -521,7 +611,7 @@ function mergeImageDraft(base, current, draft) {
       else o[key] = clone(f[key]);
     }
   }
-  for (const k of ['name', 'type', 'style', 'notes', 'brief', 'pixel', 'palette', 'grid', 'auto', 'nine', 'tile', 'game', 'world']) if (!eq(base[k], current[k])) out[k] = clone(current[k]);
+  for (const k of ['name', 'type', 'style', 'notes', 'brief', 'pixel', 'palette', 'grid', 'auto', 'nine', 'tile', 'game', 'world', 'poses', 'kit']) if (!eq(base[k], current[k])) out[k] = clone(current[k]);
   for (const l of out.layers) if (l.joint) {
     if (!out.layers.some(p=>p.id===l.joint.parent && p.joint)) l.joint.parent = null;
     l.joint.keys = l.joint.keys.filter(k=>out.frames.some(f=>f.id===k.frame));
@@ -531,6 +621,7 @@ function mergeImageDraft(base, current, draft) {
   }
   if (!eq(base.tags,current.tags)) out.tags = clone(current.tags);
   out.tags = out.tags.filter(t => t.to < out.frames.length);
+  if(out.poses) cleanPoses(out,out.poses);
   if(out.game) OPS.set_game(out,{...out.game});
   return { doc: out, conflicts };
 }
@@ -559,6 +650,8 @@ function sanitizeImage(raw) {
   OPS.set_meta(d, Object.fromEntries(['type', 'style', 'notes', 'brief', 'tile', 'palette', 'grid', 'auto', 'nine'].filter(k => raw[k] !== undefined).map(k => [k, raw[k]])));
   OPS.set_tags(d, { tags: raw.tags || [] });
   if (raw.world) OPS.set_world(d,raw.world);
+  if (raw.kit) d.kit = require('./gameplay.cjs').validateKit(raw.kit);
+  if (raw.poses) cleanPoses(d,raw.poses);
   if (raw.game) OPS.set_game(d,raw.game);
   return d;
 }
@@ -571,9 +664,13 @@ const IMAGE_REFERENCE = `Coordinates are pixels, origin top-left. layer/frame de
 - add_frame {id?, copy?, at?, ms?} · set_frame {frame, ms?, event?, hitbox?:{x,y,w,h}} (event and collision box are local to this frame, null clears) · remove_frame {frame} · move_frame {frame, at} · set_tags {tags:[{name, from, to, loop}]} (frame indexes)
 - cut_part {layer,frame?,id,name,points:[[x,y],...],x?,y?,defer?} separate one polygon into a child layer. For an unrigged character split limbs first with defer:true and then auto_rig. mesh_2d {layer,frame,side,points:[[x,y],...]} deform cel with side × side destination points in row order (2..9).
 - auto_rig {frame?} infer missing joints from visible cels. Use Body, Head, Eye L/R, Upper Arm L/R, Forearm L/R, Hand L/R, Thigh L/R, Shin L/R, Foot L/R layer names. Set custom pivots if needed.
+- save_pose {name,frame,replace?:true} stores the sampled local transforms of all rigged layers. Up to 32 named poses. remove_pose {name} deletes one pose.
+- apply_pose {frame,pose,root?,mirror?,mix?} blend a named pose into ONE frame, preserving all other poses. Optional root restricts edits to that layer and descendants. mirror swaps matching L/R joints and reflects local X and angle. mix is 0..1.
+- pose_clip {name,frame,pose,start?,root?,mirror?,mix?,count?:2..120,fps?:1..60,ease?,loop?} append a new editable transition using cels and hitbox from frame, from the frame or named start pose to the named destination pose. loop returns to the start. Requires unlocked layers. Add events separately.
 - key_pose {layer,frame,angle?,dx?,dy?,ease?} updates one key, preserves other keys. ik_2d {layer,frame,tip:{x,y},target:{x,y},flip?} use a child bone, rest tip in canvas pixels, world target. Provide from and to indexes to pin the tip over multiple frames.
 - spring_2d {layer,from?,to?,loop?,hz?,damping?,wind?} bake joint motion in a frame range. motion_2d {frame?,motion:"Idle"|"Walk"|"Run"|"Jump"|"Land"|"Climb"|"Wave"|"Float"|"Blink"|"Dash",count?:4..32,fps?:2..60,strength?:0.1..1.5} appends an editable action copied from the given frame.
 - set_game {states?:{idle,walk,run,jump,fall,land},skins?:[{name,layers}]} use existing tag names and layer ids.
+- tune_kit {stats?:{...},text?} changes existing Game Kit gameplay parameters and dialogue on the whole asset. Read kit with asset_read first. Use integer values and existing stat keys. Artwork and links remain unchanged.
 - set_joint {layer, joint:{x,y,parent,keys:[{frame,angle,dx,dy,ease?}]}} (parent is a layer id or null, angle in degrees, ease to next key: linear/smooth/in/out/step/bounce/elastic)
 - draw {layer?, frame?, shapes:[{shape:"rect",x,y,w,h,r?}|{shape:"ellipse",x,y,rx,ry?}|{shape:"polygon",points}|{shape:"line",points}|{shape:"path",d:"M0 0 C…Z"}, each with fill?, stroke?, width?, opacity?, erase?]} — fill/stroke: "#rrggbb", "#rrggbbaa" or {type:"linear"|"radial",from:[x,y],to:[x,y],stops:[[0,"#.."],[1,"#.."]]}
 - pixels {x?, y?, rows:["..aab"], key:{"a":"#rrggbb","x":null}} — one character per pixel, "." keeps the pixel, null erases. Best for pixel art

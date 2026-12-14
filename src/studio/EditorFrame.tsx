@@ -1,11 +1,12 @@
 import { Recipes } from './lab/Recipes';
 import { useLayout } from './lab/UI';
 import { diagnostic } from './diagnostic';
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleCheck, Download, Gamepad2, History, Loader2, MessageSquare, PanelRight, Redo2, ShieldCheck, Sparkles, Square, TriangleAlert, Undo2, X } from 'lucide-react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleCheck, Download, Gamepad2, History, Maximize, Minimize, Loader2, MessageSquare, PanelRight, Redo2, ShieldCheck, Sparkles, Square, TriangleAlert, Undo2, X } from 'lucide-react';
 import { t } from '../i18n';
 import { api, errText, type CheckResult, type EngineResult, type Issue, type Snapshot, type Which } from './types';
 
+export const typing = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !(el instanceof HTMLInputElement && /^(range|checkbox|color|button)$/.test(el.type)); };
 export type Notify = (text: string, actions?: { label: string; run: () => void }[]) => void;
 interface Props {
   workbench?: React.ReactNode;
@@ -20,10 +21,30 @@ const saveBool = (k: string, v: boolean) => { try { localStorage.setItem(k, v ? 
 /** Menu nổi dưới một nút, đóng khi bấm ra ngoài hoặc Esc. */
 export function Menu({ button, title, children, align = 'left', className = '', disabled, up }: { button: React.ReactNode; title: string; children: (close: () => void) => React.ReactNode; align?: 'left' | 'right'; className?: string; disabled?: boolean; up?: boolean }) {
   const [open, setOpen] = useState(false), ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const anchor = ref.current!;
+    const menu = anchor.querySelector<HTMLElement>('.st-pop')!;
+    function place() {
+      const box = anchor.getBoundingClientRect();
+      const above = box.top - 55, below = window.innerHeight - box.bottom - 12;
+      const height = Math.min(menu.scrollHeight + 2, 460);
+      const upwards = up ? above >= height || above > below : below < height && above > below;
+      menu.style.top = upwards ? 'auto' : 'calc(100% + 6px)';
+      menu.style.bottom = upwards ? 'calc(100% + 6px)' : 'auto';
+      menu.style.maxHeight = Math.max(90, Math.min(460, upwards ? above : below)) + 'px';
+      menu.style.translate = '';
+      const {left,right} = menu.getBoundingClientRect();
+      menu.style.translate = Math.max(8-left, Math.min(0,window.innerWidth-right-8)) + 'px';
+    }
+    place();
+    window.addEventListener('resize',place);
+    return () => window.removeEventListener('resize',place);
+  },[open,up]);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); ref.current?.querySelector('button')?.focus(); } };
     window.addEventListener('pointerdown', away, true);
     window.addEventListener('keydown', esc, true);
     return () => { window.removeEventListener('pointerdown', away, true); window.removeEventListener('keydown', esc, true); };
@@ -50,6 +71,17 @@ export function BlobImg({ id, alt = '', className }: { id: string; alt?: string;
 export function EditorFrame(p: Props) {
   const { snap, call } = p, d = snap.draft, doc = snap.doc;
   const {layout,grip,bar}=useLayout(doc.kind);
+  const [focus, setFocus] = useState(false);
+  const focusLabel = focus ? t('Thoát chế độ tập trung') : t('Chế độ tập trung');
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'F8' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      setFocus(v => !v);
+    };
+    window.addEventListener('keydown',key,true);
+    return () => window.removeEventListener('keydown',key,true);
+  }, []);
   const [chatOn, setChatOn] = useState(() => readBool('gps.studio.chat', true)), [rightOn, setRightOn] = useState(() => readBool('gps.studio.right', true));
   const [check, setCheck] = useState<CheckResult | 'busy' | null>(null), [exporting, setExporting] = useState(false), [engine, setEngine] = useState<EngineResult | 'busy' | null>(null);
   useEffect(() => { setCheck(null); }, [snap.doc, p.which]);
@@ -68,7 +100,7 @@ export function EditorFrame(p: Props) {
   const tryEngine = async () => { setEngine('busy'); try { const r = await api().engineCheck(snap.id); setEngine(r); if (!r) p.onError(t('Chưa tìm thấy Godot trên máy này.')); } catch (e) { setEngine(null); p.onError(errText(e)); } };
   const list = check && check !== 'busy' ? check.issues : [];
   return (
-    <div className="st-editor">
+    <div className={'st-editor'+(focus?' focused':'')}>
       <header className="st-head">
         <button type="button" className="st-tool" title={t('Về thư viện')} aria-label={t('Về thư viện')} onClick={p.onBack}><ArrowLeft size={16} /></button>
         <input className="st-name" key={doc.name} defaultValue={doc.name} maxLength={80} aria-label={t('Tên asset')} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') e.currentTarget.blur(); }} onBlur={e => { const v = e.target.value.trim(); if (v && v !== doc.name) p.rename(v); else e.target.value = doc.name; }} />
@@ -93,8 +125,9 @@ export function EditorFrame(p: Props) {
           <h4>{t('Đưa vào dự án (assets/amee)')}</h4>{p.exports.map(f => <button key={f} type="button" onClick={() => { close(); void toProject(f); }}>{t(FORMAT[f] || f)}</button>)}
           <h4>{t('Lưu thành tệp…')}</h4>{[...p.exports, 'ameeasset'].map(f => <button key={f} type="button" onClick={() => { close(); void toFile(f); }}>{t(FORMAT[f] || f)}</button>)}
         </div>}</Menu>
-        <button type="button" className={`st-tool ${chatOn ? 'on' : ''}`} title={t('Khung chat AI')} aria-label={t('Khung chat AI')} onClick={() => { setChatOn(!chatOn); saveBool('gps.studio.chat', !chatOn); }}><MessageSquare size={15} /></button>
-        <button type="button" className={`st-tool ${rightOn ? 'on' : ''}`} title={t('Bảng thuộc tính')} aria-label={t('Bảng thuộc tính')} onClick={() => { setRightOn(!rightOn); saveBool('gps.studio.right', !rightOn); }}><PanelRight size={15} /></button>
+        <button type="button" className={'st-tool'+(focus?' on':'')} title={focusLabel+' (F8)'} aria-label={focusLabel} aria-pressed={focus} aria-keyshortcuts="F8" onClick={() => setFocus(!focus)}>{focus ? <Minimize size={15}/> : <Maximize size={15}/>}</button>
+        <button type="button" className={`st-tool ${chatOn ? 'on' : ''}`} title={t('Khung chat AI')} aria-label={t('Khung chat AI')} onClick={() => { setFocus(false); setChatOn(!chatOn); saveBool('gps.studio.chat', !chatOn); }}><MessageSquare size={15} /></button>
+        <button type="button" className={`st-tool ${rightOn ? 'on' : ''}`} title={t('Bảng thuộc tính')} aria-label={t('Bảng thuộc tính')} onClick={() => { setFocus(false); setRightOn(!rightOn); saveBool('gps.studio.right', !rightOn); }}><PanelRight size={15} /></button>
       </header>
       <div className="lab-bar"><strong>STUDIO {doc.kind==='image'?'2D':'3D'}</strong>{p.workbench}<Recipes doc={doc} disabled={!!p.snap.draft}/><i className="st-gap"/>{bar}</div>
       <div className={'st-body '+(layout.swap?'reversed':'')}>

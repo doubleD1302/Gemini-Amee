@@ -1,0 +1,247 @@
+.gp-bar .gp-kit {
+  margin-left: auto;
+  color: var(--accent);
+}
+dialog.lab:has(.gk) {
+  width: min(1260px, 96vw);
+}
+.gk {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr) minmax(260px, 25%);
+  height: min(700px, calc(89vh - 116px));
+  min-height: 430px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.gk nav,
+.gk section,
+.gk aside,
+.gk fieldset,
+.gk-actions {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 12px;
+  margin: 0;
+  padding: 14px;
+  border: 0;
+}
+.gk nav,
+.gk section,
+.gk aside {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.gk nav {
+  gap: 4px;
+  border-right: 1px solid var(--border-subtle);
+  padding: 10px;
+}
+.gk nav strong {
+  font-size: 17px;
+  margin: 6px 8px 0;
+  color: var(--accent);
+}
+.gk nav small {
+  padding: 0 8px 6px;
+}
+.gk nav .st-tool {
+  justify-content: flex-start;
+}
+.gk nav .gk-kind {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  text-align: left;
+  border-radius: 8px;
+  padding: 5px 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.gk-kind img {
+  width: 28px;
+  height: 28px;
+  image-rendering: pixelated;
+  object-fit: contain;
+}
+.gk-kind:hover,
+.gk [aria-pressed='true'] {
+  background: var(--bg-elev-3);
+  color: var(--accent);
+}
+.gk .gk-kind[aria-pressed='true'],
+.gk .st-btn[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.gk section {
+  background: var(--bg-app);
+}
+.gk-row,
+.gk-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gk-row b {
+  margin-right: auto;
+}
+.gk-row select {
+  max-width: 68%;
+  flex: 1;
+  min-width: 125px;
+}
+.gk-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  background:
+    radial-gradient(#38435e 1px, transparent 1px) 0 0/16px 16px,
+    #171e30;
+  border-radius: 12px;
+  overflow: hidden;
+  flex: 1 0 225px;
+}
+.gk-stage:has(.gk-map) {
+  flex: 1 0 auto;
+  min-height: 175px;
+}
+.gk-stage canvas {
+  image-rendering: pixelated;
+  touch-action: none;
+  max-width: 100%;
+  outline-offset: -2px;
+}
+.gk-stage .gk-map {
+  width: min(100%, 75vh);
+  height: auto;
+}
+.gk section:has(.gk-game) .gk-map {
+  width: min(100%, 61vh);
+}
+.gk section:has(.gk-game) {
+  gap: 8px;
+}
+.gk aside {
+  scroll-padding-bottom: 106px;
+}
+.gk .gk-row input[type='range'] {
+  flex: 1;
+  width: auto;
+  min-width: 100px;
+}
+.gk .gk-actions {
+  bottom: 0;
+  position: sticky;
+  background: var(--bg-surface);
+}
+.gk-stage .gk-icon {
+  width: min(240px, 75%);
+  max-height: 100%;
+  object-fit: contain;
+}
+.gk-row .st-btn {
+  font-size: 12px;
+  padding: 4px 9px;
+}
+.gk-row label,
+.gk aside label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.gk .gk-game {
+  display: grid;
+  gap: 8px;
+}
+.gk-stats span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-surface);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.gk-stats span:first-child {
+  color: #fc8b9e;
+}
+.gk-stats span:nth-child(2) {
+  color: #7dc5ff;
+}
+.gk-stats span:nth-child(3) {
+  color: #e8b94e;
+}
+.gk aside {
+  border-left: 1px solid var(--border-subtle);
+  gap: 14px;
+}
+.gk aside fieldset {
+  padding: 0;
+  flex: none;
+}
+.gk aside input:not([type='color']),
+.gk aside select {
+  max-width: 56%;
+  min-width: 0;
+  height: 32px;
+}
+.gk aside input[type='color'] {
+  padding: 2px;
+  width: 54px;
+  height: 30px;
+}
+.gk aside textarea {
+  resize: vertical;
+  width: 100%;
+}
+.gk-actions {
+  margin-top: auto;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.gk blockquote {
+  margin: 0;
+  border-left: 3px solid var(--accent);
+  padding: 8px 12px;
+  background: var(--bg-surface);
+}
+@media (max-width: 950px) {
+  .gk {
+    grid-template-columns: 150px minmax(0, 1fr) 232px;
+  }
+  .gk nav,
+  .gk section,
+  .gk aside {
+    padding: 8px;
+  }
+  .gk nav .gk-kind {
+    gap: 4px;
+  }
+}
+@media (max-width: 760px) {
+  .gk {
+    height: auto;
+    grid-template-columns: 1fr;
+  }
+  .gk nav {
+    flex-direction: row;
+    align-items: center;
+  }
+  .gk nav strong,
+  .gk nav small {
+    display: none;
+  }
+  .gk aside {
+    border-left: 0;
+  }
+  .gp-bar .gp-workspace {
+    max-width: 45%;
+  }
+  .gp-bar .gp-workspace:has(select) button {
+    font-size: 0;
+    padding: 2px;
+    min-width: 18px;
+    gap: 0;
+  }
+}

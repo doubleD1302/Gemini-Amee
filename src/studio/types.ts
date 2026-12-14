@@ -1,5 +1,6 @@
 // Kiểu dữ liệu của Studio, khớp với desktop/studio/document.cjs và imagedoc.cjs.
 import { diagnostic } from './diagnostic';
+import type { Kit, KitAsset } from './lab/gameplay';
 export type Vec3 = [number, number, number];
 export type Src = { kind: string } & Record<string, unknown>;
 export type Mod = { id: string; type: string; off?: boolean } & Record<string, unknown>;
@@ -22,7 +23,11 @@ export interface ModelDoc {
 export interface Layer { joint?: import('./anim').Joint; mask?: string; group?: string; groupHidden?: boolean; id: string; name: string; opacity: number; blend: string; hidden?: boolean; locked?: boolean }
 export interface Frame { id: string; ms: number; cels: Record<string, string>; event?: string; hitbox?: { x: number; y: number; w: number; h: number } }
 export interface WorldMap {cells:number[];seed:number;hour:number;biome:number}
+export interface PoseValue { layer:string; angle:number; dx:number; dy:number }
+export interface SavedPose { name:string; joints:PoseValue[] }
 export interface ImageDoc {
+  kit?:Kit;
+  poses?:SavedPose[];
   world?:WorldMap;
   game?: { states: Partial<Record<'idle'|'walk'|'run'|'jump'|'fall'|'land',string>>; skins:{name:string;layers:string[]}[] };
   v: 1; id: string; kind: 'image'; name: string; type: string; style: string; notes: string; brief: string; set?: string;
@@ -64,7 +69,35 @@ export interface BatchItem { name: string; type: string; text: string; asset: st
 export interface Batch { set: string; kind: 'model' | 'image'; style: string; status: 'running' | 'paused' | 'done'; why?: string; judging?: boolean; items: BatchItem[]; verdict: { score: number; same: boolean; summary: string; odd: { i: number; problem: string }[] } | null }
 export type Which = 'doc' | 'draft' | 'base';
 
+export interface GameLimits {side:number;mib:number;tris:number}
+export interface GameInfo {dir:string;engine:string;marker?:string;viewport?:number[]}
+export interface GameScan {
+  kits: KitAsset[];
+  ticket:string;root:string;games:GameInfo[];game:GameInfo;profile:GameLimits;folder:string;image:string;model:string;
+  inventory:{file:string;w?:number;h?:number;bytes:number;duplicate?:string;invalid?:boolean;source?:string}[];
+  typical?:number[];missing:{file:string;source:string}[];checked:number;truncated:boolean;linked:boolean;linkedDir?:string;
+  assets:{id:string;name:string;kind:string}[];
+}
+export interface GameReport {
+  receipt:string;format:string;issues:Issue[];over:boolean;large:boolean;canOptimize:boolean;
+  files:{name:string;bytes:number;replace:boolean}[];tris?:number;frames?:number;joints?:number;events?:number;
+  sheet?:{w:number;h:number;bytes:number;resize?:{w:number;h:number;bytes:number}};
+}
+export interface GameAudit {
+  id:string; issues:Issue[]; tris?:number; sheet?:GameReport['sheet']; over?:boolean; draft?:boolean;
+}
 export interface StudioApi {
+  gamePlayable(ticket:string,id:string,receipt:string):Promise<boolean>;
+  gameKit(ticket:string,options:{kit:Kit;name:string;id?:string;revision?:string;starter?:boolean}):Promise<string>;
+  gameAudit(ticket:string):Promise<GameAudit[]>;
+  gameScan(id:string|null,dir?:string):Promise<GameScan|null>;
+  gameSave(ticket:string,settings:GameLimits,id:string|null,link:boolean):Promise<GameLimits>;
+  gameCreate(ticket:string,options:{mode:string;file?:string;name:string}):Promise<string>;
+  gameTest(ticket:string,id:string,rig:boolean):Promise<GameReport>;
+  gameGodot(ticket:string,id:string,receipt:string):Promise<EngineResult|null>;
+  gameClose(ticket:string):Promise<void>;
+  gameOptimize(ticket:string,id:string,receipt:string):Promise<{tris?:number;sheet?:GameReport['sheet']}>;
+  gameExport(ticket:string,id:string,receipt:string,replace:boolean):Promise<ExportResult>;
   saveWebm(bytes:Uint8Array): Promise<boolean>;
   catalog(): Promise<Catalog>;
   list(): Promise<AssetRow[]>;

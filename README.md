@@ -46,7 +46,11 @@ In **Studio → 2D**, open **Sample character** to try the 24-frame Idle, Run an
 3. In **Game**, enter a frame event such as `step` or `land`. Click **Draw selection**, drag a rectangle and click **Use selection** to set the hitbox.
 4. Export **Sprite sheet + JSON**. Each animation has zero-based, inclusive `from` and `to` indices. Each frame stores its duration in `ms` and can include one `event` and one `hitbox`. Hitbox coordinates `x` and `y` are pixel offsets from the frame’s top-left corner, with width `w` and height `h`.
 
-### Studio 1.0
+### Studio 1.1
+
+Select a game folder in **Game Project** to inspect resources, set texture and triangle limits, test linked assets and review files before export. Each game keeps its own settings.
+
+Start from one of 12 **Game Kit** templates or generate a playable level with linked assets. Paint tiles, try the level in Studio and save an offline HTML demo. **Pose Studio** lets you save, blend and animate poses. Press **Ctrl+F** to search the library or **F8** to focus on the 2D or 3D editor.
 
 Open **Rig & Mesh** to connect cutout layers, solve a two-bone chain, pin a hand or foot over a clip, or bake secondary motion. **AI Director** previews ten local presets. Its game draft fills missing actions, builds a rig and assigns states for **Game Preview**. Test movement with A/D, Shift and Space.
 

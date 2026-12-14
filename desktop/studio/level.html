@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; media-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Game Kit</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#ecf3f7;background:radial-gradient(ellipse at top,#20334a,#0b111e 75%);min-height:100vh;font:15px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:16px}
+header,section,footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+header{justify-content:space-between}h1{font-size:clamp(20px,4vw,32px);margin:0;letter-spacing:-.03em}
+small{font-size:11px;letter-spacing:.2em;font-weight:bold;color:#80e8cf}
+section{margin:14px 0 8px}
+span,button{border-radius:10px;padding:7px 12px;background:#1a263b;font-weight:650}
+span:first-child{color:#ff9eaa}span:nth-child(2){color:#7ed9ff}span:nth-child(3){color:#ffda8a}
+canvas{display:block;width:100%;max-width:92vh;margin:auto;border-radius:12px;image-rendering:pixelated;box-shadow:0 8px 28px #050b1466}
+footer{margin-top:16px}
+button{color:inherit;border:1px solid #ffffff20;font:inherit;cursor:pointer;min-height:42px;min-width:45px;touch-action:manipulation}
+button:active{transform:translateY(1px)}button:hover{border-color:#8be7dd}
+button[data-key="cast"]{background:#9aefdc;color:#142831;font-weight:bold}
+p{margin:8px 0;color:#b0c1db;overflow-wrap:anywhere}#status{color:#acffe4;font-size:17px}
+#goal{margin-left:auto;color:#ffe4a0;overflow-wrap:anywhere}
+@media(max-width:600px){main{padding:12px}span,button{padding:6px 9px}body{font-size:13px}footer{gap:5px}#goal{width:100%}}
+</style>
+<main>
+<header><div><small>AMEE / GAME KIT</small><h1></h1></div><button data-key="restart">↻ Chơi lại</button></header>
+<section><span id="hp"></span><span id="mana"></span><span id="gold"></span><span id="bonus"></span><div id="goal"></div></section>
+<canvas width="640" height="384" aria-label="Bản đồ"></canvas>
+<footer>
+<button data-key="left">←</button><button data-key="up">↑</button><button data-key="down">↓</button><button data-key="right">→</button>
+<button data-key="cast"></button><button data-key="wait">Chờ</button><button data-key="audio">Âm thanh ✓</button>
+</footer>
+<p id="status" role="status"></p><p id="quest"></p>
+<p>Di chuyển bằng WASD hoặc phím mũi tên. Space để dùng phép, E để chờ. Nhặt vật phẩm, gặp NPC và đi tới cổng vàng.</p>
+</main>
+<script>
+'use strict';
+const rules={};
+(function(exports){
+/*RULES*/
+})(rules);
+const data=/*DATA*/null;
+const {level,images,audio}=data,team=Object.fromEntries(Object.entries(level.assets).map(([id,a])=>[id,a.kit]));
+const get=k=>team[k]||rules.preset(k);
+const select=s=>document.querySelector(s);
+const set=(s,text)=>{select(s).textContent=text};
+document.title=level.name;
+set('h1',level.name);
+const icons={5:'item',6:'enemy',7:'npc',8:'shop',9:'relic'};
+const canvas=select('canvas'),g=canvas.getContext('2d'),sprites={};
+g.imageSmoothingEnabled=false;
+for(const [k,png] of Object.entries(images)){const img=new Image();img.src='data:image/png;base64,'+png;sprites[k]=img}
+let state=rules.startLevel(level.map,team),castAt=-10000,sound=!!audio;
+const clip=audio?new Audio('data:audio/wav;base64,'+audio):null;
+select('[data-key=audio]').hidden=!audio;
+function update(){
+const s=state,q=team.quest;
+set('#hp','♥ '+s.hp+' / '+get('hero').stats.hp);
+set('#mana','MP '+s.mana);
+set('#gold','◆ '+s.gold);
+set('#bonus','✦ +'+s.bonus+' · ◈ '+s.barrier);
+set('#goal',q?level.assets.quest.name+' · '+s.counts[q.variant]+' / '+q.stats.target+(s.done?' ✓':''):'');
+set('#quest',q?.text||'');
+set('[data-key=cast]',(level.assets.skill?.name||'Phép')+(s.cooldown?' · '+s.cooldown:' · '+get('skill').stats.cost+' MP'));
+const msg={item:'Đã nhặt vật phẩm',relic:'Đã trang bị bảo vật',talk:get('npc').text,contact:'Chạm quái',bought:'Đã mua hàng',shop:'Hết hàng hoặc thiếu vàng',cast:'Đã dùng kỹ năng',mana:'Thiếu năng lượng',quest:'Hoàn thành nhiệm vụ trước khi qua cổng',cooldown:'Đang hồi chiêu'};
+set('#status',s.won?'Đã qua màn!':s.hp===0?'Hết máu. Bấm Chơi lại.':'Lượt '+s.turns+' · '+(msg[s.message]||'Khám phá bản đồ'));
+}
+const actions={left:-1,right:1,up:-20,down:20,wait:'wait',cast:'cast'};
+function act(key){
+if(key==='restart'){state=rules.startLevel(level.map,team);castAt=-10000}
+else if(key==='audio'){sound=!sound;set('[data-key=audio]',sound?'Âm thanh ✓':'Âm thanh ×')}
+else if(Object.hasOwn(actions,key)){
+ const old=state;
+ state=rules.play(state,team,actions[key]);
+ if(state.turns!==old.turns){
+ if(state.message==='cast')castAt=performance.now();
+ if(sound&&['item','cast','bought','relic'].includes(state.message)){clip.currentTime=0;clip.play().catch(()=>{})}
+ }
+}
+update();
+}
+const keys={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',a:'left',w:'up',s:'down',d:'right',' ':'cast',e:'wait',r:'restart'};
+document.addEventListener('keydown',e=>{if(Object.hasOwn(keys,e.key)){e.preventDefault();act(keys[e.key])}});
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>act(b.dataset.key));
+function render(now){
+ const ready=img=>img?.complete&&img.naturalWidth;
+ if(ready(sprites.map))g.drawImage(sprites.map,0,0,640,384);
+ function sprite(slot,i,w=32,ms=now){
+ const img=sprites[slot];if(!ready(img))return;
+ const frames=level.assets[slot]?.frames;
+ const x=(i%20)*32+16-w/2,y=Math.floor(i/20)*32+16-w/2;
+ if(!frames){g.drawImage(img,x,y,w,w);return}
+ let t=ms%frames.reduce((a,f)=>a+f.ms,0);
+ const f=frames.find(f=>(t-=f.ms)<0)||frames[0];
+ g.drawImage(img,f.x,f.y,f.w,f.h,x,y,w,w);
+ }
+ state.cells.forEach((v,i)=>{
+ if(icons[v])sprite(icons[v],i);
+ if(v===6){g.fillStyle='#ff8e88';g.fillRect(i%20*32,Math.floor(i/20)*32,32*state.monsters[i]/get('enemy').stats.hp,3)}
+ });
+ const radius=get('skill').stats.radius*32;
+ g.strokeStyle='#dafff677';g.lineWidth=2;g.beginPath();g.arc(state.at%20*32+16,Math.floor(state.at/20)*32+16,radius,0,Math.PI*2);g.stroke();
+ sprite('hero',state.at,36);
+ if(now-castAt<720)sprite('skill',state.at,2*radius,now-castAt);
+ if(state.won||state.message==='item')sprite('effect',state.at,58);
+ requestAnimationFrame(render);
+}
+update();requestAnimationFrame(render);
+</script>
+</html>

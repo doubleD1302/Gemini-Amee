@@ -68,6 +68,7 @@ export function Recipes({ doc, disabled }: { doc: Doc; disabled: boolean }) {
           })),
           frames: doc.frames.map((f) => f.id),
           tags: doc.tags,
+          poses: doc.poses?.map((p) => p.name),
         }
       : { parts: doc.parts.map((p) => ({ id: p.id, name: p.name })), bones: doc.rig?.bones.map((b) => b.id) };
   return (

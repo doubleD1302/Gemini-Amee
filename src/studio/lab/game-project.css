@@ -1,0 +1,187 @@
+.gp-bar {
+  justify-content: space-between;
+  padding: 3px 12px;
+}
+.gp-workspace {
+  display: flex;
+  align-items: center;
+  max-width: 65%;
+  min-width: 0;
+  gap: 8px;
+}
+.gp-bar .gp-workspace select {
+  min-width: 80px;
+  width: clamp(120px, 24vw, 360px);
+  height: 29px;
+  background: var(--bg-input);
+  color: var(--text-main);
+  border-radius: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-medium);
+}
+.gp-bar .st-tool {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  justify-content: flex-start;
+}
+.gp-bar .st-tool svg {
+  flex: none;
+}
+.gp {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.gp:disabled {
+  cursor: progress;
+}
+.gp .gp-top,
+.gp-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.gp > .gp-top,
+.gp > p,
+.gp > [role='status'] {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.gp-top select,
+.gp-top input[type='search'] {
+  flex: 1;
+  min-width: 135px;
+}
+.gp .gp-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 31%);
+  border-top: 1px solid var(--border-subtle);
+}
+.gp .lab-stack,
+.gp .lab-side {
+  max-height: 65vh;
+  overflow: auto;
+}
+.gp .lab-stack {
+  background: var(--bg-app);
+}
+.gp :is(p, small) {
+  display: block;
+  margin: 0;
+  line-height: 1.5;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.gp .gp-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px;
+}
+.gp-metrics > div {
+  padding: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.gp-metrics b {
+  display: block;
+  font-size: 17px;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+.gp label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+}
+.gp input[type='number'] {
+  width: 105px;
+}
+.gp label:has(input[type='checkbox']) {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.gp input:not([type='checkbox']),
+.gp select {
+  border: 1px solid var(--border-medium);
+  padding: 7px 9px;
+  background: var(--bg-input);
+  border-radius: 7px;
+  color: var(--text-main);
+  max-width: 100%;
+}
+.gp .st-btn,
+.gp .st-tool {
+  height: auto;
+  min-height: 30px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gp .gp-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.gp-entry button {
+  flex: none;
+}
+.gp summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.gp .gp-review {
+  background: var(--bg-surface);
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  display: grid;
+  gap: 8px;
+}
+.gp-review .gp-top {
+  justify-content: space-between;
+}
+.gp-meter {
+  display: grid;
+  grid-template-columns: minmax(115px, 32%) 1fr 48px;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+  accent-color: var(--accent);
+}
+.gp-meter progress {
+  width: 100%;
+  height: 9px;
+}
+.gp-meter b {
+  text-align: right;
+}
+.gp-meter.over,
+.gp p.gp-warning {
+  color: var(--warning);
+  accent-color: var(--warning);
+}
+@media (max-width: 780px) {
+  .gp .gp-main {
+    grid-template-columns: 1fr;
+  }
+  .gp .lab-stack,
+  .gp .lab-side {
+    max-height: none;
+  }
+  .gp label {
+    flex-wrap: wrap;
+  }
+}

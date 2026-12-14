@@ -56,6 +56,7 @@ class StudioService {
   constructor({ dir, worker, getRoot = () => null, emit = () => {}, writeTarget, toPng = null, now = Date.now, saveMs = SAVE_MS, thumbMs = THUMB_MS }) {
     Object.assign(this, { dir, worker, getRoot, emit, writeTarget, toPng, now, saveMs, thumbMs });
     this.store = new StudioStore(dir);
+    this.games = new (require('./game-project.cjs').GameProjects)(this);
     this.opened = new Map();
     this._images = new Map();
     this._busyTmp = new Set();
@@ -179,6 +180,7 @@ class StudioService {
   close(id) { this._idle(id); const s = this.opened.get(id); if (!s) return; this.save(id); clearTimeout(s.thumbTimer); this.opened.delete(id); }
   /** Gọi khi đổi dự án hoặc thoát app (lượt agent đã được dừng trước đó). */
   closeAll() {
+    this.games.reset();
     for (const [id, s] of this.opened) { try { if (s.draft?.state === 'running') s.draft.state = 'ready'; this.save(id); } catch { /* giữ bản đã lưu trước */ } clearTimeout(s.saveTimer); clearTimeout(s.thumbTimer); }
     this.external.clear();
     this.opened.clear();
@@ -411,7 +413,10 @@ class StudioService {
     this.store.saveThumb(s.lib, id, png);
     this._changedList();
   }
-  async check(id, which = 'doc') { return this.checkDoc(this.docOf(id, which)); }
+  async check(id, which = 'doc') {
+    const doc = this.docOf(id, which), profile = this.games.linkedProfile(id);
+    return profile ? this.games.evaluate(doc, profile.limits) : this.checkDoc(doc);
+  }
   async checkDoc(doc) {
     if (doc.kind === 'image') return this.checkImage(doc);
     if (!doc.parts.some(p => !p.hidden)) return { tris: 0, size: [0, 0, 0], min: [0, 0, 0], max: [0, 0, 0], parts: [], issues: [{ level: 'error', code: 'empty', text: 'Model chưa có hình nào.' }] };
@@ -715,7 +720,8 @@ class StudioService {
     if (format !== 'png') {
       const s = M.sheet(doc, this.io);
       const tags=Engines.actions(doc);
-      const files=[{name:base+'.png',data:I.encodePng(s.img)},{name:base+'.json',data:json({...meta,columns:s.cols,rows:s.rows,frames:s.frames,animations:format==='sheet'?doc.tags:tags,states:doc.game?.states})}];
+      const files=[{name:base+'.png',data:I.encodePng(s.img)},{name:base+'.json',data:json({...meta,kit:doc.kit,columns:s.cols,rows:s.rows,frames:s.frames,animations:format==='sheet'?doc.tags:tags,states:doc.game?.states})}];
+      if(doc.kit?.kind==='sound')files.push({name:base+'.wav',data:require('./game-kit.cjs').wav(doc.kit)});
       if(format==='godot2d')files.unshift(Engines.godot(base,s.frames,tags));
       if(format==='unreal2d')files.push(Engines.paper(base,s));
       if(format==='unity2d')files.push({name:'AmeeSpriteImporter.cs.txt',data:fs.readFileSync(path.join(__dirname,'AmeeSpriteImporter.cs.txt'))});
@@ -728,7 +734,9 @@ class StudioService {
   async exportToProject(id, format, folder) {
     const root = this.getRoot();
     if (!root) throw new Error('Chưa mở dự án. Hãy dùng "Lưu thành tệp".');
-    return this.writeFiles(root, await this.build(id, format), folder);
+    const session=this.session(id), files=await this.build(id,format);
+    if(root!==this.getRoot() || this.opened.get(id)!==session || session.lib!==this.lib()) throw new Error('Dự án đã thay đổi. Hãy quét lại.');
+    return this.writeFiles(root, files, folder);
   }
   writeFiles(root, files, folder = 'assets/amee') {
     const token = `${this.now()}-${rid(4)}`, dir = path.join(this.dir, 'replaced', token), clean = String(folder).replaceAll('\\', '/').replace(/^\/+|\/+$/g, '');
@@ -755,9 +763,9 @@ class StudioService {
     return { ok: true };
   }
   /** Cho Godot nhập thử. Trả null khi máy không có Godot. */
-  async engineCheck(id, exe) {
+  async engineCheck(id, exe, testedFiles) {
     if (!exe) return null;
-    const { checkInGodot } = require('./godot.cjs'), doc = this.session(id).doc, files = await this.buildDoc(doc, doc.kind === 'model' ? 'godot' : doc.frames.length>1?'godot2d':'png');
+    const { checkInGodot } = require('./godot.cjs'), doc = this.session(id).doc, files = testedFiles || await this.buildDoc(doc, doc.kind === 'model' ? 'godot' : doc.frames.length>1?'godot2d':'png');
     const [r] = await this._tmp(dir => checkInGodot(exe, files, dir)), bad = [];
     if (!r.ok) bad.push('Godot không mở được tệp.');
     if (r.errors.length) bad.push(r.errors[0]);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { addEnglish, t } from '../i18n';
 import type { BridgeConnection } from '../types';
@@ -6,20 +6,23 @@ import { useBrain } from './Brain';
 import { BrainContext } from './context';
 import type { Notify } from './EditorFrame';
 import { en } from './en';
-import { ImageEditor } from './ImageEditor';
-import { Library } from './Library';
-import { ModelEditor } from './ModelEditor';
+import { Library, type LibraryPosition } from './Library';
+import { GameProject, type GameWorkspace } from './lab/GameProject';
 import { api, errText, type Catalog } from './types';
 import { useAsset } from './useAsset';
 import './studio.css';
+import './workspace.css';
 
 addEnglish(en);
+const ImageEditor = lazy(() => import('./ImageEditor').then(m => ({default: m.ImageEditor})));
+const ModelEditor = lazy(() => import('./ModelEditor').then(m => ({default: m.ModelEditor})));
 const OPEN = 'gps.studio.open';
 interface Toast { id: number; text: string; error?: boolean; actions?: { label: string; run: () => void }[] }
 let seq = 0;
 
 /** Không gian Studio: thư viện asset và trình sửa. Trạng thái nằm ở tiến trình chính nên rời đi rồi quay lại không mất gì. */
-export default function Studio({ connection }: { connection: BridgeConnection }) {
+export default function Studio({ connection, ...workspace }: { connection: BridgeConnection } & GameWorkspace) {
+  const position = useRef<LibraryPosition | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null), [openId, setOpenId] = useState<string | null>(() => { try { return localStorage.getItem(OPEN); } catch { return null; } });
   const [toasts, setToasts] = useState<Toast[]>([]), brain = useBrain(connection), timers = useRef(new Set<number>());
   const drop = useCallback((id: number) => setToasts(x => x.filter(y => y.id !== id)), []);
@@ -38,13 +41,15 @@ export default function Studio({ connection }: { connection: BridgeConnection })
   useEffect(() => { api().catalog().then(setCatalog, e => onError(errText(e))); }, [onError]);
   useEffect(() => api().onEvent(ev => {
     if (ev.type === 'error') onError(errText((ev.payload as { message: string }).message));
-    if (ev.type === 'project') { open(null); }
+    if (ev.type === 'project') { position.current = null; open(null); }
   }), [open, onError]);
   const ctx = useMemo(() => brain, [brain]);
   return (
     <BrainContext.Provider value={ctx}>
       <div className="studio">
-        {!catalog ? null : openId ? <Open key={openId} id={openId} catalog={catalog} onOpen={open} onBack={() => open(null)} onGone={gone} onError={onError} notify={notify} onCatalog={setCatalog} /> : <Library catalog={catalog} onCatalog={setCatalog} onOpen={open} onError={onError} notify={notify} brain={brain} />}
+        <GameProject id={openId} {...workspace} open={open} notify={notify} onError={onError}
+          home={start => catalog && !openId && <Library position={position} key={workspace.library.active?.root} start={start} catalog={catalog} onCatalog={setCatalog} onOpen={open} onError={onError} notify={notify} brain={brain} />} />
+        {!catalog ? <div className="st-loading" aria-busy="true" /> : openId ? <Open key={openId} id={openId} catalog={catalog} onOpen={open} onBack={() => open(null)} onGone={gone} onError={onError} notify={notify} onCatalog={setCatalog} /> : null}
         <div className="st-toasts" aria-live="polite">{toasts.map(x => <div key={x.id} className={`st-toast ${x.error ? 'error' : ''}`} role={x.error ? 'alert' : undefined}><span>{t(x.text)}</span>{x.actions?.map(a => <button key={a.label} type="button" onClick={() => { drop(x.id); a.run(); }}>{a.label}</button>)}<button type="button" className="st-icon" aria-label={t('Đóng')} onClick={() => drop(x.id)}><X size={12} /></button></div>)}</div>
       </div>
     </BrainContext.Provider>
@@ -56,5 +61,5 @@ function Open({ id, onGone, ...p }: OpenProps) {
   const { snap, act, call, failed } = useAsset(id, p.onError);
   useEffect(() => { if (failed) onGone(failed); }, [failed, onGone]);
   if (!snap) return <div className="st-loading" aria-busy="true" />;
-  return snap.doc.kind === 'model' ? <ModelEditor snap={snap} act={act} call={call} {...p} /> : <ImageEditor snap={snap} act={act} call={call} {...p} />;
+  return <Suspense fallback={<div className="st-loading" aria-busy="true" />}>{snap.doc.kind === 'model' ? <ModelEditor snap={snap} act={act} call={call} {...p} /> : <ImageEditor snap={snap} act={act} call={call} {...p} />}</Suspense>;
 }

@@ -2133,7 +2133,15 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       </header>
 
       {/* Main 3-Zone Responsive Grid */}
-      {studioOpen && <Suspense fallback={<div className="studio" aria-busy="true" />}><Studio connection={connection} /></Suspense>}
+      {studioOpen && <Suspense fallback={<div className="studio" aria-busy="true" />}>
+        <Studio
+          connection={connection}
+          project={activeProject?.name || workspace?.name}
+          library={projectLibrary}
+          switchProject={openRegisteredProject}
+          choose={() => window.studio.projects && projectLibrary.projects.length ? setProjectManager({ id: activeProject?.id }) : void chooseWorkspace()}
+        />
+      </Suspense>}
       <div className={gridClass} style={studioOpen ? { display: 'none' } : undefined}>
         {/* Left Sidebar: Project Explorer */}
         {leftSidebarOpen && (

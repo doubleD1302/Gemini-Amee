@@ -1,3 +1,4 @@
+import { PoseLibrary } from './lab/PoseLibrary';
 import { World } from './lab/World';
 import { VFX } from './lab/VFX';
 import { Game } from './lab/Game';
@@ -17,7 +18,8 @@ import { Color, Slider } from './Fields';
 import { Frames } from './Frames';
 import { ImagePanels } from './ImagePanels';
 import { readImageFile } from './Inspector';
-import { typing, type EditorProps } from './ModelEditor';
+import type { EditorProps } from './ModelEditor';
+import { typing } from './EditorFrame';
 import { api, errText, type ImageDoc, type Op, type Which } from './types';
 
 type Tool = 'pose' | 'wand' | 'gradient' | 'text' | 'stamp' | 'brush' | 'erase' | 'fill' | 'pick' | 'rect' | 'lasso' | 'move' | 'line' | 'box' | 'oval';
@@ -380,6 +382,7 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
       workbench={<>
         <World onOpen={onOpen} blender={catalog.blender} initial={doc.world}/><VFX onOpen={onOpen}/>
         <button className="st-tool" disabled={readOnly} onClick={()=>launch('rig')}><Bone size={14}/> Rig & Mesh</button>
+        <button className="st-tool" disabled={readOnly} onClick={()=>launch('poses')}>Pose Studio</button>
         <button className="st-tool" disabled={readOnly||drafting} onClick={()=>launch('Director')}>AI Director</button>
         <button className="st-tool" disabled={readOnly} onClick={()=>launch('Game')}>Game Preview</button>
       </>}
@@ -408,6 +411,7 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
       </>}
       bottom={<Frames doc={doc} get={get} transport={transport} act={act} readOnly={readOnly} layer={layer} setLayer={setLayer}
         selection={sel?.rect} showBox={showBox} setShowBox={setShowBox} drawBox={() => { setTool('rect'); setSel(null); }} />}>
+      {lab==='poses'&&!readOnly&&<PoseLibrary doc={doc} act={act} transport={transport} get={get} close={()=>openLab('')}/>}
       {lab==='Director'&&<Director doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')} />}
       {lab==='Game'&&<Game doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')} />}
       {lab==='rig'&&<Rig doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')}/>}

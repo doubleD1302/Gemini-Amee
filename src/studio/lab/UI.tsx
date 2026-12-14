@@ -111,43 +111,77 @@ export function useLayout(kind: string) {
       return initial;
     }
   });
+  const [dragging, setDragging] = useState(false);
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
   useEffect(() => {
+    if (dragging) return;
     try {
       localStorage.setItem(key, JSON.stringify(layout));
     } catch {
       /* session only */
     }
-  }, [layout, key]);
+  }, [layout, key, dragging]);
   const drag = useRef<{ name: Panel; x: number; y: number; size: number } | null>(null);
   const grip = (name: Panel) => {
     const bottom = name === 'timeline',
       horizontal = (name === 'chat') !== layout.swap;
+    const clamp = (size: number) =>
+      Math.round(Math.max(bottom ? 84 : 210, Math.min(bottom ? innerHeight * 0.55 : innerWidth * 0.34, size)));
+    const resize = (size: number) => set((prev) => (prev[name] === size ? prev : { ...prev, [name]: size }));
     return (
       <div
         className={'lab-resize ' + (bottom ? 'bottom' : '')}
         role="separator"
+        tabIndex={0}
+        aria-label={
+          bottom
+            ? tr('Chiều cao dòng thời gian', 'Timeline height')
+            : name === 'chat'
+              ? tr('Chiều rộng khung chat', 'Chat width')
+              : tr('Chiều rộng thuộc tính', 'Inspector width')
+        }
+        aria-valuenow={layout[name]}
+        aria-valuemax={Math.round(bottom ? innerHeight * 0.55 : innerWidth * 0.4)}
+        onKeyDown={(e) => {
+          const keys = bottom
+            ? ['ArrowDown', 'ArrowUp']
+            : horizontal
+              ? ['ArrowLeft', 'ArrowRight']
+              : ['ArrowRight', 'ArrowLeft'];
+          if (!keys.includes(e.key) && e.key !== 'Home') return;
+          e.preventDefault();
+          e.stopPropagation();
+          const current = layout[name] || e.currentTarget.nextElementSibling!.clientHeight;
+          resize(e.key === 'Home' ? initial[name] : clamp(current + (e.key === keys[1] ? 12 : -12)));
+        }}
         aria-orientation={bottom ? 'horizontal' : 'vertical'}
         title={tr('Kéo để đổi cỡ, bấm đúp để đặt lại', 'Drag to resize, double-click to reset')}
         onDoubleClick={() => set({ ...layout, [name]: initial[name] })}
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
+          setDragging(true);
           drag.current = {
             name,
             x: e.clientX,
             y: e.clientY,
-            size: bottom ? e.currentTarget.nextElementSibling!.clientHeight : layout[name],
+            size: bottom
+              ? e.currentTarget.nextElementSibling!.clientHeight
+              : (name === 'chat' ? e.currentTarget.previousElementSibling : e.currentTarget.nextElementSibling)!
+                  .clientWidth,
           };
         }}
         onPointerMove={(e) => {
           const d = drag.current;
           if (!d || d.name !== name) return;
           const size = d.size + (bottom ? d.y - e.clientY : (horizontal ? 1 : -1) * (e.clientX - d.x));
-          set({
-            ...layout,
-            [name]: Math.max(bottom ? 84 : 210, Math.min(bottom ? innerHeight * 0.55 : innerWidth * 0.4, size)),
-          });
+          cancelAnimationFrame(frame.current);
+          frame.current = requestAnimationFrame(() => resize(clamp(size)));
         }}
-        onLostPointerCapture={() => (drag.current = null)}
+        onLostPointerCapture={() => {
+          drag.current = null;
+          setDragging(false);
+        }}
       >
         <GripVertical size={12} />
       </div>

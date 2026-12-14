@@ -71,6 +71,7 @@ class StudioStore {
         if (old && old.mark === mark) { out.push({ ...old.row, thumb: shot }); continue; }
         const d = JSON.parse(fs.readFileSync(file, 'utf8'));
         const row = { id: m[1], name: String(d.name || '').slice(0, 80), kind: d.kind === 'image' ? 'image' : 'model', type: String(d.type || ''), style: String(d.style || ''), updated: st.mtimeMs, parts: Array.isArray(d.parts) ? d.parts.length : 0, thumb: shot, set: typeof d.set === 'string' ? d.set.slice(0, 80) : '' };
+        if (d.kit && typeof d.kit.kind === 'string') row.kitKind = d.kit.kind;
         this._seen.set(file, { mark, row });
         out.push(row);
       } catch { /* tệp hỏng: bỏ qua, không xoá */ }

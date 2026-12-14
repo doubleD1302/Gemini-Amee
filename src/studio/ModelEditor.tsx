@@ -15,10 +15,11 @@ import { Weights } from './Weights';
 import { Timeline } from './Timeline';
 import { TexturePainter } from './TexturePainter';
 import type { Act } from './useAsset';
+import { typing } from './EditorFrame';
 import { Viewport } from './Viewport';
 
 export interface EditorProps { onOpen:(id:string)=>void; snap: Snapshot; catalog: Catalog; act: Act; call: (f: (id: string) => Promise<Snapshot>) => Promise<Snapshot | null>; onBack: () => void; onError: (text: string) => void; notify: Notify; onCatalog: (c: Catalog) => void }
-export const typing = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !(el instanceof HTMLInputElement && /^(range|checkbox|color|button)$/.test(el.type)); };
+
 const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] = [
   { id: 'select', key: 'Q', label: 'Chọn', icon: <MousePointer2 size={15} /> }, { id: 'move', key: 'W', label: 'Dời', icon: <Move3d size={15} /> },
   { id: 'rotate', key: 'E', label: 'Xoay', icon: <Rotate3d size={15} /> }, { id: 'scale', key: 'R', label: 'Co giãn', icon: <Scale3d size={15} /> }];

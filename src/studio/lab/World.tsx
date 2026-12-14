@@ -1,3 +1,4 @@
+import { Globe2 } from 'lucide-react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BrainContext } from '../context';
 import { BrainPicker } from '../Brain';
@@ -83,7 +84,7 @@ export function World({
   return (
     <>
       <button className="st-tool" onClick={() => O(true)}>
-        World
+        <Globe2 size={14}/> World
       </button>
       {open && <Editor initial={initial} blender={blender} close={() => O(false)} onOpen={onOpen} />}
     </>
