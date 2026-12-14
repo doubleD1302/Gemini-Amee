@@ -7,6 +7,7 @@ import { Image3D } from './Image3D';
 import { readImageFile } from './Inspector';
 import { BatchPanel, PlanEditor, type Plan } from './Batch';
 import { StyleMaker } from './StyleMaker';
+import { SpriteStarter } from './SpriteStarter';
 import { api, errText, type AssetRow, type Catalog } from './types';
 
 type Kind = 'model' | 'image';
@@ -19,7 +20,7 @@ const nameOf = (s: string) => { const x = s.trim().split(/[\n.,;:]/)[0].slice(0,
 
 export function Library({ catalog, onCatalog, onOpen, onError, notify, brain }: Props) {
   const [rows, setRows] = useState<AssetRow[] | null>(null), [q, setQ] = useState(''), [only, setOnly] = useState<'all' | Kind>('all'), [set, setSet] = useState('');
-  const [choice, setChoice] = useState<Choice>(() => { const c = readChoice(), ok = (id: unknown, l: { id: string; kind: string }[], k: Kind) => (l.some(x => x.id === id && x.kind === k) ? id as string : l.find(x => x.kind === k)!.id); return { kind: c.kind === 'image' ? 'image' : 'model', type: { model: ok(c.type?.model, catalog.types, 'model'), image: ok(c.type?.image, catalog.types, 'image') }, style: { model: ok(c.style?.model, catalog.styles, 'model'), image: ok(c.style?.image, catalog.styles, 'image') } }; });
+  const [choice, setChoice] = useState<Choice>(() => { const c = readChoice(), ok = (id: unknown, l: { id: string; kind: string }[], k: Kind) => (l.some(x => x.id === id && x.kind === k) ? id as string : l.find(x => x.kind === k)!.id); return { kind: c.kind === 'image' ? 'image' : 'model', type: { model: ok(c.type?.model, catalog.types, 'model'), image: ok(c.type?.image ?? 'sprite', catalog.types, 'image') }, style: { model: ok(c.style?.model, catalog.styles, 'model'), image: ok(c.style?.image, catalog.styles, 'image') } }; });
   const [text, setText] = useState(''), [refs, setRefs] = useState<string[]>([]), [busy, setBusy] = useState(false), [making, setMaking] = useState(false), [whole, setWhole] = useState(false), [plan, setPlan] = useState<Plan | null>(null), img = useRef<HTMLInputElement>(null);
   const { kind } = choice, type = catalog.types.find(x => x.id === choice.type[kind])!, style = catalog.styles.find(x => x.id === choice.style[kind]) || catalog.styles.find(x => x.kind === kind)!;
   useEffect(() => { api().list().then(setRows, e => onError(errText(e))); return api().onEvent(ev => { if (ev.type === 'library') setRows(ev.payload as AssetRow[]); }); }, [onError]);
@@ -53,7 +54,7 @@ export function Library({ catalog, onCatalog, onOpen, onError, notify, brain }: 
         <h1>{t('Bạn muốn làm asset gì?')}</h1>
         <form className="st-composer big" onSubmit={e => { e.preventDefault(); if (!blocked) void submit(); }}>
           {refs.length > 0 && <div className="st-chips">{refs.map(b => <span key={b} className="st-chip img"><BlobImg id={b} alt={t('Ảnh mẫu')} /><button type="button" aria-label={t('Bỏ ảnh')} onClick={() => setRefs(x => x.filter(y => y !== b))}>×</button></span>)}</div>}
-          <textarea value={text} rows={3} maxLength={12000} autoFocus placeholder={whole ? t('Ví dụ: bộ 8 đồ vật cho quán rượu trung cổ') : kind === 'model' ? t('Ví dụ: rương gỗ có đai sắt, nắp mở được') : t('Ví dụ: hiệp sĩ áo xanh đứng nghiêng, cầm khiên tròn')} onChange={e => setText(e.target.value)}
+          <textarea value={text} rows={3} maxLength={12000} autoFocus placeholder={whole ? t('Ví dụ: bộ 8 đồ vật cho quán rượu trung cổ') : kind === 'model' ? t('Ví dụ: rương gỗ có đai sắt, nắp mở được') : type.id==='sprite' ? t('Ví dụ: mèo đưa thư, 3 đoạn đứng, chạy và nhảy, 8 khung mỗi đoạn') : t('Ví dụ: hiệp sĩ áo xanh đứng nghiêng, cầm khiên tròn')} onChange={e => setText(e.target.value)}
             onPaste={e => { const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); void addRefs(f); } }}
             onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!blocked) void submit(); } }} />
           <div className="st-composer-bar">
@@ -68,6 +69,7 @@ export function Library({ catalog, onCatalog, onOpen, onError, notify, brain }: 
           </div>
           <input ref={img} type="file" accept="image/*" multiple hidden onChange={e => { const f = [...(e.target.files || [])]; e.target.value = ''; void addRefs(f); }} />
         </form>
+        {kind==='image' && !whole && <SpriteStarter busy={busy} run={run} onOpen={onOpen}/>}
         {brain.problem && <p className="st-hint warn">{brain.problem}</p>}
         {noBlender && <p className="st-hint warn"><TriangleAlert size={13} /> {t('Chưa tìm thấy Blender. Studio dùng Blender (miễn phí, blender.org) để dựng model 3D.')} <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().chooseBlender()))}>{t('Chọn blender.exe…')}</button> <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().catalog()))}>{t('Tìm lại')}</button></p>}
         {plan && <PlanEditor plan={plan} catalog={catalog} brain={brain} onChange={setPlan} onClose={() => setPlan(null)} onError={onError} />}

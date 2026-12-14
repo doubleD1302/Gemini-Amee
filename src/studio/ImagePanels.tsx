@@ -5,7 +5,7 @@ import { cutKey, type Joint, type CutKey } from './anim';
 import { Num, Slider } from './Fields';
 import { readImageFile, Section } from './Inspector';
 import type { Act } from './useAsset';
-import { api, errText, type Catalog, type Frame, type ImageDoc, type Layer, type Op, type Snapshot } from './types';
+import { api, EASE, errText, type Catalog, type Frame, type ImageDoc, type Layer, type Op, type Snapshot } from './types';
 
 interface Props { doc: ImageDoc; catalog: Catalog; act: Act; pixelOp: (op: Op, label: string, all?: boolean) => Promise<Snapshot | null>; readOnly: boolean; layer: Layer; frame: Frame; setLayer: (id: string) => void; color: string; hasSel: boolean; onAddImage: (f: File) => void; onError: (s: string) => void }
 const BLENDS: Record<string, string> = { normal: 'Thường', multiply: 'Nhân', screen: 'Sáng lên', add: 'Cộng sáng' };
@@ -39,8 +39,8 @@ export function ImagePanels(p: Props) {
         <Slider label={t('Độ đậm')} min={0} max={1} step={.01} value={layer.opacity} disabled={readOnly} onChange={(v, m) => void act([{ op: 'set_layer', layer: layer.id, opacity: v }], { label: t('Độ đậm'), merge: m && `${m}-${layer.id}` })} />
         <div className="st-row"><span>{t('Hoà trộn')}</span><select value={layer.blend} disabled={readOnly} onChange={e => void act([{ op: 'set_layer', layer: layer.id, blend: e.target.value }], { label: t('Hoà trộn') })}>{Object.entries(BLENDS).map(([k, v]) => <option key={k} value={k}>{t(v)}</option>)}</select></div>
       </Section>
-      <LayerOptions {...p} />
       <Cutout {...p} />
+      <LayerOptions {...p} />
       <Effects {...p} />
       <Sheet {...p} />
       <Canvas {...p} />
@@ -48,7 +48,7 @@ export function ImagePanels(p: Props) {
   );
 }
 
-function Cutout({ doc, layer, frame, act, readOnly }: Props) {
+function Cutout({ doc, layer, frame, act, readOnly, catalog }: Props) {
   const j = layer.joint, disabled = readOnly || layer.locked;
   const save = (joint: Joint | null, merge = '') => void act([{op:'set_joint',layer:layer.id,joint}],{label:t('Xương 2D'),merge});
   const key = j && cutKey(doc,j,frame.id), has = j?.keys.some(k => k.frame === frame.id);
@@ -73,6 +73,12 @@ function Cutout({ doc, layer, frame, act, readOnly }: Props) {
       <div className="st-row">
         <Num label={t('Dời X')} value={key.dx} disabled={disabled} min={-8192} max={8192} onChange={(dx,m)=>set({dx},m)} />
         <Num label={t('Dời Y')} value={key.dy} disabled={disabled} min={-8192} max={8192} onChange={(dy,m)=>set({dy},m)} />
+      </div>
+      <div className="st-row">
+        <span>{t('Kiểu chuyển')}</span>
+        <select value={key.ease || 'linear'} disabled={disabled} aria-label={t('Kiểu chuyển')} onChange={e=>set({ease:e.target.value})}>
+          {catalog.eases.map(v=><option key={v} value={v}>{t(EASE[v])}</option>)}
+        </select>
       </div>
       <div className="st-row">
         <button className="st-btn" disabled={disabled} onClick={()=>set(has ? null : {})}>{has ? t('Xoá mốc') : t('Đặt mốc')}</button>

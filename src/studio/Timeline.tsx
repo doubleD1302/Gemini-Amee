@@ -13,7 +13,7 @@ export interface TimelineProps { doc: ModelDoc; catalog: Catalog; act: Act; read
 type Prop = 't' | 'r' | 's';
 interface Target { kind: 'bone' | 'part'; id: string }
 interface Pick { row: string; f: number }
-const EASE: Record<Ease, string> = { linear: 'Đều', smooth: 'Mềm hai đầu', in: 'Nhanh dần', out: 'Chậm dần', step: 'Nhảy bậc', bounce: 'Nảy', elastic: 'Đàn hồi' };
+import { EASE } from './types';
 const PROP: Record<Prop, string> = { t: 'Vị trí', r: 'Góc xoay', s: 'Co giãn' };
 const AXIS = ['#e07a7a', '#7fb973', '#7d9fe0'];
 const rowOf = (x: { bone?: string; part?: string }) => (x.bone ? `b:${x.bone}` : `p:${x.part}`);

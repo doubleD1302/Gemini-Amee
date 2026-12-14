@@ -8,6 +8,7 @@ export interface Material { name: string; color: string; metallic: number; rough
 export interface Bind { part?: string; material?: string; path: string; mul: number; add: number }
 export interface Param { id: string; name: string; min: number; max: number; step: number; value: number; bind: Bind[] }
 export type Ease = 'linear' | 'smooth' | 'in' | 'out' | 'step' | 'bounce' | 'elastic';
+export const EASE: Record<Ease, string> = { linear: 'Đều', smooth: 'Mềm hai đầu', in: 'Nhanh dần', out: 'Chậm dần', step: 'Nhảy bậc', bounce: 'Nảy', elastic: 'Đàn hồi' };
 export interface Key { f: number; v: Vec3; ease: Ease }
 export interface Track { part?: string; bone?: string; prop: 't' | 'r' | 's'; keys: Key[] }
 export interface Clip { id: string; name: string; fps: number; length: number; loop: boolean; tracks: Track[]; events: { f: number; name: string }[] }
@@ -18,7 +19,7 @@ export interface ModelDoc {
   budget: number; materials: Record<string, Material>; parts: Part[]; params: Param[]; clips: Clip[]; rig: Rig | null;
 }
 export interface Layer { joint?: import('./anim').Joint; mask?: string; group?: string; groupHidden?: boolean; id: string; name: string; opacity: number; blend: string; hidden?: boolean; locked?: boolean }
-export interface Frame { id: string; ms: number; cels: Record<string, string> }
+export interface Frame { id: string; ms: number; cels: Record<string, string>; event?: string; hitbox?: { x: number; y: number; w: number; h: number } }
 export interface ImageDoc {
   v: 1; id: string; kind: 'image'; name: string; type: string; style: string; notes: string; brief: string; set?: string;
   w: number; h: number; pixel: boolean; palette: string[]; layers: Layer[]; frames: Frame[];

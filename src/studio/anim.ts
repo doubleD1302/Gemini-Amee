@@ -92,7 +92,7 @@ export function boneMatrices(bones: Bone[], vals: Record<string, TRS>): Record<s
 }
 
 /** Mỗi mảnh cắt là một lớp với tâm xoay trong toạ độ ảnh gốc. */
-export interface CutKey { frame: string; angle: number; dx: number; dy: number }
+export interface CutKey { frame: string; angle: number; dx: number; dy: number; ease?: string }
 export interface Joint { x: number; y: number; parent: string | null; keys: CutKey[] }
 interface CutDoc { layers: { id: string; joint?: Joint }[]; frames: { id: string; ms: number }[] }
 export function cutKey(doc: CutDoc, joint: Joint, frame: string): CutKey {
@@ -107,11 +107,12 @@ export function cutKey(doc: CutDoc, joint: Joint, frame: string): CutKey {
     if (t <= at && t >= a) { lo = k; a = t; }
     if (t > at && t < b) { hi = k; b = t; }
   }
+  const weight = hi ? ease(lo?.ease || 'linear', (at-a)/(b-a)) : 0;
   const mix = (k: 'angle' | 'dx' | 'dy') => {
     const start = lo?.[k] || 0;
-    return hi ? start + (hi[k]-start)*(at-a)/(b-a) : start;
+    return hi ? start + (hi[k]-start)*weight : start;
   };
-  return { frame, angle: mix('angle'), dx: mix('dx'), dy: mix('dy') };
+  return { frame, angle: mix('angle'), dx: mix('dx'), dy: mix('dy'), ...(lo?.ease ? {ease:lo.ease} : {}) };
 }
 
 export function cutPose(doc: CutDoc, frame: string) {

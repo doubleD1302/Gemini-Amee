@@ -153,11 +153,12 @@ function cutKey(doc, joint, frame) {
             b = t;
         }
     }
+    const weight = hi ? ease(lo?.ease || 'linear', (at - a) / (b - a)) : 0;
     const mix = (k) => {
         const start = lo?.[k] || 0;
-        return hi ? start + (hi[k] - start) * (at - a) / (b - a) : start;
+        return hi ? start + (hi[k] - start) * weight : start;
     };
-    return { frame, angle: mix('angle'), dx: mix('dx'), dy: mix('dy') };
+    return { frame, angle: mix('angle'), dx: mix('dx'), dy: mix('dy'), ...(lo?.ease ? { ease: lo.ease } : {}) };
 }
 function cutPose(doc, frame) {
     const poses = new Map(), joints = new Map(doc.layers.map(l => [l.id, l.joint]));

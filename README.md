@@ -37,6 +37,15 @@ Open **Project** in the sidebar to group local folders and chats, choose a prima
 
 **Amee Studio** opens from the **Work / Studio** switch at the top. 3D work needs [Blender](https://www.blender.org/download/) installed, 2D works without it. Every change can be undone, files reach your project only when you export, and exports can be checked in Godot when it is installed. FBX for Unity and Unreal has been checked by reading it back in Blender, not in those engines yet. Turning a picture into a 3D model is experimental: it runs [TripoSG](https://github.com/VAST-AI-Research/TripoSG) on your own NVIDIA GPU and you have to install that separately.
 
+### 2D game animation
+
+In **Studio → 2D**, open **Sample character** to try the 24-frame Idle, Run and Jump clips, or create a blank **Pixel sprite**.
+
+1. Select a clip and press **Enter** to play or pause. Step with **,** and **.**. The FPS control changes frame durations. Preview speed and ping pong only affect playback.
+2. Select a rigged layer and press **K**. Drag to move it, **Shift-drag** to rotate, or drag the joint center to change the pivot for all poses. In **Layer tracks**, double-click a cell to toggle a key or drag a key into an empty cell on the same track.
+3. In **Game**, enter a frame event such as `step` or `land`. Click **Draw selection**, drag a rectangle and click **Use selection** to set the hitbox.
+4. Export **Sprite sheet + JSON**. Each animation has zero-based, inclusive `from` and `to` indices. Each frame stores its duration in `ms` and can include one `event` and one `hitbox`. Hitbox coordinates `x` and `y` are pixel offsets from the frame’s top-left corner, with width `w` and height `h`.
+
 ## Run it
 
 Download `Gemini.Project.Studio.Setup.X.Y.Z.exe` from [GitHub Releases](https://github.com/doubleD1302/Gemini-Amee/releases/latest) and run it. Installed copies check for new versions and show **Restart to update** when one is ready (Settings → Updates).

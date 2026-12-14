@@ -41,6 +41,15 @@ Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, 
 
 **Amee Studio** mở bằng nút **Làm việc / Studio** ở thanh trên cùng. Phần 3D cần cài [Blender](https://www.blender.org/download/), phần 2D thì không. Mọi thay đổi đều hoàn tác được, file chỉ vào dự án khi bạn bấm Xuất, và có thể kiểm tra file xuất bằng Godot nếu máy có cài. FBX cho Unity và Unreal mới được kiểm tra bằng cách đọc lại trong Blender, chưa mở trong hai engine đó. Biến ảnh thành model 3D là tính năng thử nghiệm: chạy [TripoSG](https://github.com/VAST-AI-Research/TripoSG) trên card NVIDIA của bạn và phải tự cài riêng.
 
+### Hoạt ảnh game 2D
+
+Trong **Studio → 2D → Một asset**, chọn **Nhân vật mẫu** để mở nhân vật 7 lớp với 24 khung chia thành Idle, Run và Jump. Chọn **Pixel sprite** nếu muốn bắt đầu từ ảnh trống.
+
+1. Chọn đoạn trên timeline. Nhấn **Enter** để phát hoặc dừng, **,** và **.** để lùi hoặc tiến một khung. Mục **FPS** đổi thời lượng thực của các khung. Tốc độ xem thử và chế độ qua lại chỉ áp dụng khi xem.
+2. Chọn lớp có xương, nhấn **K** rồi kéo để dời lớp hoặc **Shift + kéo** để xoay. Kéo tâm khớp để đổi điểm xoay cho toàn bộ động tác. Trong **Mốc theo lớp**, bấm đúp một ô để thêm hoặc bỏ mốc, kéo mốc sang ô trống để đổi thời điểm. **Kiểu chuyển** điều khiển nội suy từ mốc này đến mốc kế tiếp.
+3. Trong **Game**, nhập tên sự kiện như `step` hoặc `land`. Chọn **Vẽ vùng chọn**, kéo một hình chữ nhật rồi bấm **Dùng vùng chọn** để đặt vùng va chạm.
+4. Chọn **Xuất → Sprite sheet + JSON**. Trong JSON, `animations[].from` và `to` tính từ 0 và bao gồm cả hai đầu. Từng khung có thời lượng `ms`, có thể kèm một `event` và một `hitbox`. Toạ độ `hitbox.x` và `hitbox.y` tính bằng pixel từ góc trên trái của riêng khung hình, `w` và `h` là chiều rộng và chiều cao.
+
 ## Chạy Amee
 
 Tải `Gemini.Project.Studio.Setup.X.Y.Z.exe` từ [GitHub Releases](https://github.com/doubleD1302/Gemini-Amee/releases/latest) rồi chạy. Bản đã cài tự kiểm tra bản mới và hiện nút **Khởi động lại để cập nhật** khi sẵn sàng (Cài đặt → Cập nhật).

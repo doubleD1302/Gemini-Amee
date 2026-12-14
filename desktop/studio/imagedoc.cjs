@@ -9,7 +9,7 @@ const S = require('./schema.cjs');
 const I = require('./images.cjs');
 const R = require('./raster.cjs');
 const { cutPose } = require('./anim.cjs');
-const { OpError, slug, freeId } = require('./document.cjs');
+const { OpError, slug, freeId, EASES } = require('./document.cjs');
 
 const MAX_SIDE = 4096;
 const MAX_LAYERS = 64;
@@ -143,10 +143,21 @@ function jointOf(d, layer, input) {
       const frame = frameOf(d,k.frame).id;
       if (seen.has(frame)) fail('Mỗi xương chỉ có một mốc trên mỗi khung.');
       seen.add(frame);
-      return {frame, angle:num(k.angle,-3600,3600,'angle'), dx:num(k.dx ?? 0,-8192,8192,'dx'), dy:num(k.dy ?? 0,-8192,8192,'dy')};
+      if (k.ease != null && !EASES.includes(k.ease)) fail(`ease phải là một trong: ${EASES.join(', ')}.`);
+      return {frame, angle:num(k.angle,-3600,3600,'angle'), dx:num(k.dx ?? 0,-8192,8192,'dx'), dy:num(k.dy ?? 0,-8192,8192,'dy'), ...(k.ease ? {ease:k.ease} : {})};
     }) };
 }
 
+function gameData(d, f, data) {
+  if (data.event !== undefined) {
+    if (data.event == null || data.event === '') delete f.event;
+    else f.event = name(data.event);
+  }
+  if (data.hitbox !== undefined) {
+    if (data.hitbox == null) delete f.hitbox;
+    else f.hitbox = region(d, data.hitbox);
+  }
+}
 const OPS = {
   set_joint(d, op, io, ctx) {
     const layer = layerOf(d,op.layer);
@@ -237,9 +248,14 @@ const OPS = {
     if (!S.ID_RE.test(id) || d.frames.some(f => f.id === id)) fail(`Mã khung hình "${id}" không dùng được.`);
     const at = op.at === undefined ? (src ? d.frames.indexOf(src) + 1 : d.frames.length) : int(op.at, 0, d.frames.length, 'at');
     d.frames.splice(at, 0, { id, ms: int(op.ms ?? (src || d.frames[0]).ms, 10, 60_000, 'ms'), cels: src ? { ...src.cels } : {} });
+    if (src?.hitbox) d.frames[at].hitbox = { ...src.hitbox };
     for (const t of d.tags) { if (t.from >= at) t.from++; if (t.to >= at) t.to++; }
   },
-  set_frame(d, op) { frameOf(d, op.frame).ms = int(op.ms, 10, 60_000, 'ms'); },
+  set_frame(d, op) {
+    const f = frameOf(d, op.frame);
+    if (op.ms !== undefined || (op.event === undefined && op.hitbox === undefined)) f.ms = int(op.ms, 10, 60_000, 'ms');
+    gameData(d, f, op);
+  },
   remove_frame(d, op) {
     const f = frameOf(d, op.frame), i = d.frames.indexOf(f);
     if (d.frames.length < 2) fail('Ảnh cần ít nhất một khung hình.');
@@ -256,6 +272,14 @@ const OPS = {
     // mode 'canvas' giữ cỡ hình và đổi khung; 'scale' thu phóng cả hình.
     const w = int(op.w, 1, MAX_SIDE, 'w'), h = int(op.h, 1, MAX_SIDE, 'h'), ox = op.anchor === 'center' ? Math.round((w - d.w) / 2) : 0, oy = op.anchor === 'center' ? Math.round((h - d.h) / 2) : 0;
     for (const f of d.frames) for (const k of Object.keys(f.cels)) { const img = io.get(f.cels[k]); f.cels[k] = io.put(op.mode === 'scale' ? I.resize(img, w, h, { nearest: d.pixel }) : I.crop(img, -ox, -oy, w, h)); }
+    for (const f of d.frames) if (f.hitbox) {
+      const box = f.hitbox;
+      const axis = (v, n, old, offset) => Math.min(n, Math.max(0, op.mode === 'scale' ? v*n/old : v+offset));
+      const x = Math.floor(axis(box.x,w,d.w,ox)), y = Math.floor(axis(box.y,h,d.h,oy));
+      const right = Math.ceil(axis(box.x+box.w,w,d.w,ox)), bottom = Math.ceil(axis(box.y+box.h,h,d.h,oy));
+      if (x < right && y < bottom) f.hitbox = {x,y,w:right-x,h:bottom-y};
+      else delete f.hitbox;
+    }
     for (const { joint: j } of d.layers) if (j) {
       const scale = op.mode === 'scale';
       j.x = Math.max(0,Math.min(w,scale ? j.x*w/d.w : j.x+ox));
@@ -384,7 +408,11 @@ function flatten(d, frameId, io, { only = null } = {}) {
 /** Mọi khung thành một tấm sprite + mô tả từng khung. */
 function sheet(d, io, { cols = 0, pad = 0, frames = d.frames } = {}) {
   const n = frames.length, c = cols || Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / c), out = I.create(c * (d.w + pad) - pad, rows * (d.h + pad) - pad);
-  const meta = frames.map((f, i) => { const x = (i % c) * (d.w + pad), y = Math.floor(i / c) * (d.h + pad); I.blit(out, flatten(d, f.id, io), x, y); return { name: f.id, x, y, w: d.w, h: d.h, ms: f.ms }; });
+  const meta = frames.map((f, i) => {
+    const x = (i % c) * (d.w + pad), y = Math.floor(i / c) * (d.h + pad);
+    I.blit(out, flatten(d, f.id, io), x, y);
+    return { name: f.id, x, y, w: d.w, h: d.h, ms: f.ms, ...(f.event ? {event:f.event} : {}), ...(f.hitbox ? {hitbox:{...f.hitbox}} : {}) };
+  });
   return { img: out, cols: c, rows, frames: meta };
 }
 
@@ -403,7 +431,10 @@ function mergeImageDraft(base, current, draft) {
     const b = base.frames.find(x => x.id === f.id), o = out.frames.find(x => x.id === f.id);
     if (!o) { if (!b || !eq(b, f)) out.frames.push(clone(f)); continue; }
     for (const l of current.layers) if ((b?.cels[l.id]) !== f.cels[l.id]) { if (b && b.cels[l.id] !== o.cels[l.id]) conflicts.push(`${l.id} ở ${f.id}`); if (f.cels[l.id]) o.cels[l.id] = f.cels[l.id]; else delete o.cels[l.id]; }
-    if (b && b.ms !== f.ms) o.ms = f.ms;
+    for (const key of ['ms','event','hitbox']) if (!eq(b?.[key], f[key])) {
+      if (f[key] === undefined) delete o[key];
+      else o[key] = clone(f[key]);
+    }
   }
   for (const k of ['name', 'type', 'style', 'notes', 'brief', 'pixel', 'palette', 'grid', 'auto', 'nine', 'tile']) if (!eq(base[k], current[k])) out[k] = clone(current[k]);
   for (const l of out.layers) if (l.joint) {
@@ -413,6 +444,7 @@ function mergeImageDraft(base, current, draft) {
   if (out.layers.some(l=>l.joint)) {
     try { sanitizeImage(out); } catch { return {doc:clone(current), conflicts:['xương 2D']}; }
   }
+  if (!eq(base.tags,current.tags)) out.tags = clone(current.tags);
   out.tags = out.tags.filter(t => t.to < out.frames.length);
   return { doc: out, conflicts };
 }
@@ -430,6 +462,7 @@ function sanitizeImage(raw) {
     if (!S.ID_RE.test(String(f.id)) || d.frames.some(x => x.id === f.id)) throw new Error('Khung hình không hợp lệ.');
     d.frames.push({ id: f.id, ms: int(f.ms, 10, 60_000, 'ms'), cels: Object.fromEntries(Object.entries(f.cels || {}).filter(([k, v]) => d.layers.some(l => l.id === k) && S.BLOB_RE.test(String(v)))) });
   }
+  raw.frames.forEach((f,i) => gameData(d, d.frames[i], f));
   const pending = raw.layers.filter(l => l.joint);
   while (pending.length) {
     const i = pending.findIndex(l => !l.joint.parent || layerOf(d,l.joint.parent).joint);
@@ -447,7 +480,8 @@ const blobsOfImage = d => new Set([...(d.frames || []).flatMap(f => Object.value
 const IMAGE_REFERENCE = `Coordinates are pixels, origin top-left. layer/frame default to the first one; frame:"all" applies to every frame. Any pixel op accepts region:{x,y,w,h}: pixels outside are never changed.
 - set_meta {name?, type?, style?, pixel?, tile?, palette?:["#rrggbb"], grid?:{w,h}, nine?:{l,t,r,b}}
 - add_layer {id?, name, at?, copy?, opacity?, blend?} · set_layer {layer, name?, opacity?, blend?:normal|multiply|screen|add, hidden?} · remove_layer {layer} · move_layer {layer, at} · merge_layer {layer} (into the one below)
-- add_frame {id?, copy?, at?, ms?} · set_frame {frame, ms} · remove_frame {frame} · move_frame {frame, at} · set_tags {tags:[{name, from, to, loop}]} (frame indexes)
+- add_frame {id?, copy?, at?, ms?} · set_frame {frame, ms?, event?, hitbox?:{x,y,w,h}} (event and collision box are local to this frame, null clears) · remove_frame {frame} · move_frame {frame, at} · set_tags {tags:[{name, from, to, loop}]} (frame indexes)
+- set_joint {layer, joint:{x,y,parent,keys:[{frame,angle,dx,dy,ease?}]}} (parent is a layer id or null, angle in degrees, ease to next key: linear/smooth/in/out/step/bounce/elastic)
 - draw {layer?, frame?, shapes:[{shape:"rect",x,y,w,h,r?}|{shape:"ellipse",x,y,rx,ry?}|{shape:"polygon",points}|{shape:"line",points}|{shape:"path",d:"M0 0 C…Z"}, each with fill?, stroke?, width?, opacity?, erase?]} — fill/stroke: "#rrggbb", "#rrggbbaa" or {type:"linear"|"radial",from:[x,y],to:[x,y],stops:[[0,"#.."],[1,"#.."]]}
 - pixels {x?, y?, rows:["..aab"], key:{"a":"#rrggbb","x":null}} — one character per pixel, "." keeps the pixel, null erases. Best for pixel art
 - flood {x, y, color, tolerance?} · clear {} · replace_color {from, to, tolerance?} · adjust {hue?, saturation?, lightness?, contrast?} · blur {radius} · outline {color, size?, inside?} · transform {dx?, dy?, flip?:"x"|"y", rotate?, scale?}
