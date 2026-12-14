@@ -2,9 +2,12 @@
 
 ## Làm việc trong Studio
 
-Mở thư mục game trong Amee, chuyển sang **Studio** và chọn một trong 12 mẫu để mở thẳng trình chỉnh sửa tương ứng. Dùng **Dự án game** khi cần xem tài nguyên, đổi giới hạn hoặc kiểm tra trước khi xuất.
+Mở thư mục game trong Amee rồi chọn **Studio**. Khi dự án đã có asset, Studio mở **Thư viện asset** và ghi nhớ cách hiển thị, thứ tự sắp xếp. Khi quay lại từ trình chỉnh sửa, bạn có thể tiếp tục ở vị trí và bộ lọc cũ.
 
-Khi đã có asset, bấm **Thu gọn khu vực tạo mới** để dành màn hình cho thư viện. Bấm **Tạo mới** để hiện lại các mẫu. Studio ghi nhớ kiểu hiển thị và thứ tự sắp xếp. Khi mở một asset rồi quay về thư viện trong cùng dự án, bạn có thể tiếp tục ở vị trí và bộ lọc cũ.
+- **Tạo mới → 2D** mở khung ảnh. Nhập kích thước hoặc kéo góc dưới bên phải. Giữ **Shift** khi kéo để giữ tỉ lệ. Chọn nền rồi bấm **Tạo ảnh**.
+- **Tạo mới → 3D** cho phép bắt đầu từ cảnh trống hoặc một hình khối. Kéo ngang để xoay góc nhìn trước khi tạo.
+- **Tạo bằng AI** nhận mô tả và ảnh tham chiếu. Dùng **Nhập tệp** để đưa tài nguyên có sẵn vào thư viện.
+- **Game Kit** có 12 loại nội dung có thể chỉnh sửa và chơi thử. Mở **Dự án game** để xem tài nguyên, đổi giới hạn hoặc kiểm tra trước khi xuất.
 
 | Thao tác | Cách dùng |
 | --- | --- |
@@ -69,7 +72,7 @@ Ví dụ, Scout với 17 khung 64 × 64 px tạo atlas 320 × 256 px. Nếu đ�
 
 ## Thử một vòng từ ảnh đến game
 
-1. Mở **Studio → 2D → Nhân vật mẫu**. Chọn đoạn **Run** rồi nhấn **Enter**. Đường phân cách giữa các bảng kéo được. Bấm đúp để đặt lại kích thước.
+1. Vào **Tạo mới → 2D**, chọn **48** rồi bấm **Tạo ảnh**. Mở **Studio Ops**, nhập [Mochi-48.json](Mochi-48.json) và chọn **Chạy thử → Giữ**. Chọn đoạn **Run** rồi nhấn **Enter**. Đường phân cách giữa các bảng kéo được. Bấm đúp để đặt lại kích thước.
 2. Chọn lớp và mở **Rig & Mesh → Khớp** để đặt xương cha, tâm X và Y. Đường màu nối các khớp. Đổi tâm hoặc xương cha sẽ ảnh hưởng mọi tư thế của lớp.
 3. Mở **AI Director** để xem trước một mẫu, thay đổi FPS, biên độ và số khung. **Thêm đoạn từ mẫu** nối chuyển động vào cuối tài liệu. **Tạo bản nháp game** bổ sung các đoạn còn thiếu trong Idle, Walk, Run, Jump, Land và gán trạng thái. So sánh **Trước** và **Sau** rồi **Giữ** hoặc **Bỏ**.
 4. Trong **Game Preview**, bấm vào sân chơi, dùng A/D để đi, Shift để chạy và Space để nhảy. Chọn đoạn cho từng trạng thái rồi lưu. Tốc độ, trọng lực và lực nhảy là thông số thử tại chỗ.
@@ -111,7 +114,7 @@ Lệnh `apply_pose` nhận `frame`, `pose` và các tùy chọn `root` (mã lớ
 
 ## Tự động hóa và vibe coding
 
-Mở **Studio Ops** trong tài liệu trống và bấm **Chạy thử**. Ví dụ đi kèm tạo nhân vật có các bộ phận riêng, tự nối khớp và thêm đoạn đi bộ. Có thể nhập tệp JSON, sửa lệnh và lưu quy trình trên máy. Mỗi lượt nhận 1–400 lệnh. Studio kiểm tra cả danh sách trước khi tạo bản nháp. Lỗi ở một lệnh sẽ không thay đổi tài liệu chính.
+Mở **Studio Ops**, nhập tệp JSON hoặc dán danh sách lệnh rồi bấm **Chạy thử**. Chọn **Giữ** để áp dụng hoặc **Bỏ** để quay lại. Bạn có thể sửa lệnh và lưu quy trình trên máy. Mỗi lượt nhận 1–400 lệnh. Studio kiểm tra cả danh sách trước khi tạo bản nháp. Lỗi ở một lệnh sẽ không thay đổi tài liệu chính.
 
 Ví dụ dưới đây dùng một ảnh có lớp thân, tay và chân đã vẽ tại f1. Đổi mã khung và lớp theo bảng bên phải. Chỉ số khung bắt đầu bằng 0 và tính cả hai đầu đoạn.
 

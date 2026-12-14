@@ -3,7 +3,7 @@ import { daylight } from './lab/terrain';
 import { Motion } from './lab/MotionLab';
 import { Sculpt, Surface } from './lab/ModelTools';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownToLine, Box, Circle, Focus, Globe2, Grid3x3, Magnet, Move3d, MousePointer2, PenTool, Plus, Rotate3d, Scale3d, Slash, Square as SquareIcon } from 'lucide-react';
+import { ArrowDownToLine, Circle, Focus, Globe2, Grid3x3, Magnet, Move3d, MousePointer2, PenTool, Plus, Rotate3d, Scale3d, Slash, Square as SquareIcon } from 'lucide-react';
 import { t } from '../i18n';
 import { Chat } from './Chat';
 import { EditorFrame, Menu, type Notify } from './EditorFrame';
@@ -188,7 +188,7 @@ export function ModelEditor({ snap, catalog, act, call, onOpen, onBack, onError,
         </div>}
         {weightMode && weightPart && scene && doc.rig && <Weights part={weightPart.id} scene={scene} rig={doc.rig} act={act} refresh={stats} close={() => setWeightMode(false)} />}
         {paint && scene && <TexturePainter key={paint} id={snap.id} doc={doc} part={paint} scene={scene} act={act} pixel={!!look.pixel} onClose={endPaint} onError={onError} />}
-        {!doc.parts.length && !readOnly && <div className="st-stage-empty"><Box size={22} /><p>{t('Mô tả model cho AI ở khung chat, hoặc bấm "+ Hình" để tự dựng.')}</p></div>}
+
         <div className="st-view-bar">
           <div className="st-seg">{MODES.map(([m, l]) => <button key={m} type="button" className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>{t(l)}</button>)}</div>
           <div className="st-seg">{VIEWS.map(([v, l]) => <button key={v} type="button" onClick={() => scene?.view(v)}>{t(l)}</button>)}</div>

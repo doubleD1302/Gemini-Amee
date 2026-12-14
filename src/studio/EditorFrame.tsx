@@ -1,7 +1,8 @@
 import { Recipes } from './lab/Recipes';
 import { useLayout } from './lab/UI';
 import { diagnostic } from './diagnostic';
-import { useLayoutEffect, useEffect, useRef, useState } from 'react';
+import { ProjectControls } from './context';
+import { useContext, useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleCheck, Download, Gamepad2, History, Maximize, Minimize, Loader2, MessageSquare, PanelRight, Redo2, ShieldCheck, Sparkles, Square, TriangleAlert, Undo2, X } from 'lucide-react';
 import { t } from '../i18n';
 import { api, errText, type CheckResult, type EngineResult, type Issue, type Snapshot, type Which } from './types';
@@ -25,11 +26,21 @@ export function Menu({ button, title, children, align = 'left', className = '', 
     if (!open) return;
     const anchor = ref.current!;
     const menu = anchor.querySelector<HTMLElement>('.st-pop')!;
+    const dock = anchor.closest('.draft-inspector');
     function place() {
       const box = anchor.getBoundingClientRect();
       const above = box.top - 55, below = window.innerHeight - box.bottom - 12;
       const height = Math.min(menu.scrollHeight + 2, 460);
       const upwards = up ? above >= height || above > below : below < height && above > below;
+      if (dock) {
+        menu.style.position='fixed';
+        menu.style.inset='auto';
+        menu.style.right = (window.innerWidth - box.right) + 'px';
+        menu.style.maxHeight=Math.max(90,Math.min(460,upwards ? above : below)) + 'px';
+        if (upwards) menu.style.bottom = (window.innerHeight - box.top + 6) + 'px';
+        else menu.style.top = box.bottom + 6 + 'px';
+        return;
+      }
       menu.style.top = upwards ? 'auto' : 'calc(100% + 6px)';
       menu.style.bottom = upwards ? 'calc(100% + 6px)' : 'auto';
       menu.style.maxHeight = Math.max(90, Math.min(460, upwards ? above : below)) + 'px';
@@ -39,7 +50,9 @@ export function Menu({ button, title, children, align = 'left', className = '', 
     }
     place();
     window.addEventListener('resize',place);
-    return () => window.removeEventListener('resize',place);
+    const dismiss = () => setOpen(false);
+    dock?.addEventListener('scroll',dismiss);
+    return () => { window.removeEventListener('resize',place); dock?.removeEventListener('scroll',dismiss); };
   },[open,up]);
   useEffect(() => {
     if (!open) return;
@@ -71,6 +84,7 @@ export function BlobImg({ id, alt = '', className }: { id: string; alt?: string;
 export function EditorFrame(p: Props) {
   const { snap, call } = p, d = snap.draft, doc = snap.doc;
   const {layout,grip,bar}=useLayout(doc.kind);
+  const project=useContext(ProjectControls);
   const [focus, setFocus] = useState(false);
   const focusLabel = focus ? t('Thoát chế độ tập trung') : t('Chế độ tập trung');
   useEffect(() => {
@@ -82,7 +96,7 @@ export function EditorFrame(p: Props) {
     window.addEventListener('keydown',key,true);
     return () => window.removeEventListener('keydown',key,true);
   }, []);
-  const [chatOn, setChatOn] = useState(() => readBool('gps.studio.chat', true)), [rightOn, setRightOn] = useState(() => readBool('gps.studio.right', true));
+  const [chatOn, setChatOn] = useState(() => readBool('gps.studio.chat', !!snap.chat.length || !!d)), [rightOn, setRightOn] = useState(() => readBool('gps.studio.right', true));
   const [check, setCheck] = useState<CheckResult | 'busy' | null>(null), [exporting, setExporting] = useState(false), [engine, setEngine] = useState<EngineResult | 'busy' | null>(null);
   useEffect(() => { setCheck(null); }, [snap.doc, p.which]);
   const runCheck = async () => { setCheck('busy'); setEngine(null); try { setCheck(await api().check(snap.id, p.which)); } catch (e) { setCheck(null); p.onError(errText(e)); } };
@@ -118,7 +132,7 @@ export function EditorFrame(p: Props) {
             {list.map((x, i) => <button type="button" key={i} className={`st-issue ${x.level}`} onClick={() => p.onIssue(x)}>{x.level === 'error' ? <CircleAlert size={13} /> : <TriangleAlert size={13} />}<span>{x.part && <b>{p.partName(x.part)}: </b>}{diagnostic(x.text)}</span></button>)}
             {engine && engine !== 'busy' && <p className={`st-hint ${engine.ok ? '' : 'warn'}`}>{engine.ok ? t('Godot mở và chạy đúng.') : diagnostic(engine.text)}</p>}
             <button type="button" className="st-btn" disabled={engine === 'busy'} onClick={() => void tryEngine()}>{engine === 'busy' ? <Loader2 size={13} className="spin" /> : <Gamepad2 size={13} />} {t('Thử trong Godot')}</button>
-            {list.length > 0 && <button type="button" className="st-btn" disabled={d?.state === 'running'} onClick={() => { setCheck(null); p.askAi(`${t('Sửa các lỗi kiểm tra sau, không đổi hình dáng và phong cách:')}\n${list.map(x => `- ${x.part ? `${p.partName(x.part)}: ` : ''}${diagnostic(x.text)}`).join('\n')}`); }}><Sparkles size={13} /> {t('Nhờ AI sửa')}</button>}
+            {list.length > 0 && <button type="button" className="st-btn" disabled={d?.state === 'running'} onClick={() => { setCheck(null); setFocus(false); setChatOn(true); p.askAi(`${t('Sửa các lỗi kiểm tra sau, không đổi hình dáng và phong cách:')}\n${list.map(x => `- ${x.part ? `${p.partName(x.part)}: ` : ''}${diagnostic(x.text)}`).join('\n')}`); }}><Sparkles size={13} /> {t('Nhờ AI sửa')}</button>}
           </div>}
         </div>
         <Menu align="right" className="wide cta" disabled={exporting} title={t('Xuất')} button={<>{exporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />}{t('Xuất')}<ChevronDown size={12} /></>}>{close => <div className="st-export">
@@ -129,9 +143,13 @@ export function EditorFrame(p: Props) {
         <button type="button" className={`st-tool ${chatOn ? 'on' : ''}`} title={t('Khung chat AI')} aria-label={t('Khung chat AI')} onClick={() => { setFocus(false); setChatOn(!chatOn); saveBool('gps.studio.chat', !chatOn); }}><MessageSquare size={15} /></button>
         <button type="button" className={`st-tool ${rightOn ? 'on' : ''}`} title={t('Bảng thuộc tính')} aria-label={t('Bảng thuộc tính')} onClick={() => { setFocus(false); setRightOn(!rightOn); saveBool('gps.studio.right', !rightOn); }}><PanelRight size={15} /></button>
       </header>
-      <div className="lab-bar"><strong>STUDIO {doc.kind==='image'?'2D':'3D'}</strong>{p.workbench}<Recipes doc={doc} disabled={!!p.snap.draft}/><i className="st-gap"/>{bar}</div>
+      <div className="lab-bar gp-bar">
+        {project?.folders}
+        <div className="st-labs">{p.workbench}<Recipes doc={doc} disabled={!!p.snap.draft}/></div>
+        {project?.tools}{bar}
+      </div>
       <div className={'st-body '+(layout.swap?'reversed':'')}>
-        {chatOn && <><aside className="st-left" style={{width:layout.chat}}>{p.chat}</aside>{grip('chat')}</>}
+        <aside hidden={!chatOn} className="st-left" style={{width:layout.chat}}>{p.chat}</aside>{chatOn && grip('chat')}
         <main className="st-center" style={layout.timeline?{'--timeline-height':layout.timeline+'px'} as React.CSSProperties:undefined}>
           {d && <div className={`st-draft ${d.state}`}>
             {d.state === 'running' ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}

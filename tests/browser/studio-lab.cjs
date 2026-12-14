@@ -51,7 +51,7 @@ test('Studio 1.0 · recipes, rig, game, animation, particles and terrain', async
   const button = (name) => page.getByRole('button', { name, exact: true });
   await page.locator('.st-composer-bar').getByText('2D', { exact: true }).click();
   await capture('library');
-  await page.locator('.st-sample').click();
+  await require('../helpers/studio-courier.cjs')(page);
   const frames = page.locator('.st-strip > button');
   await expect(frames).toHaveCount(24);
   await page.waitForFunction(() =>
@@ -87,6 +87,9 @@ test('Studio 1.0 · recipes, rig, game, animation, particles and terrain', async
   await expect(dialog.locator('svg circle')).toHaveCount(25);
   await close();
   await button('Studio Ops').click();
+  await expect(dialog.getByLabel('JSON')).toHaveValue(/"set_meta"/);
+  await dialog.getByLabel('JSON').fill(JSON.stringify([{op:'auto_rig',frame:'f1'},{op:'motion_2d',frame:'f1',motion:'Walk',count:12,fps:16}]));
+  await capture('ops');
   await button('Chạy thử').click();
   await expect(page.locator('.st-draft.ready')).toBeVisible();
   await page.locator('.st-draft .cta').click();
@@ -191,7 +194,7 @@ test('Studio 1.0 · recipes, rig, game, animation, particles and terrain', async
   await button('Dự án game').click();
   await expect(dialog.getByText(/Content\/Amee/)).toBeVisible();
   await expect(dialog.getByLabel('Cạnh atlas tối đa (px)')).toHaveValue('2048');
-  await expect(dialog.getByText('Asset liên kết · 0')).toBeVisible();
+  await expect(dialog.locator('.lab-side > button.st-tool')).toHaveCount(0);
   await close();
   await workspace.selectOption({ label: 'game' });
   await expect(workspace.locator('option:checked')).toHaveText('game');

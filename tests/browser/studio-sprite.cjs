@@ -30,7 +30,7 @@ test('2D sample, preview clips, edit keys, retime and export', async t => {
   const button=(name)=>page.getByRole('button',{name,exact:true});
   await page.locator('.st-composer-bar').getByText('2D',{exact:true}).click();
   await capture('library');
-  await page.locator('.st-sample').click();
+  await require('../helpers/studio-courier.cjs')(page);
   const frames=page.locator('.st-strip > button');
   await expect(frames).toHaveCount(24);
   await page.waitForFunction(()=>document.querySelector('.st-paper canvas')?.getContext('2d').getImageData(0,0,48,48).data.some(v=>v>0));

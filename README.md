@@ -39,7 +39,7 @@ Open **Project** in the sidebar to group local folders and chats, choose a prima
 
 ### 2D game animation
 
-In **Studio → 2D**, open **Sample character** to try the 24-frame Idle, Run and Jump clips, or create a blank **Pixel sprite**.
+In **Studio → Create → 2D**, select the **48** preset and click **Create image**. To try the Idle, Run and Jump clips, open **Studio Ops**, import [Mochi-48.json](docs/Mochi-48.json), and choose **Preview → Keep**.
 
 1. Select a clip and press **Enter** to play or pause. Step with **,** and **.**. The FPS control changes frame durations. Preview speed and ping pong only affect playback.
 2. Select a rigged layer and press **K**. Drag to move it, **Shift-drag** to rotate, or drag the joint center to change the pivot for all poses. In **Layer tracks**, double-click a cell to toggle a key or drag a key into an empty cell on the same track.

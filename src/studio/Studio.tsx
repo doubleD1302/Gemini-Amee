@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { addEnglish, t } from '../i18n';
 import type { BridgeConnection } from '../types';
 import { useBrain } from './Brain';
-import { BrainContext } from './context';
+import { BrainContext, ProjectControls } from './context';
 import type { Notify } from './EditorFrame';
 import { en } from './en';
 import { Library, type LibraryPosition } from './Library';
@@ -12,6 +12,7 @@ import { api, errText, type Catalog } from './types';
 import { useAsset } from './useAsset';
 import './studio.css';
 import './workspace.css';
+import './lab/asset-draft.css';
 
 addEnglish(en);
 const ImageEditor = lazy(() => import('./ImageEditor').then(m => ({default: m.ImageEditor})));
@@ -47,9 +48,13 @@ export default function Studio({ connection, ...workspace }: { connection: Bridg
   return (
     <BrainContext.Provider value={ctx}>
       <div className="studio">
-        <GameProject id={openId} {...workspace} open={open} notify={notify} onError={onError}
-          home={start => catalog && !openId && <Library position={position} key={workspace.library.active?.root} start={start} catalog={catalog} onCatalog={setCatalog} onOpen={open} onError={onError} notify={notify} brain={brain} />} />
-        {!catalog ? <div className="st-loading" aria-busy="true" /> : openId ? <Open key={openId} id={openId} catalog={catalog} onOpen={open} onBack={() => open(null)} onGone={gone} onError={onError} notify={notify} onCatalog={setCatalog} /> : null}
+        <GameProject id={openId} {...workspace} open={open} notify={notify} onError={onError}>
+          {(folders, tools) => !catalog ? <div className="st-loading" aria-busy="true" /> : openId ?
+            <ProjectControls.Provider value={{folders, tools}}>
+              <Open key={openId} id={openId} catalog={catalog} onOpen={open} onBack={() => open(null)} onGone={gone} onError={onError} notify={notify} onCatalog={setCatalog}/>
+            </ProjectControls.Provider> :
+            <Library position={position} key={workspace.library.active?.root} folders={folders} tools={tools} catalog={catalog} onCatalog={setCatalog} onOpen={open} onError={onError} notify={notify} brain={brain} />}
+        </GameProject>
         <div className="st-toasts" aria-live="polite">{toasts.map(x => <div key={x.id} className={`st-toast ${x.error ? 'error' : ''}`} role={x.error ? 'alert' : undefined}><span>{t(x.text)}</span>{x.actions?.map(a => <button key={a.label} type="button" onClick={() => { drop(x.id); a.run(); }}>{a.label}</button>)}<button type="button" className="st-icon" aria-label={t('Đóng')} onClick={() => drop(x.id)}><X size={12} /></button></div>)}</div>
       </div>
     </BrainContext.Provider>

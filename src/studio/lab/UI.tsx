@@ -34,10 +34,12 @@ export function Dialog({ title, close, children }: { title: string; close: () =>
   );
 }
 export function Action({
+  secondary = false,
   run,
   children,
   disabled = false,
 }: {
+  secondary?: boolean;
   run: () => Promise<unknown>;
   children: ReactNode;
   disabled?: boolean;
@@ -48,7 +50,7 @@ export function Action({
     <>
       <button
         type="button"
-        className="st-btn cta"
+        className={secondary ? 'st-btn' : 'st-btn cta'}
         disabled={busy || disabled}
         onClick={async () => {
           setBusy(true);

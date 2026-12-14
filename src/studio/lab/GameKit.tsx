@@ -233,19 +233,17 @@ function Stage({
 }
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 interface Props {
-  template?: Kind;
   scan: GameScan;
   current: string | null;
   back: () => void;
   go: (id: string) => void;
   work: (job: () => Promise<void>) => Promise<void>;
 }
-export function GameKit({ scan, current, back, go, work, template }: Props) {
-  const first = template ? undefined : scan.kits.find((a) => a.id === current);
-  const initial = template || 'map';
+export function GameKit({ scan, current, back, go, work }: Props) {
+  const first = scan.kits.find((a) => a.id === current);
   const [edit, setEdit] = useState(first),
-    [kit, set] = useState<Kit>(() => first?.kit || preset(initial));
-  const [name, rename] = useState(first?.name || recipes[initial].name),
+    [kit, set] = useState<Kit>(() => first?.kit || preset('map'));
+  const [name, rename] = useState(first?.name || recipes.map.name),
     [brush, select] = useState(1);
   const [run, simulate] = useState<Run | null>(null),
     [guide, trace] = useState(true),
@@ -359,8 +357,6 @@ export function GameKit({ scan, current, back, go, work, template }: Props) {
           <ArrowLeft size={14} />
           {tr('Dự án game', 'Game project')}
         </button>
-        <strong>Game Kit</strong>
-        <small>{tr('Chọn mẫu mới', 'New from template')}</small>
         {kinds.map((k) => (
           <button key={k} className="gk-kind" aria-pressed={kit.kind === k} disabled={!!run} onClick={() => load(k)}>
             <img alt="" src={preview(k)} />
@@ -371,22 +367,24 @@ export function GameKit({ scan, current, back, go, work, template }: Props) {
       <section>
         <div className="gk-row">
           <b>{title(kit.kind)}</b>
-          <select
-            aria-label={tr('Mở nội dung đã lưu', 'Open saved content')}
-            value={edit?.id || ''}
-            disabled={!!run}
-            onChange={(e) => {
-              const asset = scan.kits.find((a) => a.id === e.target.value);
-              load(asset?.kit.kind || kit.kind, asset);
-            }}
-          >
-            <option value="">{tr('Tạo mới', 'Create new')}</option>
-            {scan.kits.map((a) => (
-              <option key={a.id} value={a.id}>
-                {title(a.kit.kind)} · {a.name}
-              </option>
-            ))}
-          </select>
+          {scan.kits.length > 0 && (
+            <select
+              aria-label={tr('Mở nội dung đã lưu', 'Open saved content')}
+              value={edit?.id || ''}
+              disabled={!!run}
+              onChange={(e) => {
+                const asset = scan.kits.find((a) => a.id === e.target.value);
+                load(asset?.kit.kind || kit.kind, asset);
+              }}
+            >
+              <option value="">{tr('Tạo mới', 'Create new')}</option>
+              {scan.kits.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {title(a.kit.kind)} · {a.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <div className="gk-stage">
           <Stage
@@ -562,12 +560,6 @@ export function GameKit({ scan, current, back, go, work, template }: Props) {
               </p>
             )}
             {kit.text && <blockquote>{kit.text}</blockquote>}
-            <small>
-              {tr(
-                'Lưu rồi chọn asset này trong Liên kết map để thử cùng các nội dung khác.',
-                'Save and select this asset under Level links to try it in a level.',
-              )}
-            </small>
           </>
         )}
       </section>
@@ -636,7 +628,7 @@ export function GameKit({ scan, current, back, go, work, template }: Props) {
               <button className="st-btn" aria-expanded={linking} onClick={() => showLinks(!linking)}>
                 {tr('Liên kết map', 'Level links')} · {Object.keys(kit.links || {}).length} {linking ? '−' : '+'}
               </button>
-              {linking ? (
+              {linking &&
                 kinds.slice(1).map((k) => (
                   <label key={k}>
                     {title(k)}
@@ -663,15 +655,7 @@ export function GameKit({ scan, current, back, go, work, template }: Props) {
                         ))}
                     </select>
                   </label>
-                ))
-              ) : (
-                <small>
-                  {tr(
-                    'Kéo trên lưới để vẽ. Chọn asset đã lưu cho từng vai trò hoặc dùng mẫu để thử.',
-                    'Drag to paint. Assign saved assets to roles or try the defaults.',
-                  )}
-                </small>
-              )}
+                ))}
             </>
           )}
         </fieldset>
@@ -687,15 +671,17 @@ export function GameKit({ scan, current, back, go, work, template }: Props) {
           </button>
           {fresh && (
             <>
-              <button className="st-btn" disabled={invalid || !!run} onClick={() => save(false, true)}>
-                {tr('Tạo bộ 12 asset', 'Create 12 assets')}
-              </button>
-              <small>
-                {tr(
+              <button
+                title={tr(
                   'Gồm map, nhiệm vụ nhặt 2 vật phẩm và 10 asset đi kèm.',
                   'Includes this level, a two-item quest and 10 companion assets.',
                 )}
-              </small>
+                className="st-btn"
+                disabled={invalid || !!run}
+                onClick={() => save(false, true)}
+              >
+                {tr('Tạo bộ 12 asset', 'Create 12 assets')}
+              </button>
             </>
           )}
         </div>

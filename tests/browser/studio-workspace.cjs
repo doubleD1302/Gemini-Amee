@@ -6,7 +6,7 @@ const os = require('node:os');
 const { _electron, expect } = require('@playwright/test');
 const { ProjectStore } = require('../../desktop/projects.cjs');
 
-test('Studio workspace · templates, focus, responsive controls and large library', async (t) => {
+test('Studio workspace · asset creation, focus, responsive controls and large library', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-workspace-'));
   const profile = path.join(dir, 'profile');
   const root = path.join(dir, 'Aurora');
@@ -38,13 +38,38 @@ test('Studio workspace · templates, focus, responsive controls and large librar
   const button = (name) => page.getByRole('button', { name, exact: true });
   const size = async (width, height) => page.setViewportSize({ width, height });
   const home = page.locator('.st-library');
-  await expect(page.locator('.st-templates button')).toHaveCount(12);
+  await expect(page.locator('.draft-board')).toBeVisible();
+  await expect(page.locator('.st-vista,.st-templates,.st-sample')).toHaveCount(0);
   for (const w of [760, 920, 1280]) {
     await size(w, 720);
     await expect.poll(() => home.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThan(2);
+    await expect
+      .poll(() =>
+        page
+          .locator('.draft-scroll')
+          .evaluate((e) => Math.max(e.scrollHeight - e.clientHeight, e.scrollWidth - e.clientWidth)),
+      )
+      .toBeLessThan(2);
     if (w === 920) await capture('home-small');
   }
-  await button('Tạo Kỹ năng').click();
+  await page.getByLabel('Chiều rộng', { exact: true }).fill('192');
+  await page.getByLabel('Chiều cao', { exact: true }).fill('96');
+  await button('Đổi chiều rộng và chiều cao').click();
+  await expect(page.getByLabel('Chiều cao', { exact: true })).toHaveValue('192');
+  await page.locator('.draft-handle').press('ArrowRight');
+  await expect(page.getByLabel('Chiều rộng', { exact: true })).toHaveValue('97');
+  await button('Loại asset').click();
+  await expect(page.locator('.draft-inspector .st-grid-menu')).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await button('Tạo bằng AI').click();
+  await page.getByLabel('Mô tả asset').fill('Garden');
+  await button('Tạo mới').click();
+  await button('Tạo bằng AI').click();
+  await expect(page.getByLabel('Mô tả asset')).toHaveValue('Garden');
+  await button('Tạo mới').click();
+  await button('Game Kit').click();
+  await expect(page.locator('dialog .gk-kind')).toHaveCount(12);
+  await button('Kỹ năng').click();
   const dialog = page.locator('dialog.lab');
   const scrub = dialog.getByLabel('Khung xem thử');
   await expect(dialog.locator('.gk-kind[aria-pressed=true]')).toHaveText('Kỹ năng');
@@ -73,9 +98,11 @@ test('Studio workspace · templates, focus, responsive controls and large librar
   await expect(button('Lùi nét')).toBeEnabled();
   await page.keyboard.press('Escape');
   await size(1366, 768);
-  await page.locator('.st-sample').click();
+  await require('../helpers/studio-courier.cjs')(page);
   await expect(page.locator('.st-strip > button')).toHaveCount(24);
   const stage = page.locator('.st-center');
+  await expect(page.locator('.st-left')).toBeHidden();
+  await button('Khung chat AI').click();
   const before = (await stage.boundingBox()).width;
   const divider = page.getByRole('separator', { name: 'Chiều rộng khung chat' });
   await divider.press('ArrowLeft');
@@ -108,7 +135,7 @@ test('Studio workspace · templates, focus, responsive controls and large librar
   const loaded = await thumbs.count();
   t.diagnostic('Loaded ' + loaded + ' of 96 thumbnails on entry at 1366 × 768.');
   expect(loaded).toBeLessThan(48);
-  await button('Thu gọn khu vực tạo mới').click();
+  await expect(page.locator('.draft-inspector')).toBeHidden();
   await button('Dạng danh sách').click();
   await page.getByLabel('Sắp xếp').selectOption('az');
   await expect(cards.first().locator('b')).toHaveText('Đảo mây');
@@ -141,8 +168,17 @@ test('Studio workspace · templates, focus, responsive controls and large librar
   await button('Tạo mới').click();
   await page.locator('.st-composer-bar').getByText('3D', { exact: true }).click();
   if (await button('Model trống').isEnabled()) {
-    await button('Model trống').click();
+    await button('Hộp').click();
+    await capture('new-3d');
+    await button('Tạo mô hình').click();
     await expect(page.locator('.st-viewport')).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async () => (await window.studio.asset.open(localStorage.getItem('gps.studio.open'))).doc.parts[0]?.src.kind,
+        ),
+      )
+      .toBe('box');
     await size(920, 650);
     await button('Chế độ tập trung').click();
     await expect(page.locator('.st-right')).toBeHidden();
@@ -150,10 +186,35 @@ test('Studio workspace · templates, focus, responsive controls and large librar
     await page.keyboard.press('F8');
     await button('Về thư viện').click();
   }
+  await size(1366, 768);
+  await button('Tạo mới').click();
+  await page.keyboard.press('Control+f');
+  await expect(search).toBeFocused();
+  await button('Tạo mới').click();
+  await page.locator('.draft-inspector').getByRole('button', { name: '2D', exact: true }).click();
+  await page.getByLabel('Chiều rộng', { exact: true }).fill('192');
+  await page.getByLabel('Chiều cao', { exact: true }).fill('96');
+  await button('#24625c').click();
+  await button('Lưới').click();
+  await expect(page.locator('.draft-grid')).toBeVisible();
+  await button('Tạo ảnh').click();
+  await expect
+    .poll(() =>
+      page
+        .locator('.st-paper canvas')
+        .evaluate((canvas) => [
+          canvas.width,
+          canvas.height,
+          ...canvas.getContext('2d').getImageData(191, 95, 1, 1).data,
+        ]),
+    )
+    .toEqual([192, 96, 36, 98, 92, 255]);
+  await button('Về thư viện').click();
   await page.evaluate(() => localStorage.setItem('gps.uiLang', 'en'));
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.reload();
-  await button('Create Skill').click();
+  await button('Game Kit').click();
+  await button('Skill').click();
   await expect(button('Play')).toBeVisible();
   await page.keyboard.press('Escape');
   expect(errors).toEqual([]);

@@ -5,7 +5,7 @@ import { Game } from './lab/Game';
 import { Director } from './lab/Director';
 import { Rig } from './lab/Rig';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bone, Blend, Type, Stamp as StampIcon, Wand, Brush, Circle, Eraser, FlipHorizontal2, Focus, Grid3x3, Image as ImageIcon, Lasso, LayoutGrid, Minus, Move, PaintBucket, Pipette, Square, SquareDashed } from 'lucide-react';
+import { Bone, Blend, Type, Stamp as StampIcon, Wand, Brush, Circle, Eraser, FlipHorizontal2, Focus, Grid3x3, Lasso, LayoutGrid, Minus, Move, PaintBucket, Pipette, Square, SquareDashed } from 'lucide-react';
 import { t } from '../i18n';
 import { Chat } from './Chat';
 import { clampRect, clipTo, clone, compose, ctx2, cut, lasso, make, pickColor, png, StrokePainter, union, type Rect, type Selection } from './canvas';
@@ -368,7 +368,7 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
   }, [addImage, readOnly]);
   const shot = useCallback(() => { const c = make(doc.w, doc.h); compose(ctx2(c), doc, frame, get); return c.toDataURL('image/png'); }, [doc, frame, get]);
   const bind = useCallback((f: (s: string) => void) => { ask.current = f; }, []);
-  const empty = !doc.frames.some(f => Object.keys(f.cels).length), g = doc.grid, brush = tool === 'brush' || tool === 'erase', drawn = tool === 'line' || tool === 'box' || tool === 'oval';
+  const g = doc.grid, brush = tool === 'brush' || tool === 'erase', drawn = tool === 'line' || tool === 'box' || tool === 'oval';
   const cells = useMemo(() => { if (!grid || !g) return ''; const d: string[] = []; for (let x = g.w; x < doc.w; x += g.w) d.push(`M${x} 0V${doc.h}`); for (let y = g.h; y < doc.h; y += g.h) d.push(`M0 ${y}H${doc.w}`); return d.join(''); }, [grid, g, doc.w, doc.h]);
   const o = doc.pixel ? Math.floor(size / 2) : 0, top = doc.pixel ? 32 : 256, ants = (path || sel?.path)?.map(p => p.join(',')).join(' '), box = shape && norm(shape.a, shape.b);
   const toggle = (on: boolean, set: (v: boolean) => void, label: string, icon: React.ReactNode) => <button type="button" className={`st-tool ${on ? 'on' : ''}`} title={label} aria-label={label} aria-pressed={on} onClick={() => set(!on)}>{icon}</button>;
@@ -463,7 +463,7 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
             if(joint.x!==layer.joint?.x || joint.y!==layer.joint?.y) void act([{op:'set_joint',layer:layer.id,joint}],{label:t('Xương 2D')});
           }}
           onLostPointerCapture={()=>{ holding.current=null; setPivot(null); }} />}
-        {empty && !readOnly && <div className="st-stage-empty low"><ImageIcon size={20} /><p>{t('Mô tả ảnh cho AI, dán ảnh có sẵn, hoặc cầm cọ vẽ luôn.')}</p></div>}
+
         <div className="st-view-bar">
           {(activeClip || F.event) && <div className="st-sprite-status">{activeClip}{F.event && <span>{F.event}</span>}</div>}
           <div className="st-group right">

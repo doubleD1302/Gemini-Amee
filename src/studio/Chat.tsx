@@ -1,6 +1,6 @@
 import { diagnostic } from './diagnostic';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Camera, CircleAlert, CircleCheck, ImagePlus, Layers3, Loader2, Settings2, Sparkles, Square, Trash2, X } from 'lucide-react';
+import { ArrowUp, Camera, CircleAlert, CircleCheck, ImagePlus, Layers3, Loader2, Settings2, Square, Trash2, X } from 'lucide-react';
 import { t } from '../i18n';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -55,7 +55,6 @@ export function Chat({ snap, call, onError, selection, faces = null, region = nu
   return (
     <div className="st-chat" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles(e.dataTransfer.files); } }}>
       <div className="st-msgs" ref={list} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
-        {!snap.chat.length && <div className="st-empty"><Sparkles size={18} /><p>{fresh ? t('Mô tả thứ bạn muốn làm. AI dựng, tự xem lại và sửa đến khi đạt.') : model ? t('Nói điều muốn sửa. Chọn bộ phận trước để AI chỉ sửa đúng chỗ đó.') : t('Nói điều muốn sửa. Khoanh vùng trước để AI chỉ sửa trong vùng đó.')}</p></div>}
         {snap.chat.map(m => <Message key={m.id} m={m} />)}
       </div>
       <form className="st-composer" onSubmit={e => { e.preventDefault(); void send(text); }}>
@@ -63,7 +62,7 @@ export function Chat({ snap, call, onError, selection, faces = null, region = nu
           {!fresh && (selection.length > 0 || region) && <span className="st-chip on"><Layers3 size={11} />{faces ? t('Chỉ sửa {n} mặt của {name}', { n: faces.faces.length, name: selection[0]?.name || faces.part }) : region ? t('Chỉ sửa vùng {w} × {h}', { w: region.w, h: region.h }) : t('Chỉ sửa: {names}', { names: selection.slice(0, 3).map(s => s.name).join(', ') + (selection.length > 3 ? ` +${selection.length - 3}` : '') })}<button type="button" aria-label={t('Bỏ giới hạn')} title={t('Bỏ giới hạn')} onClick={onClearSelection}><X size={11} /></button></span>}
           {images.map(b => <span key={b} className="st-chip img"><BlobImg id={b} alt={t('Ảnh mẫu')} /><button type="button" aria-label={t('Bỏ ảnh')} onClick={() => setImages(x => x.filter(y => y !== b))}><X size={11} /></button></span>)}
         </div>}
-        <textarea ref={box} value={text} rows={2} maxLength={12000} placeholder={running ? t('AI đang làm. Tin gửi lúc này sẽ chạy tiếp theo.') : model ? (fresh ? t('Ví dụ: rương gỗ có đai sắt, nắp mở được') : t('Ví dụ: nắp cong hơn, thêm khoá đồng')) : fresh ? t('Ví dụ: hiệp sĩ cầm khiên, 4 khung đứng thở') : t('Ví dụ: đổi áo sang màu đỏ, thêm bóng dưới chân')} onChange={e => setText(e.target.value)}
+        <textarea ref={box} value={text} rows={2} maxLength={12000} placeholder={running ? t('AI đang làm. Tin gửi lúc này sẽ chạy tiếp theo.') : fresh ? t('Mô tả asset') : t('Mô tả thay đổi')} onChange={e => setText(e.target.value)}
           onPaste={e => { const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); void addFiles(f); } }}
           onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} />
         <div className="st-composer-bar">

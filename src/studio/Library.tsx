@@ -1,9 +1,8 @@
-import { Launchpad } from './lab/Launchpad';
-import type { Kind as Template } from './lab/gameplay';
+import { Artboard, Dimensions, Geometry, SolidPreview, initialOps, validSize, type Size, type Solid } from './lab/AssetDraft';
 import { World } from './lab/World';
 import { VFX } from './lab/VFX';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ChevronUp, LayoutGrid, List, Sparkles, X, Box, ChevronDown, Copy, FolderInput, Image as ImageIcon, Loader2, MoreHorizontal, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowUp, Library as LibraryIcon, LayoutGrid, List, Sparkles, X, Box, ChevronDown, Copy, FolderInput, Image as ImageIcon, Loader2, MoreHorizontal, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
 import { getUiLanguage, t } from '../i18n';
 import { BrainPicker, type Brain } from './Brain';
 import { BlobImg, Menu, type Notify } from './EditorFrame';
@@ -11,12 +10,11 @@ import { Image3D } from './Image3D';
 import { readImageFile } from './Inspector';
 import { BatchPanel, PlanEditor, type Plan } from './Batch';
 import { StyleMaker } from './StyleMaker';
-import { SpriteStarter } from './SpriteStarter';
 import { api, errText, type AssetRow, type Catalog } from './types';
 
 type Kind = 'model' | 'image';
 export interface LibraryPosition { query: string; only: 'all' | Kind; set: string; scroll: number }
-interface Props { position: React.MutableRefObject<LibraryPosition | null>; start: (kind: Template) => void; catalog: Catalog; onCatalog: (c: Catalog) => void; onOpen: (id: string) => void; onError: (text: string) => void; notify: Notify; brain: Brain }
+interface Props { position: React.MutableRefObject<LibraryPosition | null>; folders: React.ReactNode; tools: React.ReactNode; catalog: Catalog; onCatalog: (c: Catalog) => void; onOpen: (id: string) => void; onError: (text: string) => void; notify: Notify; brain: Brain }
 const LAST = 'gps.studio.new';
 interface Choice { kind: Kind; type: Record<Kind, string>; style: Record<Kind, string> }
 const readChoice = (): Partial<Choice> => { try { return JSON.parse(localStorage.getItem(LAST) || '{}') || {}; } catch { return {}; } };
@@ -28,22 +26,37 @@ function usePreference(key: string) {
   const [value, update] = useState(() => { try { return localStorage.getItem(key) === '1'; } catch { return false; } });
   return [value, (next: boolean) => { update(next); try { localStorage.setItem(key, next ? '1' : '0'); } catch { /* session only */ } }] as const;
 }
-export function Library({ position, start, catalog, onCatalog, onOpen, onError, notify, brain }: Props) {
+export function Library({ position, folders, tools, catalog, onCatalog, onOpen, onError, notify, brain }: Props) {
   const [rows, setRows] = useState<AssetRow[] | null>(null), [q, setQ] = useState(position.current?.query ?? ''), [only, setOnly] = useState<'all' | Kind>(position.current?.only ?? 'all'), [set, setSet] = useState(position.current?.set ?? '');
+  const [view, show] = useState<'new'|'library'|'ai'|null>(null);
+  const [label, rename] = useState('');
+  const [dimensions, setDimensions] = useState<Size | null>(null);
+  const [fill, setFill] = useState('');
+  const [shape, chooseShape] = useState<Solid>('empty');
+  const active = (view === 'library' && !rows?.length) ? 'new' : view ?? (rows?.length ? 'library' : 'new');
   const library = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!rows || !position.current) return;
     library.current!.scrollTop = position.current.scroll;
     position.current = null;
   }, [rows,position]);
-  const [choice, setChoice] = useState<Choice>(() => { const c = readChoice(), ok = (id: unknown, l: { id: string; kind: string }[], k: Kind) => (l.some(x => x.id === id && x.kind === k) ? id as string : l.find(x => x.kind === k)!.id); return { kind: c.kind === 'image' ? 'image' : 'model', type: { model: ok(c.type?.model, catalog.types, 'model'), image: ok(c.type?.image ?? 'sprite', catalog.types, 'image') }, style: { model: ok(c.style?.model, catalog.styles, 'model'), image: ok(c.style?.image, catalog.styles, 'image') } }; });
+  const [choice, setChoice] = useState<Choice>(() => { const c = readChoice(), ok = (id: unknown, l: { id: string; kind: string }[], k: Kind) => (l.some(x => x.id === id && x.kind === k) ? id as string : l.find(x => x.kind === k)!.id); return { kind: c.kind === 'model' ? 'model' : 'image', type: { model: ok(c.type?.model, catalog.types, 'model'), image: ok(c.type?.image ?? 'sprite', catalog.types, 'image') }, style: { model: ok(c.style?.model, catalog.styles, 'model'), image: ok(c.style?.image, catalog.styles, 'image') } }; });
   const [text, setText] = useState(''), [refs, setRefs] = useState<string[]>([]), [busy, setBusy] = useState(false), [making, setMaking] = useState(false), [whole, setWhole] = useState(false), [plan, setPlan] = useState<Plan | null>(null), img = useRef<HTMLInputElement>(null);
   const { kind } = choice, type = catalog.types.find(x => x.id === choice.type[kind])!, style = catalog.styles.find(x => x.id === choice.style[kind]) || catalog.styles.find(x => x.kind === kind)!;
-  useEffect(() => { api().list().then(setRows, e => onError(errText(e))); return api().onEvent(ev => { if (ev.type === 'library') setRows(ev.payload as AssetRow[]); }); }, [onError]);
+  useEffect(() => { api().list().then(setRows, e => { setRows(prev => prev ?? []); onError(errText(e)); }); return api().onEvent(ev => { if (ev.type === 'library') setRows(ev.payload as AssetRow[]); }); }, [onError]);
   const pick = (patch: Partial<Choice>) => { const n = { ...choice, ...patch }; setChoice(n); try { localStorage.setItem(LAST, JSON.stringify(n)); } catch { /* chỉ nhớ trong lần mở này */ } };
   const run = useCallback(async (f: () => Promise<void>) => { if (busy) return; setBusy(true); try { await f(); } catch (e) { onError(errText(e)); } finally { setBusy(false); } }, [busy,onError]);
+  const size: Size = dimensions || type.size || [64,64];
+  const image = kind === 'image';
   const create = (ai: boolean) => run(async () => {
-    const s = await api().create({ kind, type: type.id, style: style.id, name: ai ? nameOf(text) : undefined });
+    if (!ai && image && !validSize(size)) return;
+    show(active);
+    const s = await api().create({ kind, type: type.id, style: style.id, name: ai ? nameOf(text) : label.trim() || undefined,
+      ...(!ai && image ? {w:size[0],h:size[1]} : {}) });
+    if (!ai) {
+      const ops = initialOps(size,fill,shape,image);
+      if (ops.length) await api().apply(s.id,ops,{label:t('Tạo mới')});
+    }
     if (ai) await api().chat(s.id, { text: text.trim(), brain: brain.choice!, images: refs, mode: 'build' });
     onOpen(s.id);
   });
@@ -53,7 +66,7 @@ export function Library({ position, start, catalog, onCatalog, onOpen, onError, 
   const importFiles = () => run(async () => {
     const r = await api().importFiles();
     for (const e of r.errors) onError(e);
-    if (r.opened.length === 1) onOpen(r.opened[0]); else if (r.opened.length) notify(t('Đã nhập {n} asset.', { n: r.opened.length }));
+    if (r.opened.length === 1) onOpen(r.opened[0]); else if (r.opened.length) {show('library');setQ('');setOnly('all');setSet('');notify(t('Đã nhập {n} asset.', { n: r.opened.length }));}
   });
   const addRefs = async (files: Iterable<File>) => { for (const f of files) { try { const r = await api().putImage(await readImageFile(f)); setRefs(x => (x.length >= 3 || x.includes(r.blob) ? x : [...x, r.blob])); } catch (e) { onError(errText(e)); } } };
   const closeMaker = useCallback(() => setMaking(false), []);
@@ -62,9 +75,8 @@ export function Library({ position, start, catalog, onCatalog, onOpen, onError, 
   const sets = useMemo(() => [...new Set((rows || []).map(r => r.set).filter(Boolean))], [rows]);
   const [list, setList] = usePreference('gps.studio.list');
   const [alpha, setAlpha] = usePreference('gps.studio.alpha');
-  const [compact, setCompact] = usePreference('gps.studio.compact');
   const search = useRef<HTMLInputElement>(null);
-  const collapsed = !!rows?.length && compact && !plan;
+  const pendingSearch = useRef(false);
   const shown = useMemo(() => {
     const term = fold(q.trim());
     const items = (rows || []).filter(r => (only === 'all' || r.kind === only) && (!set || r.set === set) && (!term || fold(r.name).includes(term)));
@@ -78,12 +90,20 @@ export function Library({ position, start, catalog, onCatalog, onOpen, onError, 
     function find(e: KeyboardEvent) {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f' || !search.current || document.querySelector('dialog[open]')) return;
       e.preventDefault();
-      search.current.focus();
+      if (!search.current.closest('[hidden]')) search.current.focus();
+      else { pendingSearch.current = true; show('library'); return; }
       search.current.select();
     }
     window.addEventListener('keydown', find, true);
     return () => window.removeEventListener('keydown', find, true);
   }, []);
+  useLayoutEffect(()=>{
+    if (active==='library' && pendingSearch.current) {
+      pendingSearch.current = false;
+      search.current?.focus();
+      search.current?.select();
+    }
+  },[active]);
   const locale = getUiLanguage();
   const cards = useMemo(() => {
     const date = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
@@ -101,23 +121,61 @@ export function Library({ position, start, catalog, onCatalog, onOpen, onError, 
         </div>)}</div>;
   }, [catalog, shown, list, locale, run, notify, onError, onOpen, position, q, only, set]);
   const noBlender = kind === 'model' && !catalog.blender, blocked = !text.trim() || busy || !brain.choice || !!brain.problem || noBlender;
+  const kindPicker = <div className="st-seg"><button type="button" aria-pressed={image} className={image?'on':''} onClick={() => pick({ kind: 'image' })}><ImageIcon size={14} /> 2D</button><button type="button" aria-pressed={!image} className={image?'':'on'} onClick={() => pick({ kind: 'model' })}><Box size={14} /> 3D</button></div>;
+  const typePicker = <Menu title={t('Loại asset')} className="wide" button={<><span>{t(type.name)}</span><ChevronDown size={11} /></>}>{close => <div className="st-grid-menu">{catalog.types.filter(x => x.kind === kind).map(x => <button key={x.id} type="button" className={x.id === type.id ? 'on' : ''} onClick={() => { setDimensions(null);pick({ type: { ...choice.type, [kind]: x.id } }); close(); }}><b>{t(x.name)}</b><em>{t(x.hint)}</em></button>)}</div>}</Menu>;
+  const stylePicker = <Menu title={t('Phong cách')} className="wide" button={<><span>{t(style.name)}</span><ChevronDown size={11} /></>}>{close => <div className="st-grid-menu">{catalog.styles.filter(x => x.kind === kind).map(x => <button key={x.id} type="button" className={x.id === style.id ? 'on' : ''} onClick={() => { pick({ style: { ...choice.style, [kind]: x.id } }); close(); }}><b>{t(x.name)}</b>{(active!=='ai'||!whole) && catalog.proven.includes(`${type.id}+${x.id}`) && <em>{t('Đã kiểm chứng')}</em>}{x.palette.length > 0 && <span className="st-swatches">{x.palette.slice(0, 8).map((c, i) => <i key={i} style={{ background: c }} />)}</span>}</button>)}<button type="button" className="st-add-style" onClick={() => { close(); setMaking(true); }}><b><Plus size={12} /> {t('Từ ảnh mẫu…')}</b><em>{t('Tạo phong cách riêng của bạn')}</em></button>{style.custom && <button type="button" onClick={() => { close(); dropStyle(); }}><b><Trash2 size={12} /> {t('Xoá phong cách này')}</b><em>{t('Asset đã làm không đổi')}</em></button>}</div>}</Menu>;
+  const setup = noBlender && <p className="st-hint warn"><TriangleAlert size={13} /> {t('Chưa tìm thấy Blender. Studio dùng Blender (miễn phí, blender.org) để dựng model 3D.')} <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().chooseBlender()))}>{t('Chọn blender.exe…')}</button> <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().catalog()))}>{t('Tìm lại')}</button></p>;
+  if (!rows) return <div className="st-loading" aria-busy="true"/>;
   return (
-    <div ref={library} className="st-library" aria-busy={!rows}>
+    <div className="studio-home">
+      <nav className="st-rail">
+        {folders}
+        <div className="rail-stack">
+          {!!rows.length && <button type="button" aria-pressed={active==='library'} onClick={()=>show('library')}><LibraryIcon/>{t('Thư viện asset')}</button>}
+          <button type="button" aria-pressed={active==='new'} onClick={()=>show('new')}><Plus/>{t('Tạo mới')}</button>
+          <button type="button" aria-pressed={active==='ai'} onClick={()=>show('ai')}><Sparkles/>{t('Tạo bằng AI')}</button>
+          <button type="button" disabled={busy} onClick={()=>void importFiles()}><FolderInput/>{t('Nhập tệp…')}</button>
+        </div>
+        <div className="rail-stack">
+          {tools}
+          <World onOpen={onOpen} blender={catalog.blender}/><VFX onOpen={onOpen}/>
+        </div>
+      </nav>
+      <div ref={library} className="st-library" data-view={active}>
       {making && <StyleMaker kind={kind} brain={brain} onError={onError} onClose={closeMaker} onDone={(c, id) => { setMaking(false); onCatalog(c); pick({ style: { ...choice.style, [kind]: id } }); }} />}
-      <div className="st-create" hidden={collapsed}>
-      <Launchpad start={start} />
-      <section className="st-new">
-        <h2><Sparkles size={17}/>{t('Bạn muốn làm asset gì?')}</h2>
+      <BatchPanel onOpen={onOpen} onError={onError} />
+      {active==='new' && <div className="draft-layout">
+        {image ? <Artboard key={type.id} size={size} fill={fill} setSize={setDimensions}/> : <SolidPreview shape={shape}/>}
+        <div className="draft-inspector">
+          <div className="st-composer-bar">{kindPicker}</div>
+          <label className="draft-label" htmlFor="asset-name">{t('Tên asset')}</label>
+          <input id="asset-name" className="st-text" value={label} onChange={e=>rename(e.target.value)} maxLength={80} placeholder={t(type.name)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&!noBlender)void create(false);}}/>
+          <div className="draft-label">{t('Loại asset')}</div>
+          {typePicker}
+          <div className="draft-label">{t('Phong cách')}</div>
+          {stylePicker}
+          {image ? <Dimensions size={size} setSize={setDimensions} fill={fill} setFill={setFill}/> : <Geometry shape={shape} choose={chooseShape}/>}
+          {setup}
+          <div className="draft-actions">
+            {!image && <Image3D type={type.id} style={style.id} disabled={noBlender} onOpen={onOpen} onError={onError} notify={notify} />}
+            <button className="st-btn cta" type="button" disabled={busy||noBlender||(image&&!validSize(size))} onClick={()=>void create(false)}>
+              {busy?<Loader2 className="spin" size={16}/>:<Plus size={16}/>}
+              {image?t('Tạo ảnh'):shape==='empty'?t('Model trống'):t('Tạo mô hình')}
+            </button>
+          </div>
+        </div>
+      </div>}
+      {active==='ai' && <section className="st-new">
         <form className="st-composer big" onSubmit={e => { e.preventDefault(); if (!blocked) void submit(); }}>
           {refs.length > 0 && <div className="st-chips">{refs.map(b => <span key={b} className="st-chip img"><BlobImg id={b} alt={t('Ảnh mẫu')} /><button type="button" aria-label={t('Bỏ ảnh')} onClick={() => setRefs(x => x.filter(y => y !== b))}>×</button></span>)}</div>}
-          <textarea aria-label={t('Mô tả asset')} value={text} rows={3} maxLength={12000} placeholder={whole ? t('Ví dụ: bộ 8 đồ vật cho quán rượu trung cổ') : kind === 'model' ? t('Ví dụ: rương gỗ có đai sắt, nắp mở được') : type.id==='sprite' ? t('Ví dụ: mèo đưa thư, 3 đoạn đứng, chạy và nhảy, 8 khung mỗi đoạn') : t('Ví dụ: hiệp sĩ áo xanh đứng nghiêng, cầm khiên tròn')} onChange={e => setText(e.target.value)}
+          <textarea aria-label={t('Mô tả asset')} value={text} rows={3} maxLength={12000} placeholder={whole ? t('Mô tả bộ asset') : t('Mô tả asset')} onChange={e => setText(e.target.value)}
             onPaste={e => { const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); void addRefs(f); } }}
             onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!blocked) void submit(); } }} />
           <div className="st-composer-bar">
-            <div className="st-seg"><button type="button" className={kind === 'model' ? 'on' : ''} onClick={() => pick({ kind: 'model' })}><Box size={13} /> 3D</button><button type="button" className={kind === 'image' ? 'on' : ''} onClick={() => pick({ kind: 'image' })}><ImageIcon size={13} /> 2D</button></div>
+            {kindPicker}
             <div className="st-seg"><button type="button" className={whole ? '' : 'on'} onClick={() => setWhole(false)}>{t('Một asset')}</button><button type="button" className={whole ? 'on' : ''} title={t('AI lập danh sách, bạn sửa rồi mới bắt đầu')} onClick={() => setWhole(true)}>{t('Cả bộ')}</button></div>
-            {!whole && <Menu title={t('Loại asset')} className="wide" button={<><span>{t(type.name)}</span><ChevronDown size={11} /></>}>{close => <div className="st-grid-menu">{catalog.types.filter(x => x.kind === kind).map(x => <button key={x.id} type="button" className={x.id === type.id ? 'on' : ''} onClick={() => { pick({ type: { ...choice.type, [kind]: x.id } }); close(); }}><b>{t(x.name)}</b><em>{t(x.hint)}</em></button>)}</div>}</Menu>}
-            <Menu title={t('Phong cách')} className="wide" button={<><span>{t(style.name)}</span><ChevronDown size={11} /></>}>{close => <div className="st-grid-menu">{catalog.styles.filter(x => x.kind === kind).map(x => <button key={x.id} type="button" className={x.id === style.id ? 'on' : ''} onClick={() => { pick({ style: { ...choice.style, [kind]: x.id } }); close(); }}><b>{t(x.name)}</b>{!whole && catalog.proven.includes(`${type.id}+${x.id}`) && <em>{t('Đã kiểm chứng')}</em>}{x.palette.length > 0 && <span className="st-swatches">{x.palette.slice(0, 8).map((c, i) => <i key={i} style={{ background: c }} />)}</span>}</button>)}<button type="button" className="st-add-style" onClick={() => { close(); setMaking(true); }}><b><Plus size={12} /> {t('Từ ảnh mẫu…')}</b><em>{t('Tạo phong cách riêng của bạn')}</em></button>{style.custom && <button type="button" onClick={() => { close(); dropStyle(); }}><b><Trash2 size={12} /> {t('Xoá phong cách này')}</b><em>{t('Asset đã làm không đổi')}</em></button>}</div>}</Menu>
+            {!whole && typePicker}
+            {stylePicker}
             <button type="button" className="st-tool" title={t('Thêm ảnh mẫu (tối đa 3)')} aria-label={t('Thêm ảnh mẫu (tối đa 3)')} disabled={refs.length >= 3} onClick={() => img.current?.click()}><ImageIcon size={14} /></button>
             <span className="grow" />
             <BrainPicker brain={brain} align="right" />
@@ -125,29 +183,18 @@ export function Library({ position, start, catalog, onCatalog, onOpen, onError, 
           </div>
           <input ref={img} type="file" accept="image/*" multiple hidden onChange={e => { const f = [...(e.target.files || [])]; e.target.value = ''; void addRefs(f); }} />
         </form>
-        {!whole && <SpriteStarter busy={busy} run={run} onOpen={onOpen}/>}
-        <h2 className="st-quick-title">{t('Công cụ nhanh')}</h2>
+        {setup}
         {brain.problem && <p className="st-hint warn">{brain.problem}</p>}
-        {noBlender && <p className="st-hint warn"><TriangleAlert size={13} /> {t('Chưa tìm thấy Blender. Studio dùng Blender (miễn phí, blender.org) để dựng model 3D.')} <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().chooseBlender()))}>{t('Chọn blender.exe…')}</button> <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().catalog()))}>{t('Tìm lại')}</button></p>}
         {plan && <PlanEditor plan={plan} catalog={catalog} brain={brain} onChange={setPlan} onClose={() => setPlan(null)} onError={onError} />}
 
-        <div className="st-new-more"><World onOpen={onOpen} blender={catalog.blender}/><VFX onOpen={onOpen}/><button type="button" className="st-btn" disabled={busy || noBlender} onClick={() => void create(false)}><Plus size={13} /> {kind === 'model' ? t('Model trống') : t('Ảnh trống')}</button><button type="button" className="st-btn" disabled={busy} onClick={() => void importFiles()}><FolderInput size={13} /> {t('Nhập tệp…')}</button>{kind === 'model' && <Image3D type={type.id} style={style.id} disabled={noBlender} onOpen={onOpen} onError={onError} notify={notify} />}</div>
-      </section>
-      </div>
-      <BatchPanel onOpen={onOpen} onError={onError} />
-      {rows && rows.length > 0 && <section className="st-assets">
-        <div className="st-library-title">
-          <h2>{t('Thư viện asset')} <small aria-live="polite">{shown.length} / {rows.length}</small></h2>
-          {!plan && <button type="button" className="st-btn" aria-expanded={!collapsed} onClick={() => {setCompact(!compact);library.current?.scrollTo(0,0);}}>
-            {collapsed ? <><Plus size={15}/>{t('Tạo mới')}</> : <><ChevronUp size={15}/>{t('Thu gọn khu vực tạo mới')}</>}
-          </button>}
-        </div>
+      </section>}
+      {rows.length > 0 && <section className="st-assets" hidden={active!=='library'}>
         <header>
           <div className="st-seg">{([['all', 'Tất cả'], ['model', '3D'], ['image', '2D']] as const).map(([k, l]) => <button key={k} type="button" className={only === k ? 'on' : ''} onClick={() => setOnly(k)}>{t(l)}</button>)}</div>
           {sets.length > 0 && <select value={set} aria-label={t('Bộ asset')} onChange={e => setSet(e.target.value)}><option value="">{t('Mọi bộ')}</option>{sets.map(s => <option key={s} value={s}>{s}</option>)}</select>}
           {set && shown.length > 1 && shown.every(r => r.kind === shown[0].kind) && <Menu title={t('Làm bản mới của cả bộ theo phong cách khác')} disabled={busy || !brain.choice || !!brain.problem} className="wide" button={<>{t('Đổi phong cách cả bộ')}<ChevronDown size={11} /></>}>{close => <div className="st-grid-menu">{catalog.styles.filter(x => x.kind === shown[0].kind && x.id !== shown[0].style).map(x => <button key={x.id} type="button" onClick={() => { close(); void restyle(x.id); }}><b>{t(x.name)}</b></button>)}</div>}</Menu>}
           <span className="grow" />
-          <label className="st-search"><Search size={13} /><input ref={search} value={q} placeholder={t('Tìm asset') + '   Ctrl+F'} aria-label={t('Tìm asset')} onChange={e => setQ(e.target.value)} onKeyDown={e => {e.stopPropagation(); if (e.key === 'Escape') setQ('');}} />{q && <button type="button" aria-label={t('Xoá bộ lọc')} className="st-icon" onClick={()=>setQ('')}><X size={13}/></button>}</label>
+          <label className="st-search"><Search size={13} /><input ref={search} value={q} placeholder={t('Tìm asset')} aria-label={t('Tìm asset')} onChange={e => setQ(e.target.value)} onKeyDown={e => {e.stopPropagation(); if (e.key === 'Escape') setQ('');}} />{q && <button type="button" aria-label={t('Xoá bộ lọc')} className="st-icon" onClick={()=>setQ('')}><X size={13}/></button>}</label>
           <select aria-label={t('Sắp xếp')} value={alpha?'az':'recent'} onChange={e=>setAlpha(e.target.value==='az')}>
             <option value="recent">{t('Mới nhất')}</option><option value="az">{t('Tên A–Z')}</option>
           </select>
@@ -156,6 +203,7 @@ export function Library({ position, start, catalog, onCatalog, onOpen, onError, 
         {cards}
         {!shown.length && <p className="st-hint">{t('Không có asset nào khớp.')} <button className="st-link" onClick={()=>{setQ('');setSet('');setOnly('all');}}>{t('Xoá bộ lọc')}</button></p>}
       </section>}
+      </div>
     </div>
   );
 }

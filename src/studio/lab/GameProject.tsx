@@ -1,24 +1,11 @@
 import { useMemo, useEffect, useState, useRef } from 'react';
-import {
-  FolderOpen,
-  FolderTree,
-  HardDrive,
-  Copy,
-  FileQuestion,
-  PanelsTopLeft,
-  Gamepad2,
-  RefreshCw,
-  Link2,
-  Check,
-  TriangleAlert,
-} from 'lucide-react';
+import { FolderOpen, PanelsTopLeft, Gamepad2, RefreshCw, Link2, Check, TriangleAlert } from 'lucide-react';
 import { api, errText, type GameScan, type GameReport, type GameLimits, type GameAudit } from '../types';
 import { diagnostic } from '../diagnostic';
 import type { Notify } from '../EditorFrame';
 import type { ProjectLibrary } from '../../types';
 import { Dialog, tr } from './UI';
 import './game-project.css';
-import type { Kind } from './gameplay';
 import { GameKit } from './GameKit';
 
 export interface GameWorkspace {
@@ -53,12 +40,14 @@ function Usage({ row, limits }: { row: GameAudit | GameReport; limits: GameLimit
   ) : null;
 }
 
-export function GameProject(p: Props & { home?: (start: (kind: Kind) => void) => React.ReactNode }) {
+export function GameProject(
+  p: Props & { children: (workspace: React.ReactNode, tools: React.ReactNode) => React.ReactNode },
+) {
   const [active, set] = useState(false);
-  const [kit, startKit] = useState<Kind | 'kit' | null>(null);
-  const launch = (kind: Kind | 'kit' | null) => {
+  const [kit, startKit] = useState(false);
+  const launch = (gameKit: boolean) => {
     if (!p.project) return p.choose();
-    startKit(kind);
+    startKit(gameKit);
     set(true);
   };
   const folders = p.library.projects.flatMap((project) =>
@@ -76,46 +65,50 @@ export function GameProject(p: Props & { home?: (start: (kind: Kind) => void) =>
       }),
     [],
   );
+  const workspace = (
+    <div className="gp-workspace">
+      <button className="st-tool" title={tr('Thư viện dự án', 'Project library')} onClick={p.choose}>
+        <FolderOpen size={15} />
+        {folders.length > 1 ? tr('Thư viện dự án', 'Project library') : p.project || tr('Mở dự án', 'Open project')}
+      </button>
+      {folders.length > 1 && (
+        <select
+          aria-label={tr('Dự án Amee', 'Amee project')}
+          value={index}
+          title={folders[index]?.root}
+          onChange={(e) => {
+            const f = folders[Number(e.target.value)];
+            if (f) void p.switchProject(f.id, f.root).catch((err) => p.onError(errText(err)));
+          }}
+        >
+          {index < 0 && (
+            <option disabled value={-1}>
+              {tr('Chọn dự án', 'Select project')}
+            </option>
+          )}
+          {folders.map((f, i) => (
+            <option key={f.id + f.root} value={i} title={f.root}>
+              {f.label}
+            </option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+  const tools = (
+    <>
+      <button className="st-btn gp-kit" title="Game Kit" onClick={() => launch(true)}>
+        <Gamepad2 size={16} /> Game Kit
+      </button>
+      <button className="st-btn" title={tr('Dự án game', 'Game project')} onClick={() => launch(false)}>
+        <PanelsTopLeft size={16} />
+        {tr('Dự án game', 'Game project')}
+      </button>
+    </>
+  );
   return (
     <>
-      <div className="lab-bar gp-bar">
-        <div className="gp-workspace">
-          <button className="st-tool" onClick={p.choose}>
-            <FolderOpen size={15} />
-            {folders.length > 1 ? tr('Thư viện dự án', 'Project library') : p.project || tr('Mở dự án', 'Open project')}
-          </button>
-          {folders.length > 1 && (
-            <select
-              aria-label={tr('Dự án Amee', 'Amee project')}
-              value={index}
-              title={folders[index]?.root}
-              onChange={(e) => {
-                const f = folders[Number(e.target.value)];
-                if (f) void p.switchProject(f.id, f.root).catch((err) => p.onError(errText(err)));
-              }}
-            >
-              {index < 0 && (
-                <option disabled value={-1}>
-                  {tr('Chọn dự án', 'Select project')}
-                </option>
-              )}
-              {folders.map((f, i) => (
-                <option key={f.id + f.root} value={i} title={f.root}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-        <button className="st-btn gp-kit" onClick={() => launch('kit')}>
-          <Gamepad2 size={16} /> Game Kit
-        </button>
-        <button className="st-btn" onClick={() => launch(null)}>
-          <PanelsTopLeft size={16} />
-          {tr('Dự án game', 'Game project')}
-        </button>
-      </div>
-      {p.home?.(launch)}
+      {p.children(workspace, tools)}
       {active && <Dashboard {...p} initialKit={kit} close={() => set(false)} />}
     </>
   );
@@ -128,7 +121,7 @@ function Dashboard({
   onError,
   close,
   initialKit,
-}: Props & { close: () => void; initialKit: Kind | 'kit' | null }) {
+}: Props & { close: () => void; initialKit: boolean }) {
   const [kit, showKit] = useState(!!initialKit);
   const [scan, setScan] = useState<GameScan | null>(null),
     [busy, wait] = useState(false),
@@ -285,36 +278,11 @@ function Dashboard({
         {busy && <div role="status">{tr('Đang xử lý…', 'Working…')}</div>}
         {error && <p role="alert">{error}</p>}
         {scan && kit && (
-          <GameKit
-            template={initialKit && initialKit !== 'kit' ? initialKit : undefined}
-            key={scan.ticket}
-            scan={scan}
-            current={id}
-            go={go}
-            work={run}
-            back={() => showKit(false)}
-          />
+          <GameKit key={scan.ticket} scan={scan} current={id} go={go} work={run} back={() => showKit(false)} />
         )}
         {scan && !kit && (
           <div className="gp-main">
             <section className="lab-stack">
-              <div className="gp-metrics">
-                {[
-                  [scan.inventory.length, tr('Tài nguyên', 'Resources')],
-                  [size(totals.bytes), tr('Trên đĩa', 'On disk')],
-                  [totals.duplicates, tr('PNG trùng', 'Duplicate PNGs')],
-                  [scan.missing.length, tr('Chưa tìm thấy', 'Unresolved')],
-                ].map(([n, label], i) => {
-                  const Icon = [FolderTree, HardDrive, Copy, FileQuestion][i];
-                  return (
-                    <div key={label} className={i >= 2 && n ? 'warning' : ''}>
-                      <Icon size={16} aria-hidden />
-                      <b>{n}</b>
-                      {label}
-                    </div>
-                  );
-                })}
-              </div>
               <div className="gp-tabs">
                 {[
                   ['files', tr('Phân tích', 'Analyze')],
@@ -397,7 +365,15 @@ function Dashboard({
               {tab === 'files' && (
                 <>
                   <small>
-                    {scan.checked} {tr('tệp nguồn đã đọc · Đường dẫn tĩnh', 'source files checked · Static paths')}{' '}
+                    {scan.inventory.length} {tr('tài nguyên', 'resources')} · {size(totals.bytes)}
+                    {totals.duplicates > 0 && (
+                      <span>
+                        {' '}
+                        · {totals.duplicates} {tr('PNG trùng', 'duplicate PNGs')}
+                      </span>
+                    )}
+                    {' · '}
+                    {scan.checked} {tr('tệp đã quét', 'files scanned')}{' '}
                     {scan.truncated &&
                       tr(
                         '· Kết quả một phần do giới hạn quét hoặc tệp không đọc được',
@@ -407,7 +383,8 @@ function Dashboard({
                   {!!scan.missing.length && (
                     <details>
                       <summary>
-                        <TriangleAlert size={13} /> {tr('Đường dẫn cần kiểm tra', 'Check these references')}
+                        <TriangleAlert size={13} /> {tr('Đường dẫn cần kiểm tra', 'Check these references')} ·{' '}
+                        {scan.missing.length}
                       </summary>
                       {scan.missing.map((x) => (
                         <p key={x.file}>
@@ -767,15 +744,11 @@ function Dashboard({
                   {scan.linked ? tr('Bỏ liên kết', 'Unlink asset') : tr('Liên kết asset đang mở', 'Link current asset')}
                 </button>
               )}
-              <p>
-                {tr(
-                  'Agent dùng engine, kích thước và hạn mức khi bạn yêu cầu sửa asset liên kết. Tệp mã nguồn không được đính kèm.',
-                  'When you edit a linked asset with the agent, it receives the engine, dimensions and budgets. Source files are excluded.',
-                )}
-              </p>
-              <b>
-                {tr('Asset liên kết', 'Linked assets')} · {scan.assets.length}
-              </b>
+              {scan.assets.length > 0 && (
+                <b>
+                  {tr('Asset liên kết', 'Linked assets')} · {scan.assets.length}
+                </b>
+              )}
               {scan.assets.map((a) => (
                 <button className="st-tool" key={a.id} disabled={id === a.id} onClick={() => go(a.id)}>
                   {a.kind === 'image' ? '2D' : '3D'} · {a.name}

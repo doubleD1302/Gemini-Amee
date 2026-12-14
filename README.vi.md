@@ -43,7 +43,7 @@ Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, 
 
 ### Hoạt ảnh game 2D
 
-Trong **Studio → 2D → Một asset**, chọn **Nhân vật mẫu** để mở nhân vật 7 lớp với 24 khung chia thành Idle, Run và Jump. Chọn **Pixel sprite** nếu muốn bắt đầu từ ảnh trống.
+Trong **Studio → Tạo mới → 2D**, chọn kích thước **48** rồi bấm **Tạo ảnh**. Để thử nhân vật 7 lớp với 24 khung chia thành Idle, Run và Jump, mở **Studio Ops**, nhập [Mochi-48.json](docs/Mochi-48.json) rồi chọn **Chạy thử → Giữ**.
 
 1. Chọn đoạn trên timeline. Nhấn **Enter** để phát hoặc dừng, **,** và **.** để lùi hoặc tiến một khung. Mục **FPS** đổi thời lượng thực của các khung. Tốc độ xem thử và chế độ qua lại chỉ áp dụng khi xem.
 2. Chọn lớp có xương, nhấn **K** rồi kéo để dời lớp hoặc **Shift + kéo** để xoay. Kéo tâm khớp để đổi điểm xoay cho toàn bộ động tác. Trong **Mốc theo lớp**, bấm đúp một ô để thêm hoặc bỏ mốc, kéo mốc sang ô trống để đổi thời điểm. **Kiểu chuyển** điều khiển nội suy từ mốc này đến mốc kế tiếp.
