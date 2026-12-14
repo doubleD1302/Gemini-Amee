@@ -20,7 +20,8 @@ Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc ch�
 | --- | --- |
 | **Chat** | Hỏi đáp chỉ đọc về dự án. Amee chọn file liên quan và bạn có thể ghim thêm bằng `@file` hoặc `@thư_mục/`. Khi chọn thư mục, ô chat hiện số file được chọn, số bị lược trong chỉ mục và số ký tự dự kiến gửi. Xem các bước suy nghĩ Gemini hiển thị và bấm gửi câu hỏi gợi ý khi có. |
 | **Agent** | Giao việc nhiều bước cho Gemini. Amee hiện kế hoạch và diff, tạo điểm hoàn tác và hỗ trợ tối đa ba phiên Agent song song. |
-| **CLI** | Chạy Codex CLI, Antigravity CLI hoặc OpenCode CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. |
+| **CLI** | Chạy Codex CLI, Antigravity CLI hoặc OpenCode CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. Amee hiện kế hoạch của CLI, ký hiệu tạo, sửa, xoá, đổi tên cho từng file cùng số dòng thêm và bớt. Khi một hồ sơ hết hạn mức, việc được chuyển sang hồ sơ khác cùng loại. |
+| **Studio** | Làm tài nguyên game: model 3D low-poly, ảnh và sprite 2D, texture, hoạt hình. Sửa bằng tay hoặc nhờ CLI làm, rồi xuất cho Godot, Unity, Unreal, three.js hoặc Blender. |
 
 Khi mở lại dự án, chọn **Tiếp tục phiên trước** để xem chặng đang làm và các chặng còn chờ. Worktree riêng giữ bản sửa qua lần đóng app. Trong CLI, dùng **Chạy tiếp** để tiếp tục hàng đợi. Khi Agent hoàn thành chặng có sửa mã, thẻ kết quả liệt kê các lệnh kiểm tra đã đạt. Với JavaScript và TypeScript, Agent có thể tìm định nghĩa và các nơi sử dụng ký hiệu theo vị trí dòng, cột.
 
@@ -37,6 +38,8 @@ Mở mục **Dự án** ở thanh bên để gom các thư mục và chat, chọ
 Trong **Agent → Lịch sử lỗi build**, mỗi lần kiểm tra hiện lệnh đã chạy, file Agent vừa sửa và lỗi còn lặp. Amee lấy mã lỗi, đường dẫn và dòng khi trình biên dịch cung cấp. Bấm **Xem điểm hoàn tác** để xem lại các bản sửa.
 
 Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, JPEG hoặc WebP rồi bấm **Chụp localhost và so sánh**. Amee đặt hai ảnh cạnh nhau, tô hồng điểm ảnh khác và báo kích thước từng ảnh. Hai ảnh được căn ở góc trên bên trái, theo kích thước gốc. Bấm **Đính kèm cặp ảnh cho Agent** nếu muốn hỏi Gemini về khác biệt ở lượt kế tiếp.
+
+**Amee Studio** mở bằng nút **Làm việc / Studio** ở thanh trên cùng. Phần 3D cần cài [Blender](https://www.blender.org/download/), phần 2D thì không. Mọi thay đổi đều hoàn tác được, file chỉ vào dự án khi bạn bấm Xuất, và có thể kiểm tra file xuất bằng Godot nếu máy có cài. FBX cho Unity và Unreal mới được kiểm tra bằng cách đọc lại trong Blender, chưa mở trong hai engine đó. Biến ảnh thành model 3D là tính năng thử nghiệm: chạy [TripoSG](https://github.com/VAST-AI-Research/TripoSG) trên card NVIDIA của bạn và phải tự cài riêng.
 
 ## Chạy Amee
 

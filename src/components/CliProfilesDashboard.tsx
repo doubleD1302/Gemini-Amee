@@ -64,6 +64,16 @@ export function CliProfilesDashboard({ profiles, selectedId, locked, runningIds,
   const [found, setFound] = useState<{ kind: CliKind; name: string }[]>([]);
   const [installed, setInstalled] = useState<Record<CliKind, boolean> | null>(null);
   const dialog = useRef<HTMLDivElement>(null);
+  const [autoSwitch, setAutoSwitch] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    window.studio.settings.get().then(p => { if (alive) setAutoSwitch(p.settings.cliAutoSwitch !== false); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const toggleSwitch = async (on: boolean) => {
+    setAutoSwitch(on);
+    try { await window.studio.settings.set({ cliAutoSwitch: on }); } catch (err) { setAutoSwitch(!on); setNotice({ text: errText(err), error: true }); }
+  };
 
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
@@ -292,7 +302,11 @@ export function CliProfilesDashboard({ profiles, selectedId, locked, runningIds,
                 </tbody>
               </table>
               {!list.length && <button type="button" className="pd-empty" onClick={() => openAdd(filter || 'codex')}><Plus size={15} /> {t('Thêm profile {name} đầu tiên', { name: KIND_NAME[filter || 'codex'] })}</button>}
-              <p className="pd-foot">{t('Khi một profile hết hạn mức, Amee tự chuyển sang profile cùng loại đã đăng nhập. Amee không đọc thông tin đăng nhập.')}</p>
+              <label className="pd-switch">
+                <input type="checkbox" role="switch" checked={autoSwitch !== false} disabled={autoSwitch === null} onChange={e => void toggleSwitch(e.target.checked)} />
+                <span><strong>{t('Tự chuyển profile khi hết hạn mức')}</strong> {t('Việc đang làm được giao tiếp cho profile cùng loại còn nhiều hạn mức nhất, kèm kế hoạch và phần đã làm.')}</span>
+              </label>
+              <p className="pd-foot">{t('Codex chỉ chuyển sang Codex, Antigravity sang Antigravity, OpenCode sang OpenCode. Amee không đọc thông tin đăng nhập.')}</p>
             </div>
 
             {focus && <ProfileDetail key={focus.id} profile={focus} entry={quotas[focus.id]} history={history[focus.id]} now={now} current={focus.id === selectedId} running={runningIds.includes(focus.id)} locked={locked}

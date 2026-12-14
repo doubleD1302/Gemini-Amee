@@ -1,0 +1,371 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Blend, Type, Stamp as StampIcon, Wand, Brush, Circle, Eraser, FlipHorizontal2, Focus, Grid3x3, Image as ImageIcon, Lasso, LayoutGrid, Minus, Move, PaintBucket, Pipette, Square, SquareDashed } from 'lucide-react';
+import { t } from '../i18n';
+import { Chat } from './Chat';
+import { clampRect, clipTo, clone, compose, ctx2, cut, lasso, make, pickColor, png, StrokePainter, union, type Rect, type Selection } from './canvas';
+import { colorSelection, gradient, lettering, localFonts, Stamp } from './imageTools';
+import { EditorFrame } from './EditorFrame';
+import { Color, Slider } from './Fields';
+import { Frames } from './Frames';
+import { ImagePanels } from './ImagePanels';
+import { readImageFile } from './Inspector';
+import { typing, type EditorProps } from './ModelEditor';
+import { api, errText, type ImageDoc, type Op, type Which } from './types';
+
+type Tool = 'wand' | 'gradient' | 'text' | 'stamp' | 'brush' | 'erase' | 'fill' | 'pick' | 'rect' | 'lasso' | 'move' | 'line' | 'box' | 'oval';
+type Pt = [number, number];
+const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] = [
+  { id: 'brush', key: 'B', label: 'Cọ', icon: <Brush size={15} /> }, { id: 'erase', key: 'E', label: 'Tẩy', icon: <Eraser size={15} /> },
+  { id: 'fill', key: 'G', label: 'Đổ màu', icon: <PaintBucket size={15} /> }, { id: 'pick', key: 'I', label: 'Lấy màu', icon: <Pipette size={15} /> },
+  { id: 'line', key: 'L', label: 'Đường thẳng', icon: <Minus size={15} /> }, { id: 'box', key: 'U', label: 'Hình chữ nhật', icon: <Square size={14} /> }, { id: 'oval', key: 'O', label: 'Hình bầu dục', icon: <Circle size={14} /> },
+  { id: 'gradient', key: 'D', label: 'Chuyển màu', icon: <Blend size={15} /> },
+  { id: 'text', key: 'T', label: 'Chữ', icon: <Type size={15} /> },
+  { id: 'stamp', key: 'S', label: 'Đóng dấu', icon: <StampIcon size={15} /> },
+  { id: 'wand', key: 'W', label: 'Chọn theo màu', icon: <Wand size={15} /> },
+  { id: 'rect', key: 'M', label: 'Chọn vùng', icon: <SquareDashed size={15} /> }, { id: 'lasso', key: 'Q', label: 'Chọn tự do', icon: <Lasso size={15} /> }, { id: 'move', key: 'V', label: 'Dời', icon: <Move size={15} /> }];
+interface Live { layer: string; frame: string; canvas: HTMLCanvasElement; was: string }
+interface View { z: number; x: number; y: number }
+interface Drag { kind: string; start: Pt; px: Pt; painter?: StrokePainter; stamp?: Stamp; base?: HTMLCanvasElement; view?: View }
+
+/** Ảnh của từng cel, giải mã một lần theo mã nội dung. */
+function useCels(doc: ImageDoc, onError: (s: string) => void) {
+  const map = useRef(new Map<string, HTMLCanvasElement>()), wait = useRef(new Set<string>()), [tick, bump] = useState(0);
+  useEffect(() => {
+    const need = new Set(doc.frames.flatMap(f => Object.values(f.cels)));
+    for (const l of doc.layers) if (l.mask) need.add(l.mask);
+    for (const id of need) {
+      if (map.current.has(id) || wait.current.has(id)) continue;
+      wait.current.add(id);
+      api().blob(id).then(async b => {
+        if (!b) throw new Error(t('Thiếu dữ liệu ảnh.'));
+        const bmp = await createImageBitmap(new Blob([b as unknown as BlobPart], { type: 'image/png' })), c = make(bmp.width, bmp.height);
+        ctx2(c).drawImage(bmp, 0, 0);
+        map.current.set(id, c);
+        bump(n => n + 1);
+      }).catch(e => onError(errText(e))).finally(() => wait.current.delete(id));
+    }
+    for (const id of [...map.current.keys()]) if (!need.has(id) && map.current.size > 250) map.current.delete(id);
+  }, [doc, onError]);
+  return useCallback((id: string) => map.current.get(id), [tick]);
+}
+
+export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify }: EditorProps) {
+  const [which, setWhich] = useState<Which>(snap.draft ? 'draft' : 'doc'), drafting = !!snap.draft;
+  useEffect(() => { setWhich(drafting ? 'draft' : 'doc'); }, [drafting]);
+  const readOnly = which === 'draft' && drafting, doc = (readOnly ? snap.draft!.doc : snap.doc) as ImageDoc, get = useCels(doc, onError);
+  const [tool, setTool] = useState<Tool>('brush'), [color, setColor] = useState(doc.palette[0]?.slice(0, 7) || '#e8e8e8'), [size, setSize] = useState(doc.pixel ? 1 : Math.max(2, Math.round(doc.w / 40)));
+  const [opacity, setOpacity] = useState(1), [soft, setSoft] = useState(0), [mirror, setMirror] = useState(false), [tolerance, setTolerance] = useState(doc.pixel ? 0 : 24);
+  const [endColor, setEndColor] = useState('#335fe5'), [radial, setRadial] = useState(false);
+  const [caption, setCaption] = useState(''), [face, setFace] = useState('Arial'), [fonts, setFonts] = useState<string[]>([]), [fontSize, setFontSize] = useState(Math.min(48, Math.max(8, Math.round(doc.h / 5))));
+  const [source, setSource] = useState<Pt | null>(null);
+  useEffect(() => { if (tool === 'text' && !fonts.length) void localFonts().then(list => {
+    if (!list.length) list = ['Arial'];
+    setFonts(list); setFace(f => list.includes(f) ? f : list[0]);
+  }); }, [tool, fonts.length]);
+  const [rawLayer, setLayer] = useState(''), [rawFrame, setFrame] = useState(0), [sel, setSel] = useState<Selection | null>(null), [view, setView] = useState<View>({ z: 1, x: 0, y: 0 });
+  const [tiled, setTiled] = useState(false), [grid, setGrid] = useState(true), [onion, setOnion] = useState(false), [play, setPlay] = useState(false);
+  const [shape, setShape] = useState<{ a: Pt; b: Pt } | null>(null), [path, setPath] = useState<Pt[] | null>(null), [cur, setCur] = useState<Pt | null>(null), [space, setSpace] = useState(false);
+  const layer = doc.layers.find(l => l.id === rawLayer) || doc.layers[doc.layers.length - 1], frame = Math.min(rawFrame, doc.frames.length - 1), F = doc.frames[frame];
+  const editable = !readOnly && !layer.hidden && !layer.groupHidden && !layer.locked;
+  const host = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), live = useRef<Live | null>(null), ask = useRef<(s: string) => void>(() => {}), drag = useRef<Drag | null>(null);
+  // Vùng chọn chỉ thuộc cửa sổ hiện tại. Khi có nét vẽ mới, hoàn tác nét vẽ trước.
+  type Step = { at: number; before: Selection | null; after: Selection | null };
+  const [picks, setPicks] = useState<{ past: Step[]; future: Step[] }>({past:[],future:[]});
+  const mark = snap.history.at(-1)?.at ?? 0, prev = picks.past.at(-1), next = picks.future.at(-1);
+  const selectionUndo = prev && prev.at === mark && prev.after === sel ? () => {
+    setSel(prev.before);
+    setPicks({past:picks.past.slice(0,-1), future:[...picks.future,prev]});
+  } : undefined;
+  const selectionRedo = next && next.at === mark && next.before === sel ? () => {
+    setSel(next.after);
+    setPicks({past:[...picks.past,next], future:picks.future.slice(0,-1)});
+  } : undefined;
+  useEffect(() => { setSel(null); setPicks({past:[],future:[]}); }, [doc.w, doc.h, snap.id]);
+  useEffect(() => { setSource(null); }, [layer.id, F.id, doc.w, doc.h]);
+
+  const fit = useCallback(() => {
+    const r = host.current?.getBoundingClientRect();
+    if (!r || !r.width) return;
+    const k = tiled ? 3 : 1, raw = Math.min((r.width - 80) / (doc.w * k), (r.height - 110) / (doc.h * k)), z = Math.max(.02, raw >= 1 && doc.pixel ? Math.floor(raw) : Math.min(raw, 8));
+    setView({ z, x: (r.width - doc.w * z) / 2, y: (r.height - doc.h * z) / 2 });
+  }, [doc.w, doc.h, doc.pixel, tiled]);
+  useEffect(() => { const el = host.current; if (!el) return; const ro = new ResizeObserver(() => fit()); ro.observe(el); return () => ro.disconnect(); }, [fit]);
+
+  // Nét vừa vẽ ở lại trên màn hình cho tới khi bản mới của lớp về.
+  if (live.current && !drag.current) { const l = live.current, now = doc.frames.find(f => f.id === l.frame)?.cels[l.layer] || ''; if (now !== l.was && (!now || get(now))) live.current = null; }
+  const paint = useCallback(() => {
+    const c = cv.current;
+    if (!c) return;
+    const k = tiled ? 3 : 1;
+    if (c.width !== doc.w * k || c.height !== doc.h * k) { c.width = doc.w * k; c.height = doc.h * k; }
+    const g = c.getContext('2d')!, one = make(doc.w, doc.h), h = ctx2(one);
+    if (onion && !play) for (const [i, a] of [[frame - 1, .28], [frame + 1, .16]]) if (doc.frames[i]) { const o = make(doc.w, doc.h); compose(ctx2(o), doc, i, get); h.globalAlpha = a; h.drawImage(o, 0, 0); h.globalAlpha = 1; }
+    const l = live.current, now = make(doc.w, doc.h);
+    compose(ctx2(now), doc, frame, get, l && l.frame === F.id ? l : null);
+    h.drawImage(now, 0, 0);
+    if (sel?.mask && !sel.path && tool === 'wand') { h.globalAlpha = .32; h.drawImage(sel.mask, 0, 0); h.globalAlpha = 1; }
+    g.clearRect(0, 0, c.width, c.height);
+    for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) g.drawImage(one, x * doc.w, y * doc.h);
+  }, [doc, frame, F, get, tiled, onion, play, sel, tool]);
+  useEffect(paint, [paint]);
+
+  useEffect(() => {
+    if (!play || doc.frames.length < 2) return;
+    const tag = doc.tags.find(x => frame >= x.from && frame <= x.to), a = tag ? tag.from : 0, b = tag ? tag.to : doc.frames.length - 1;
+    const h = setTimeout(() => { if (frame >= b && tag && !tag.loop) setPlay(false); else setFrame(frame >= b || frame < a ? a : frame + 1); }, F.ms);
+    return () => clearTimeout(h);
+  }, [play, frame, doc, F]);
+
+  /** Ghi phần đã đổi của một lớp thành một bước hoàn tác. */
+  const commit = useCallback(async (canvas: HTMLCanvasElement, r: Rect | null, label: string) => {
+    const drop = () => { live.current = null; paint(); };
+    if (!r) { drop(); return; }
+    live.current = { layer: layer.id, frame: F.id, canvas, was: F.cels[layer.id] || '' };
+    try {
+      const b = await api().putImage(await png(canvas, r));
+      if (!await act([{ op: 'paste', layer: layer.id, frame: F.id, blob: b.blob, x: r.x, y: r.y, region: r, replace: true }], { label })) drop();
+    } catch (e) { drop(); onError(errText(e)); }
+  }, [layer.id, F, act, onError, paint]);
+  /** Thao tác trên lớp đang chọn, trong vùng chọn nếu có. */
+  const pixelOp = useCallback(async (op: Op, label: string, all = false) => {
+    const extra: Record<string, unknown> = {};
+    if (sel) { extra.region = sel.rect; if (sel.mask) extra.mask = (await api().putImage(await png(sel.mask))).blob; }
+    return act([{ layer: layer.id, frame: all ? 'all' : F.id, ...extra, ...op }], { label });
+  }, [act, sel, layer.id, F.id]);
+  const maskBlob = useCallback(async () => (sel?.mask ? (await api().putImage(await png(sel.mask))).blob : null), [sel]);
+
+  const overlay = async (c: HTMLCanvasElement, label: string) => {
+    try {
+      const { blob } = await api().putImage(await png(c));
+      await pixelOp({ op: 'paste', blob }, label);
+    } catch (e) { onError(errText(e)); }
+    finally { live.current = null; paint(); }
+  };
+  const toDoc = (e: { clientX: number; clientY: number }): Pt => { const r = host.current!.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.z, (e.clientY - r.top - view.y) / view.z]; };
+  const down = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest('.st-view-bar, .st-foot')) return;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const p = toDoc(e), px: Pt = [e.clientX, e.clientY], x = Math.floor(p[0]), y = Math.floor(p[1]), inside = x >= 0 && y >= 0 && x < doc.w && y < doc.h;
+    if (e.button === 1 || space) { e.preventDefault(); drag.current = { kind: 'pan', start: p, px, view }; return; }
+    if (e.button !== 0 || play) return;
+    if (tool === 'wand') {
+      if (inside) {
+        const c = make(doc.w, doc.h);
+        compose(ctx2(c), doc, frame, get);
+        const after = colorSelection(c, x, y, tolerance);
+        const limit = Math.max(1, Math.min(16, Math.floor(8_000_000 / (doc.w * doc.h))));
+        setPicks({past:[...picks.past, {at:mark, before:sel, after}].slice(-limit), future:[]});
+        setSel(after);
+      }
+      return;
+    }
+    if (tool === 'stamp' && (e.altKey || !source)) { if (inside) setSource([x + .5, y + .5]); return; }
+    if (tool === 'pick' || e.altKey) { if (!inside) return; const c = make(doc.w, doc.h); compose(ctx2(c), doc, frame, get); const v = pickColor(c, x, y); if (v) setColor(v); if (tool === 'pick') setTool('brush'); return; }
+    if (tool === 'rect') { setSel(null); drag.current = { kind: 'rect', start: p, px }; return; }
+    if (tool === 'lasso') { setSel(null); setPath([p]); drag.current = { kind: 'lasso', start: p, px }; return; }
+    if (!editable) { if (!readOnly) onError(layer.locked ? t('Lớp đang khoá.') : t('Lớp này đang ẩn. Hiện lớp lên rồi vẽ.')); return; }
+    if (tool === 'fill') { if (inside) void pixelOp({ op: 'flood', x, y, color, tolerance }, t('Đổ màu')); return; }
+    if (tool === 'text') {
+      if (inside && caption.trim()) void overlay(lettering(doc.w, doc.h, x, y, caption, face, fontSize, color), t('Chữ'));
+      else if (!caption.trim()) document.querySelector<HTMLTextAreaElement>('textarea.st-letter')?.focus();
+      return;
+    }
+    if (tool === 'gradient' || tool === 'line' || tool === 'box' || tool === 'oval') { drag.current = { kind: 'shape', start: p, px }; setShape({ a: p, b: p }); return; }
+    const id = F.cels[layer.id], src = live.current?.layer === layer.id && live.current.frame === F.id ? live.current.canvas : id ? get(id) : undefined;
+    if (id && !src) return;   // ảnh của lớp còn đang tải
+    const base = clone(src, doc.w, doc.h);
+    if (tool === 'stamp' && source) {
+      if (!inside) return;
+      const start: Pt = [x + .5, y + .5], stamp = new Stamp(base, source, start, size);
+      drag.current = { kind: 'stamp', start, px, stamp, base };
+      previewStamp(drag.current, start);
+      return;
+    }
+    if (tool === 'move') { drag.current = { kind: 'move', start: p, px, base }; return; }
+    const painter = new StrokePainter(base, { size, color, opacity, soft, erase: tool === 'erase', pixel: doc.pixel, mirror }, sel);
+    drag.current = { kind: 'paint', start: p, px, painter };
+    painter.to(p[0], p[1]);
+    live.current = { layer: layer.id, frame: F.id, canvas: painter.out, was: id || '' };
+    paint();
+  };
+  const previewStamp = (d: Drag, p: Pt) => {
+    const top = d.stamp!.to(p), canvas = clone(d.base, doc.w, doc.h);
+    ctx2(canvas).drawImage(sel ? clipTo(top, sel) : top, 0, 0);
+    live.current = { layer: layer.id, frame: F.id, canvas, was: F.cels[layer.id] || '' };
+    paint();
+  };
+  const move = (e: React.PointerEvent) => {
+    const d = drag.current, p = toDoc(e);
+    setCur(p);
+    if (!d) return;
+    if (d.kind === 'pan') setView({ ...d.view!, x: d.view!.x + e.clientX - d.px[0], y: d.view!.y + e.clientY - d.px[1] });
+    else if (d.kind === 'stamp') previewStamp(d, p);
+    else if (d.kind === 'paint') { const all = e.nativeEvent.getCoalescedEvents?.() || []; for (const q of all.length ? all : [e.nativeEvent]) { const v = toDoc(q); d.painter!.to(v[0], v[1]); } paint(); }
+    else if (d.kind === 'shape') setShape({ a: d.start, b: e.shiftKey ? square(d.start, p) : p });
+    else if (d.kind === 'lasso') setPath(x => [...(x || []), p]);
+    else if (d.kind === 'rect') setSel(rectSel(d.start, p, doc));
+    else if (d.kind === 'move') { live.current = { layer: layer.id, frame: F.id, canvas: moved(d.base!, sel, Math.round(p[0] - d.start[0]), Math.round(p[1] - d.start[1])), was: F.cels[layer.id] || '' }; paint(); }
+  };
+  const up = (e: React.PointerEvent) => {
+    const d = drag.current, p = toDoc(e);
+    drag.current = null;
+    if (!d) return;
+    if (d.kind === 'paint') void commit(d.painter!.out, d.painter!.dirty(), tool === 'erase' ? t('Tẩy') : t('Vẽ'));
+    else if (d.kind === 'stamp') void overlay(d.stamp!.to(p), t('Đóng dấu'));
+    else if (d.kind === 'shape' && tool === 'gradient') {
+      const end = e.shiftKey ? square(d.start, p) : p;
+      setShape(null);
+      if (Math.hypot(end[0]-d.start[0], end[1]-d.start[1]) > .1) void pixelOp(gradient(doc.w, doc.h, d.start, end, color, endColor, radial), t('Chuyển màu'));
+    }
+    else if (d.kind === 'lasso') { setSel(path ? lasso(path, doc.w, doc.h, doc.pixel) : null); setPath(null); }
+    else if (d.kind === 'shape') { const b = e.shiftKey ? square(d.start, p) : p; setShape(null); void pixelOp({ op: 'draw', shapes: [shapeOf(tool, d.start, b, color, size, opacity, doc.pixel)] }, t('Vẽ hình')); }
+    else if (d.kind === 'move') {
+      const dx = Math.round(p[0] - d.start[0]), dy = Math.round(p[1] - d.start[1]);
+      if (!dx && !dy) { live.current = null; paint(); return; }
+      const r = sel ? sel.rect : { x: 0, y: 0, w: doc.w, h: doc.h };
+      void commit(moved(d.base!, sel, dx, dy), clampRect(union(r, { ...r, x: r.x + dx, y: r.y + dy })!, doc.w, doc.h), t('Dời'));
+      if (sel) setSel(shifted(sel, dx, dy, doc));
+    }
+  };
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const f = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
+      setView(v => { const z = Math.min(64, Math.max(.02, v.z * Math.exp(-e.deltaY * .0015))); return { z, x: cx - (cx - v.x) * z / v.z, y: cy - (cy - v.y) * z / v.z }; });
+    };
+    el.addEventListener('wheel', f, { passive: false });
+    return () => el.removeEventListener('wheel', f);
+  }, []);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (typing(e) || document.querySelector('dialog[open]')) return;
+      const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, n = doc.frames.length;
+      let used = true;
+      if (mod && k === 'z' && !e.shiftKey) {
+        if (selectionUndo) selectionUndo(); else void call(id => api().undo(id));
+      } else if (mod && (k === 'y' || k === 'z')) {
+        if (selectionRedo) selectionRedo(); else void call(id => api().redo(id));
+      }
+      else if (mod && k === 'a') setSel({ rect: { x: 0, y: 0, w: doc.w, h: doc.h }, mask: null, path: null });
+      else if (mod && k === 'd') setSel(null);
+      else if (mod || e.altKey) used = false;
+      else if (k === ' ') setSpace(true);
+      else if (k === 'escape') setSel(null);
+      else if (k === 'delete' || k === 'backspace') { if (editable) void pixelOp({ op: 'clear' }, t('Xoá')); }
+      else if (k === '[') setSize(s => Math.max(1, s - (s > 20 ? 4 : 1)));
+      else if (k === ']') setSize(s => Math.min(256, s + (s >= 20 ? 4 : 1)));
+      else if (k === 'f') fit();
+      else if (k === 'enter') setPlay(p => !p && n > 1);
+      else if (k === ',' || k === 'arrowleft') setFrame((frame - 1 + n) % n);
+      else if (k === '.' || k === 'arrowright') setFrame((frame + 1) % n);
+      else { const x = TOOLS.find(y => y.key.toLowerCase() === k); if (x) setTool(x.id); else used = false; }
+      if (used) { e.preventDefault(); e.stopPropagation(); }
+    };
+    const off = (e: KeyboardEvent) => { if (e.key === ' ') setSpace(false); };
+    window.addEventListener('keydown', key);
+    window.addEventListener('keyup', off);
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('keyup', off); };
+  }, [call, doc, editable, fit, frame, pixelOp, selectionUndo, selectionRedo]);
+
+  const addImage = useCallback(async (f: File) => {
+    try {
+      const r = await api().putImage(await readImageFile(f)), k = Math.min(1, doc.w / r.w, doc.h / r.h), w = Math.max(1, Math.round(r.w * k)), h = Math.max(1, Math.round(r.h * k)), id = `anh-${Date.now().toString(36)}`;
+      const s = await act([{ op: 'add_layer', id, name: f.name.replace(/\.\w+$/, '').slice(0, 60) || t('Ảnh') }, { op: 'paste', layer: id, frame: F.id, blob: r.blob, x: Math.round((doc.w - w) / 2), y: Math.round((doc.h - h) / 2), w, h }], { label: t('Thêm ảnh') });
+      if (s) setLayer(id);
+    } catch (e) { onError(errText(e)); }
+  }, [act, doc, F.id, onError]);
+  useEffect(() => {
+    const f = (e: ClipboardEvent) => {
+      const el = e.target as HTMLElement | null, x = [...(e.clipboardData?.files || [])].find(y => y.type.startsWith('image/'));
+      if (readOnly || !x || (el && /^(INPUT|TEXTAREA)$/.test(el.tagName))) return;
+      e.preventDefault();
+      void addImage(x);
+    };
+    window.addEventListener('paste', f);
+    return () => window.removeEventListener('paste', f);
+  }, [addImage, readOnly]);
+  const shot = useCallback(() => { const c = make(doc.w, doc.h); compose(ctx2(c), doc, frame, get); return c.toDataURL('image/png'); }, [doc, frame, get]);
+  const bind = useCallback((f: (s: string) => void) => { ask.current = f; }, []);
+  const empty = !doc.frames.some(f => Object.keys(f.cels).length), g = doc.grid, brush = tool === 'brush' || tool === 'erase', drawn = tool === 'line' || tool === 'box' || tool === 'oval';
+  const cells = useMemo(() => { if (!grid || !g) return ''; const d: string[] = []; for (let x = g.w; x < doc.w; x += g.w) d.push(`M${x} 0V${doc.h}`); for (let y = g.h; y < doc.h; y += g.h) d.push(`M0 ${y}H${doc.w}`); return d.join(''); }, [grid, g, doc.w, doc.h]);
+  const o = doc.pixel ? Math.floor(size / 2) : 0, top = doc.pixel ? 32 : 256, ants = (path || sel?.path)?.map(p => p.join(',')).join(' '), box = shape && norm(shape.a, shape.b);
+  const toggle = (on: boolean, set: (v: boolean) => void, label: string, icon: React.ReactNode) => <button type="button" className={`st-tool ${on ? 'on' : ''}`} title={label} aria-label={label} aria-pressed={on} onClick={() => set(!on)}>{icon}</button>;
+  return (
+    <EditorFrame snap={snap} selectionUndo={selectionUndo} selectionRedo={selectionRedo} exports={catalog.exports.image} which={which} setWhich={setWhich} call={call} rename={n => void act([{ op: 'set_meta', name: n }], { label: t('Đổi tên') })} onBack={onBack} onError={onError} notify={notify}
+      partName={id => doc.layers.find(l => l.id === id)?.name || id} onIssue={() => {}} askAi={s => ask.current(s)}
+      tools={<div className="st-group st-image-tools">{TOOLS.map(x => <button key={x.id} type="button" className={`st-tool ${tool === x.id ? 'on' : ''}`} title={`${t(x.label)} (${x.key})`} aria-label={t(x.label)} aria-pressed={tool === x.id} onClick={() => setTool(x.id)}>{x.icon}</button>)}</div>}
+      chat={<Chat snap={snap} call={call} onError={onError} catalog={catalog} selection={[]} region={sel?.rect || null} mask={maskBlob} onClearSelection={() => setSel(null)} bind={bind} shot={shot} />}
+      right={<>
+        <div className="st-brush">
+          <div className="st-row"><span>{t('Màu')}</span><Color value={color} onChange={v => setColor(v.slice(0, 7))} /></div>
+          {tool === 'gradient' && <>
+            <div className="st-row"><span>{t('Màu cuối')}</span><Color value={endColor} onChange={v => setEndColor(v.slice(0, 7))} /></div>
+            <label><input type="checkbox" checked={radial} onChange={e => setRadial(e.target.checked)} /> {t('Toả tròn')}</label>
+          </>}
+          {tool === 'text' && <>
+            <textarea className="st-letter" value={caption} maxLength={512} onChange={e => setCaption(e.target.value)} placeholder={t('Nhập chữ rồi bấm lên ảnh')} style={{ fontFamily: face }} />
+            <select aria-label={t('Phông chữ')} value={face} onChange={e => setFace(e.target.value)}>{fonts.map(f => <option key={f}>{f}</option>)}</select>
+            <Slider label={t('Cỡ chữ')} min={1} max={512} step={1} value={fontSize} onChange={setFontSize} />
+          </>}
+          {tool === 'stamp' && <small>{source ? t('Kéo để chép. Alt + bấm để chọn nguồn khác.') : t('Bấm lên lớp hiện tại để lấy mẫu.')}</small>}
+          {(brush || drawn || tool === 'stamp') && <Slider label={!drawn ? t('Cỡ cọ') : t('Độ dày nét')} min={1} max={top} step={1} value={Math.min(size, top)} onChange={v => setSize(Math.round(v))} />}
+          {(tool === 'fill' || tool === 'wand') && <Slider label={t('Dung sai')} min={0} max={255} step={1} value={tolerance} onChange={v => setTolerance(Math.round(v))} />}
+          {(brush || drawn) && !doc.pixel && <Slider label={t('Độ đậm')} min={.02} max={1} step={.01} value={opacity} onChange={setOpacity} />}
+          {brush && !doc.pixel && <Slider label={t('Độ mềm')} min={0} max={1} step={.01} value={soft} onChange={setSoft} />}
+          {doc.palette.length > 0 && <div className="st-palette">{doc.palette.map((c, i) => <button key={i} type="button" className={c.slice(0, 7) === color ? 'on' : ''} style={{ background: c }} title={c} aria-label={c} onClick={() => setColor(c.slice(0, 7))} />)}</div>}
+        </div>
+        <ImagePanels doc={doc} catalog={catalog} act={act} pixelOp={pixelOp} readOnly={readOnly} layer={layer} frame={F} setLayer={setLayer} color={color} hasSel={!!sel} onAddImage={addImage} onError={onError} />
+      </>}
+      bottom={<Frames doc={doc} get={get} frame={frame} setFrame={i => { setPlay(false); setFrame(i); }} act={act} readOnly={readOnly} play={play} setPlay={setPlay} onion={onion} setOnion={setOnion} layer={layer.id} onError={onError} />}>
+      <div className={`st-stage st-canvas tool-${space ? 'pan' : tool}`} ref={host} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setCur(null)}
+        onPointerCancel={() => { drag.current = null; live.current = null; setShape(null); setPath(null); paint(); }}
+        onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/')); if (f && !readOnly) { e.preventDefault(); void addImage(f); } }}>
+        <div className="st-paper" style={{ left: view.x - (tiled ? doc.w * view.z : 0), top: view.y - (tiled ? doc.h * view.z : 0), width: doc.w * view.z * (tiled ? 3 : 1), height: doc.h * view.z * (tiled ? 3 : 1) }}><canvas ref={cv} className={view.z > 1.01 && (doc.pixel || view.z >= 4) ? 'px' : ''} /></div>
+        <svg className="st-over" style={{ left: view.x, top: view.y, width: doc.w * view.z, height: doc.h * view.z }} viewBox={`0 0 ${doc.w} ${doc.h}`} preserveAspectRatio="none">
+          {cells && <path d={cells} className="grid" />}
+          {doc.nine && <path className="nine" d={`M${doc.nine.l} 0V${doc.h}M${doc.w - doc.nine.r} 0V${doc.h}M0 ${doc.nine.t}H${doc.w}M0 ${doc.h - doc.nine.b}H${doc.w}`} />}
+          {mirror && <path className="nine" d={`M${doc.w / 2} 0V${doc.h}`} />}
+          {tool === 'stamp' && source && <circle className="cur" cx={source[0]} cy={source[1]} r={size / 2} />}
+          {shape && tool === 'gradient' && <line x1={shape.a[0]} y1={shape.a[1]} x2={shape.b[0]} y2={shape.b[1]} stroke={endColor} strokeWidth={3 / view.z} />}
+          {shape && tool === 'line' && <line x1={shape.a[0]} y1={shape.a[1]} x2={shape.b[0]} y2={shape.b[1]} stroke={color} strokeWidth={size} strokeLinecap="round" opacity={opacity} />}
+          {box && tool === 'box' && <rect x={box.x} y={box.y} width={box.w} height={box.h} fill={color} opacity={opacity} />}
+          {box && tool === 'oval' && <ellipse cx={box.x + box.w / 2} cy={box.y + box.h / 2} rx={box.w / 2} ry={box.h / 2} fill={color} opacity={opacity} />}
+          {ants && <><polygon className="ants a" points={ants} /><polygon className="ants b" points={ants} /></>}
+          {sel && !sel.path && ['a', 'b'].map(c => <rect key={c} className={`ants ${c}`} x={sel.rect.x} y={sel.rect.y} width={sel.rect.w} height={sel.rect.h} />)}
+          {brush && cur && editable && (doc.pixel ? <rect className="cur" x={Math.floor(cur[0]) - o} y={Math.floor(cur[1]) - o} width={size} height={size} /> : <circle className="cur" cx={cur[0]} cy={cur[1]} r={size / 2} />)}
+        </svg>
+        {empty && !readOnly && <div className="st-stage-empty low"><ImageIcon size={20} /><p>{t('Mô tả ảnh cho AI, dán ảnh có sẵn, hoặc cầm cọ vẽ luôn.')}</p></div>}
+        <div className="st-view-bar"><div className="st-group right">
+          {toggle(mirror, setMirror, t('Vẽ đối xứng trái phải'), <FlipHorizontal2 size={14} />)}
+          {toggle(tiled, setTiled, t('Xem lặp 3 × 3'), <LayoutGrid size={14} />)}
+          {g && toggle(grid, setGrid, t('Lưới ô'), <Grid3x3 size={14} />)}
+          <button type="button" className="st-tool" title={`${t('Vừa khung nhìn')} (F)`} aria-label={t('Vừa khung nhìn')} onClick={fit}><Focus size={14} /></button>
+        </div></div>
+        <div className="st-foot"><span>{doc.w} × {doc.h}</span><span>{Math.round(view.z * 100)}%</span>{cur && cur[0] >= 0 && cur[1] >= 0 && cur[0] < doc.w && cur[1] < doc.h && <span>{Math.floor(cur[0])}, {Math.floor(cur[1])}</span>}{sel && <button type="button" className="st-link" onClick={() => setSel(null)}>{t('Bỏ vùng chọn')}</button>}</div>
+      </div>
+    </EditorFrame>
+  );
+}
+
+const norm = (a: Pt, b: Pt): Rect => ({ x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) });
+const square = (a: Pt, b: Pt): Pt => { const d = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); return [a[0] + Math.sign(b[0] - a[0] || 1) * d, a[1] + Math.sign(b[1] - a[1] || 1) * d]; };
+function rectSel(a: Pt, b: Pt, doc: ImageDoc): Selection | null { const r = clampRect(norm(a, b), doc.w, doc.h); return r && (Math.abs(a[0] - b[0]) > .3 || Math.abs(a[1] - b[1]) > .3) ? { rect: r, mask: null, path: null } : null; }
+function moved(base: HTMLCanvasElement, sel: Selection | null, dx: number, dy: number) { const out = sel ? cut(base, sel) : make(base.width, base.height); ctx2(out).drawImage(sel ? clipTo(base, sel) : base, dx, dy); return out; }
+function shifted(sel: Selection, dx: number, dy: number, doc: ImageDoc): Selection | null {
+  const r = clampRect({ ...sel.rect, x: sel.rect.x + dx, y: sel.rect.y + dy }, doc.w, doc.h);
+  if (!r) return null;
+  if (!sel.mask) return { rect: r, mask: null, path: null };
+  const m = make(doc.w, doc.h);
+  ctx2(m).drawImage(sel.mask, dx, dy);
+  return { rect: r, mask: m, path: sel.path?.map(p => [p[0] + dx, p[1] + dy] as Pt) || null };
+}
+function shapeOf(tool: Tool, a: Pt, b: Pt, color: string, size: number, opacity: number, pixel: boolean) {
+  const f = (p: Pt): Pt => (pixel ? [Math.floor(p[0]) + .5, Math.floor(p[1]) + .5] : [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
+  if (tool === 'line') return { shape: 'line', points: [f(a), f(b)], stroke: color, width: size, opacity };
+  const n = norm(a, b), r = pixel ? { x: Math.floor(n.x), y: Math.floor(n.y), w: Math.max(1, Math.ceil(n.w)), h: Math.max(1, Math.ceil(n.h)) } : { ...n, w: Math.max(.5, n.w), h: Math.max(.5, n.h) };
+  return tool === 'box' ? { shape: 'rect', ...r, fill: color, opacity } : { shape: 'ellipse', x: r.x + r.w / 2, y: r.y + r.h / 2, rx: r.w / 2, ry: r.h / 2, fill: color, opacity };
+}

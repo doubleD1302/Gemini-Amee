@@ -7,28 +7,30 @@ import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
 import { ProgressiveMarkdown } from './ProgressiveText';
 import { useFollowOutput } from './useFollowOutput';
 import { t, getUiLanguage } from '../i18n';
-import { groupLabel, groupTranscript, shortCommand, summarizeGroup } from '../utils/cliTranscript';
+import { groupLabel, groupTranscript, pinnedPlan, shortCommand, summarizeGroup, toolKind } from '../utils/cliTranscript';
+import { ChangeRow, ChangeSummary, ToolIcon } from './CliChanges';
+import { PlanChecklist } from './PlanChecklist';
 import { AttachButton, AttachmentStrip, DropOverlay } from './ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from '../utils/attachments';
 import { QueueList, SendModeToggle } from './SendQueue';
 import { modeForKey, useSendMode, type SendMode } from '../utils/sendMode';
 import { AgentBackendPicker } from './AgentBackendPicker';
 import { pickProfileForKind } from '../utils/agentBackend';
-import { isBlankSession, rememberSessionProfile, sessionProfileId } from '../utils/cliSessions';
+import { followSwitch, isBlankSession, rememberSessionProfile, sessionProfileId } from '../utils/cliSessions';
 import { CliSetupGuideModal } from './CliSetupGuide';
 import { CliProfilesDashboard } from './CliProfilesDashboard';
 import { takeFirstGuide, type GuideKind } from '../utils/cliGuide';
 import './CliWorkspace.css';
 
 // profileId = mặc định cho phiên mới; bySession = profile riêng của từng phiên (phiên này đổi CLI không kéo phiên khác theo).
-interface Prefs { profileId: string; bySession: Record<string, string>; model: Record<string, string>; effort: Record<string, string>; speed: Record<string, boolean>; }
+interface Prefs { profileId: string; bySession: Record<string, string>; switchSeen?: Record<string, number>; model: Record<string, string>; effort: Record<string, string>; speed: Record<string, boolean>; }
 const PREFS_KEY = 'gps.cliPrefs';
 function readPrefs(): Prefs {
   try {
     const v = JSON.parse(window.localStorage.getItem(PREFS_KEY) || '{}');
     const bySession: Record<string, string> = {};
     if (v.bySession && typeof v.bySession === 'object') for (const [k, id] of Object.entries(v.bySession)) if (typeof id === 'string') bySession[k] = id;
-    return { profileId: typeof v.profileId === 'string' ? v.profileId : '', bySession, model: v.model && typeof v.model === 'object' ? v.model : {}, effort: v.effort && typeof v.effort === 'object' ? v.effort : {}, speed: v.speed && typeof v.speed === 'object' ? v.speed : {} };
+    return { profileId: typeof v.profileId === 'string' ? v.profileId : '', bySession, switchSeen: v.switchSeen && typeof v.switchSeen === 'object' ? v.switchSeen : {}, model: v.model && typeof v.model === 'object' ? v.model : {}, effort: v.effort && typeof v.effort === 'object' ? v.effort : {}, speed: v.speed && typeof v.speed === 'object' ? v.speed : {} };
   } catch { return { profileId: '', bySession: {}, model: {}, effort: {}, speed: {} }; }
 }
 function writePrefs(p: Prefs) { try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* bỏ qua */ } }
@@ -66,7 +68,7 @@ const ItemView = memo(function ItemView({ item, fresh }: { item: CliItem; fresh:
     case 'thinking':
       return (
         <div className="cli-item thinking">
-          <button type="button" className="cli-fold" onClick={() => setOpen(v => !v)}><ChevronRight size={12} className={open ? 'rot' : ''} /> Suy nghĩ</button>
+          <button type="button" className="cli-fold" onClick={() => setOpen(v => !v)}><ChevronRight size={12} className={open ? 'rot' : ''} /> <ToolIcon kind="think" /> {t('Suy nghĩ')}</button>
           {open && <div className="cli-thinking-text">{item.text}</div>}
         </div>
       );
@@ -75,6 +77,7 @@ const ItemView = memo(function ItemView({ item, fresh }: { item: CliItem; fresh:
         <div className={`cli-item tool st-${item.status || ''}`}>
           <button type="button" className="cli-fold" onClick={() => setOpen(v => !v)} disabled={!item.detail}>
             <ChevronRight size={12} className={open ? 'rot' : ''} />
+            <ToolIcon kind={toolKind(item)} />
             <code className="cli-cmd" title={item.title}>{shortCommand(item.title || '')}</code>
             <span className="cli-st">{item.status === 'running' ? <LoaderCircle size={11} className="spin" /> : item.status === 'failed' ? `lỗi${typeof item.exitCode === 'number' ? ` (${item.exitCode})` : ''}` : item.status === 'stopped' ? 'đã dừng' : ''}</span>
           </button>
@@ -84,14 +87,11 @@ const ItemView = memo(function ItemView({ item, fresh }: { item: CliItem; fresh:
     case 'file':
       return (
         <div className={`cli-item file st-${item.status || ''}`}>
-          {(item.changes && item.changes.length ? item.changes : [{ path: item.title || '', kind: '' }]).map((c, i) => (
-            <div key={i} className="cli-file-row">
-              <span className="cli-file-kind">{/add|create/i.test(c.kind) ? 'Tạo' : /delete|remove/i.test(c.kind) ? 'Xoá' : 'Sửa'}</span>
-              <code>{c.path}</code>
-            </div>
-          ))}
+          {(item.changes && item.changes.length ? item.changes : [{ path: item.title || '', kind: '' }]).map((c, i) => <ChangeRow key={i} change={c} status={item.status} />)}
         </div>
       );
+    case 'changes':
+      return <ChangeSummary changes={item.changes || []} total={item.total} />;
     case 'plan':
       return (
         <div className="cli-item plan">
@@ -192,6 +192,13 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   const profileId = sessionProfileId(prefs, sessionId, state?.profileId, profiles);
   const profile = profiles.find(p => p.id === profileId) || null;
   const updatePrefs = useCallback((patch: (p: Prefs) => Prefs) => setPrefs(prev => { const next = patch(prev); writePrefs(next); return next; }), []);
+
+  // Amee vừa tự chuyển profile vì hết hạn mức: ô Profile đi theo, để tin nhắn sau nối tiếp đúng hội thoại ở tài khoản mới.
+  const switched = state?.switched, usedModel = state?.model || '', usedEffort = state?.effort || '', usedSpeed = !!state?.speed;
+  useEffect(() => {
+    if (!switched) return;
+    setPrefs(prev => { const next = followSwitch(prev, sessionId, switched, { model: usedModel, effort: usedEffort, speed: usedSpeed }); if (next !== prev) writePrefs(next); return next; });
+  }, [switched, sessionId, usedModel, usedEffort, usedSpeed]);
 
   const loadModels = useCallback((id: string, refresh = false) => {
     window.studio.cli.models(id, refresh)
@@ -335,7 +342,9 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
 
   const closePanel = useCallback(() => setPanelOpen(false), []);
   const items = state?.items || [];
-  const grouped = useMemo(() => groupTranscript(items), [items]);
+  const plan = useMemo(() => pinnedPlan(items), [items]);
+  const planId = plan?.id;
+  const grouped = useMemo(() => groupTranscript(planId ? items.filter(i => i.id !== planId) : items), [items, planId]);
   const optionLabel = (p: CliProfile) => {
     if (!p.loggedIn) return `${p.name} (${t('chưa đăng nhập')})`;
     const left = quotaLeft(quotas[p.id]?.quota, now);
@@ -363,6 +372,8 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
           <button type="button" className="cli-text-btn" aria-haspopup="dialog" onClick={() => setPanelOpen(true)} title={t('Quản lý profile, đăng nhập và hạn mức')}><Users size={13} /> Profile ({profiles.length})</button>
         </div>
       </div>
+
+      {plan && <div className="cli-plan-dock"><PlanChecklist key={plan.id} plan={plan} active={running} foldWhenDone /></div>}
 
       <div className="cli-body">
         <div className="cli-transcript" ref={scroll.viewport}>

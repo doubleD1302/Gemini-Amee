@@ -219,7 +219,7 @@ function mockModelState() {
 function emitModel() { const st = mockModelState(); modelListeners.forEach(fn => fn(st)); return st; }
 
 // CLI giả: profile Codex/Antigravity/OpenCode, model, hạn mức, một lượt chạy có lệnh + sửa file.
-type MockCliItem = { id: string; at: number; role: string; text?: string; title?: string; detail?: string; status?: string; meta?: string; changes?: { path: string; kind: string }[] };
+type MockCliItem = { id: string; at: number; role: string; text?: string; title?: string; detail?: string; status?: string; meta?: string; changes?: { path: string; kind: string; added?: number; removed?: number; from?: string; viaShell?: boolean }[]; items?: { text: string; done: boolean; status: string }[] };
 const cliListeners = new Set<(st: unknown) => void>();
 const cliProfiles = [
   { id: 'codex:main', kind: 'codex', kindLabel: 'Codex CLI', name: 'main', home: 'C:/Users/demo/.codex-main', exists: true, loggedIn: true, defaults: { model: '', effort: '', speed: true } },
@@ -292,11 +292,16 @@ const cli = {
     st.items.push(mk({ role: 'user', text: prompt, status: 'done', meta: `${opts.profileId.replace(':', ' · ')}${opts.model ? ' · ' + opts.model : ''}${opts.speed ? ' · Fast' : ''}` }));
     cliEmit(sid);
     const run = st.run = (st.run || 0) + 1;
+    const todo = ['Đọc luồng đăng nhập hiện tại', 'Chặn mật khẩu rỗng và thêm test', 'Dọn file cũ không còn dùng', 'Chạy lại toàn bộ test'];
+    const planItem = mk({ role: 'plan', status: 'done', items: [] });
+    const planAt = (n: number) => { planItem.items = todo.map((text, i) => ({ text, done: i < n, status: i < n ? 'done' : i === n ? 'in_progress' : 'pending' })); };
     const steps: (() => void)[] = [
-      () => st.items.push(mk({ role: 'tool', title: 'rg -n "loginUser" src', detail: 'src/auth/login.ts:3:export async function loginUser', status: 'done' })),
-      () => st.items.push(mk({ role: 'file', title: 'src/auth/login.ts', changes: [{ path: 'src/auth/login.ts', kind: 'update' }, { path: 'tests/login.test.ts', kind: 'add' }], status: 'done' })),
+      () => { planAt(0); st.items.push(planItem); },
+      () => { planAt(1); st.items.push(mk({ role: 'tool', title: 'rg -n "loginUser" src', detail: 'src/auth/login.ts:3:export async function loginUser', status: 'done' })); },
+      () => { planAt(2); st.items.push(mk({ role: 'file', title: 'src/auth/login.ts', changes: [{ path: 'src/auth/login.ts', kind: 'update', added: 12, removed: 3 }, { path: 'tests/login.test.ts', kind: 'add', added: 28, removed: 0 }], status: 'done' })); },
+      () => { planAt(3); st.items.push(mk({ role: 'tool', title: 'Remove-Item -LiteralPath src/auth/old-login.ts', status: 'done' })); st.items.push(mk({ role: 'file', title: 'src/auth/session.ts', changes: [{ path: 'src/auth/session.ts', kind: 'rename', from: 'src/auth/sess.ts', added: 0, removed: 0 }], status: 'done' })); },
       () => st.items.push(mk({ role: 'tool', title: 'npm test', detail: '> demo@1.0.0 test\n> node --test\n\n# pass 12\n# fail 0', status: 'done' })),
-      () => { st.items.push(mk({ role: 'assistant', text: 'Đã thêm kiểm tra **mật khẩu rỗng** trong `src/auth/login.ts` và một test mới. `npm test`: 12/12 đạt.', status: 'done' })); Object.assign(st, { status: 'done', usage: { input_tokens: 18419, output_tokens: 412 }, thread: '01a256ef-e86e-7640' }); }
+      () => { st.items.push(mk({ role: 'assistant', text: 'Đã thêm kiểm tra **mật khẩu rỗng** trong `src/auth/login.ts` và một test mới. `npm test`: 12/12 đạt.', status: 'done' })); planAt(4); st.items.push(mk({ role: 'changes', status: 'done', changes: [{ path: 'src/auth/login.ts', kind: 'update', added: 12, removed: 3 }, { path: 'src/auth/old-login.ts', kind: 'delete', added: 0, removed: 41, viaShell: true }, { path: 'src/auth/session.ts', kind: 'rename', from: 'src/auth/sess.ts', added: 0, removed: 0 }, { path: 'tests/login.test.ts', kind: 'add', added: 28, removed: 0 }] })); Object.assign(st, { status: 'done', usage: { input_tokens: 18419, output_tokens: 412 }, thread: '01a256ef-e86e-7640' }); }
     ];
     steps.forEach((f, i) => setTimeout(() => {
       if (st.run !== run || st.status !== 'running') return;

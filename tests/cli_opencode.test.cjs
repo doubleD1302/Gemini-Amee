@@ -140,7 +140,7 @@ test('opencode JSON events become transcript items; tokens add up across steps',
   assert.equal(st.items[1].title, 'npm test'); assert.equal(st.items[1].detail, 'ok 1');
   assert.deepEqual(st.items[2].changes, [{ path: 'src/a.ts', kind: 'add' }], 'shown relative to the project');
   assert.equal(st.items[3].status, 'failed');
-  assert.deepEqual(st.items[4].items, [{ text: 'Bước 1', done: true }, { text: 'Bước 2', done: false }]);
+  assert.deepEqual(st.items[4].items, [{ text: 'Bước 1', status: 'done', done: true }, { text: 'Bước 2', status: 'pending', done: false }]);
   assert.equal(st.items[5].text, 'Xong.');
   assert.deepEqual(st.usage, { input_tokens: 120, output_tokens: 12, reasoning_tokens: 5, cached_input_tokens: 50, cost: 0.01 });
   const err = cliLib.opencodeParser()({ type: 'error', sessionID: sid, error: { type: 'provider.rate-limit', message: 'Slow down' } });

@@ -91,8 +91,10 @@ function validateRelative(relative) {
     throw new Error('Invalid relative file path');
   }
 }
-function checkSegments(base, dest) {
+/** image: tệp ảnh PNG do người dùng tự xuất từ Studio. Chỉ đuôi của chính tệp đó được miễn, tên nhạy cảm vẫn bị chặn. */
+function checkSegments(base, dest, { image = false } = {}) {
   const segments = path.relative(base, dest).split(path.sep);
+  if (image) segments.push(segments.pop().replace(/\.png$/i, ''));
   if (segments.some(s => s === '..' || BLOCKED_DIRS.has(s) || isPrivate(s))) {
     throw new Error('This path is excluded for privacy or safety');
   }
@@ -293,16 +295,22 @@ async function* projectEntries(root, scope = '', maxDepth = Infinity, signal, si
     if (maxDepth > 1) for await (const entry of folderEntries(mount.root, '', maxDepth - 1, signal)) yield { ...entry, path: `${mount.alias}:/${entry.path}` };
   }
 }
+function entryAllowed(rules, rel, directory) {
+  const name = path.posix.basename(rel);
+  return !isPrivate(name) && !gitignored(rules, rel, directory) && (directory
+    ? !BLOCKED_DIRS.has(name) && !name.startsWith('.git')
+    : (!name.startsWith('.') || ALLOWED_DOTFILES.has(name.toLowerCase())) && isTextCandidate(name));
+}
+/** File `rel` (dấu /) của thư mục `base` có thuộc loại mà projectEntries liệt kê không (không xét file có tồn tại hay không). */
+function isListable(base, rel) {
+  const rules = loadGitignore(base), parts = rel.split('/');
+  return parts.every((_, i) => entryAllowed(rules, parts.slice(0, i + 1).join('/'), i < parts.length - 1));
+}
 async function* folderEntries(root, scope, maxDepth, signal) {
   const base = await fsp.realpath(root);
   const rules = loadGitignore(base);
   const prefix = scope === '.' ? '' : scope.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/$/, '');
-  function allowed(rel, directory) {
-    const name = path.posix.basename(rel);
-    return !isPrivate(name) && !gitignored(rules, rel, directory) && (directory
-      ? !BLOCKED_DIRS.has(name) && !name.startsWith('.git')
-      : (!name.startsWith('.') || ALLOWED_DOTFILES.has(name.toLowerCase())) && isTextCandidate(name));
-  }
+  const allowed = (rel, directory) => entryAllowed(rules, rel, directory);
   async function* walk(rel, depth) {
     signal?.throwIfAborted();
     const entries = await fsp.readdir(path.join(base, rel), {withFileTypes:true});
@@ -351,17 +359,17 @@ function nearestExistingAncestor(p) {
   }
   return cur;
 }
-function resolveWriteTarget(root, relative) {
+function resolveWriteTarget(root, relative, opts) {
   const at = locate(root, relative);
   assertWritable(at.mount);
-  return resolveWriteInFolder(at.root, at.rel);
+  return resolveWriteInFolder(at.root, at.rel, opts);
 }
-function resolveWriteInFolder(root, relative) {
+function resolveWriteInFolder(root, relative, opts) {
   validateRelative(relative);
   const base = fs.realpathSync(root);
   const dest = path.resolve(base, relative);
   if (dest === base || !isInside(base, dest)) throw new Error('Path outside project');
-  checkSegments(base, dest);
+  checkSegments(base, dest, opts);
   // Chặn symlink/junction ở BẤT KỲ thư mục cha nào trỏ ra ngoài project.
   const ancestor = fs.realpathSync(nearestExistingAncestor(path.dirname(dest)));
   if (!isInside(base, ancestor)) throw new Error('Path outside project (symlinked directory)');
@@ -808,7 +816,7 @@ function buildContext(root, question, { activePath = '', maxFiles = ctxFiles, ma
   return { prompt, dataSections, included, folderStats, pinned: included.filter(p => pinned.has(p) || children.has(p)), totalFiles: index.files.length, truncated: index.truncated, characters: prompt.length };
 }
 module.exports = {
-  scanProject, scanFolder, setExtraFolders, extraFolders, locate, folderRoot, assertWritable, absolutePath, overlaps, MAX_EXTRA_FOLDERS, projectEntries, readProjectFile, writeProjectFile, removeProjectFile, searchProject, grepPage, grepProject, buildContext, buildCondensedTree,
+  scanProject, scanFolder, setExtraFolders, extraFolders, locate, folderRoot, assertWritable, absolutePath, overlaps, MAX_EXTRA_FOLDERS, projectEntries, isListable, readProjectFile, writeProjectFile, removeProjectFile, searchProject, grepPage, grepProject, buildContext, buildCondensedTree,
   resolveInside, resolveWriteTarget, isPrivate, clearScanCache, pinnedPaths, configureContext, searchCode, ensureBm25, extractTerms, parseGitignore, gitignored,
   limits: { MAX_INDEX, MAX_TEXT_BYTES, CONTEXT_DEFAULT_FILES, CONTEXT_DEFAULT_CHARS }
 };

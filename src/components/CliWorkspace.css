@@ -66,9 +66,6 @@
 }
 .cli-thinking-text { margin: 2px 0 6px 18px; font-size: 12.5px; color: var(--text-dim); white-space: pre-wrap; }
 .cli-item.file { margin-top: 4px; }
-.cli-file-row { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; padding: 1px 0 1px 18px; }
-.cli-file-row code { font-family: var(--font-mono); font-size: 12px; color: var(--text-main); word-break: break-all; }
-.cli-file-kind { width: 30px; flex: none; color: var(--success); font-size: 11.5px; }
 .cli-item.plan { font-size: 13px; color: var(--text-muted); padding-left: 18px; }
 .cli-item.plan .done { color: var(--text-dim); text-decoration: line-through; }
 .cli-check { display: inline-block; width: 16px; color: var(--text-dim); }

@@ -1,0 +1,119 @@
+// Kiểu dữ liệu của Studio, khớp với desktop/studio/document.cjs và imagedoc.cjs.
+import { diagnostic } from './diagnostic';
+export type Vec3 = [number, number, number];
+export type Src = { kind: string } & Record<string, unknown>;
+export type Mod = { id: string; type: string; off?: boolean } & Record<string, unknown>;
+export interface Part { id: string; name: string; parent: string | null; t: Vec3; r: Vec3; s: Vec3; material: string | null; src: Src; mods: Mod[]; hidden?: boolean; locked?: boolean; bone?: string }
+export interface Material { name: string; color: string; metallic: number; roughness: number; emission: number; alpha: number; texture: string | null }
+export interface Bind { part?: string; material?: string; path: string; mul: number; add: number }
+export interface Param { id: string; name: string; min: number; max: number; step: number; value: number; bind: Bind[] }
+export type Ease = 'linear' | 'smooth' | 'in' | 'out' | 'step' | 'bounce' | 'elastic';
+export interface Key { f: number; v: Vec3; ease: Ease }
+export interface Track { part?: string; bone?: string; prop: 't' | 'r' | 's'; keys: Key[] }
+export interface Clip { id: string; name: string; fps: number; length: number; loop: boolean; tracks: Track[]; events: { f: number; name: string }[] }
+export interface Bone { id: string; parent: string | null; head: Vec3; tail: Vec3 }
+export interface Rig { template: string; bones: Bone[] }
+export interface ModelDoc {
+  v: 1; id: string; kind: 'model'; name: string; type: string; style: string; notes: string; brief: string; set?: string;
+  budget: number; materials: Record<string, Material>; parts: Part[]; params: Param[]; clips: Clip[]; rig: Rig | null;
+}
+export interface Layer { joint?: import('./anim').Joint; mask?: string; group?: string; groupHidden?: boolean; id: string; name: string; opacity: number; blend: string; hidden?: boolean; locked?: boolean }
+export interface Frame { id: string; ms: number; cels: Record<string, string> }
+export interface ImageDoc {
+  v: 1; id: string; kind: 'image'; name: string; type: string; style: string; notes: string; brief: string; set?: string;
+  w: number; h: number; pixel: boolean; palette: string[]; layers: Layer[]; frames: Frame[];
+  tags: { name: string; from: number; to: number; loop: boolean }[]; grid: { w: number; h: number } | null; auto?: { x: number; y: number } | null; nine: { l: number; t: number; r: number; b: number } | null; tile: boolean;
+}
+export type Doc = ModelDoc | ImageDoc;
+export type Op = { op: string } & Record<string, unknown>;
+
+export interface ChatMsg { id: string; at: number; role: 'user' | 'agent' | 'info' | 'error'; text: string; meta?: string; images?: string[]; status?: string; step?: string; score?: number; pass?: boolean; rounds?: number; scores?: number[]; left?: string[]; error?: string; judgeError?: string; changed?: boolean; kept?: boolean }
+export interface Draft {
+  state: 'running' | 'ready'; by: string; note: string; scope: unknown; doc: Doc; steps: { at: number; text: string; n: number }[]; pick: number;
+  changes: { added: string[]; removed: string[]; changed: string[]; materials: string[]; params: string[]; clips: string[] };
+  variants: { name: string; thumb: string }[];
+}
+export interface Snapshot { blenderOpen?: boolean;
+  id: string; doc: Doc; undo: number; redo: number; undoLabel: string; redoLabel: string; chat: ChatMsg[];
+  history: { label: string; by: 'user' | 'agent'; at: number; n: number }[]; draft: Draft | null; created?: string[]; conflicts?: string[];
+}
+export interface AssetRow { id: string; name: string; kind: 'model' | 'image'; type: string; style: string; updated: number; parts: number; thumb: number; set: string; draft: '' | 'running' | 'ready' }
+export type FieldType = 'num' | 'int' | 'bool' | 'enum' | 'text' | 'color' | 'vec2' | 'vec3' | 'points2' | 'points3' | 'nums' | 'cells' | 'blob' | 'part' | 'src' | 'ids' | 'edges' | 'edge' | 'expect';
+export interface FieldDef { t: FieldType; def?: unknown; min?: number; max?: number; of?: string[]; label?: string; optional?: boolean }
+export interface ShapeDef { label: string; help: string; edit?: boolean; fields: Record<string, FieldDef> }
+export interface Look { ambient?: number; sun?: number; shade?: string; outline?: number; pixel?: boolean; background?: string }
+export interface StyleRow { id: string; kind: 'model' | 'image'; name: string; look: Look | null; pixel: boolean; custom: boolean; palette: string[] }
+export interface Catalog {
+  types: { id: string; kind: 'model' | 'image'; name: string; hint: string; budget?: number; size?: [number, number] }[];
+  styles: StyleRow[]; proven: string[]; schema: { sources: Record<string, ShapeDef>; mods: Record<string, ShapeDef> }; eases: Ease[]; motions: { id: string; name: string; loop: boolean; rigs: string[] }[]; rigs: { id: string; name: string; hint: string }[];
+  exports: { model: string[]; image: string[] }; blender: boolean; blenderVersion: string;
+}
+export interface PartStats { verts?: number; faces?: number; tris: number }
+export interface MeshRaw { pos: string; tri: string; poly: string; edges: string; nor: string; col?: string; uv?: string; si?: string; sw?: string }
+export interface SyncPart { id: string; key: string; stats: PartStats; broken?: { mod?: string; error: string }; mesh?: MeshRaw | null }
+export interface Issue { level: 'error' | 'warn'; code: string; text: string; part?: string }
+export interface CheckResult { issues: Issue[]; tris?: number; size?: Vec3; w?: number; h?: number; frames?: number }
+export interface ExportResult { token: string; files: { path: string; replaced: boolean; same: boolean }[] }
+export interface EngineResult { ok: boolean; text: string }
+export interface BatchItem { name: string; type: string; text: string; asset: string; state: 'wait' | 'run' | 'done' | 'fail'; score: number | null; pass: boolean; left: string[]; error: string; engine?: EngineResult | null }
+export interface Batch { set: string; kind: 'model' | 'image'; style: string; status: 'running' | 'paused' | 'done'; why?: string; judging?: boolean; items: BatchItem[]; verdict: { score: number; same: boolean; summary: string; odd: { i: number; problem: string }[] } | null }
+export type Which = 'doc' | 'draft' | 'base';
+
+export interface StudioApi {
+  catalog(): Promise<Catalog>;
+  list(): Promise<AssetRow[]>;
+  create(opts: { kind?: string; name?: string; type?: string; style?: string; w?: number; h?: number; pixel?: boolean; set?: string }): Promise<Snapshot>;
+  open(id: string): Promise<Snapshot>;
+  close(id: string): Promise<unknown>;
+  chat(id: string, opts: { text: string; brain: { kind: string; profileId: string; model: string; effort: string }; scope?: unknown; faces?: unknown; images?: string[]; variants?: number; auto?: boolean; review?: boolean; mode?: 'build' | 'edit' }): Promise<Snapshot>;
+  stop(id: string): Promise<Snapshot>;
+  apply(id: string, ops: Op[], opts?: { label?: string; merge?: string }): Promise<Snapshot>;
+  undo(id: string, n?: number): Promise<Snapshot>;
+  redo(id: string): Promise<Snapshot>;
+  sync(id: string, have: string[], which?: Which): Promise<{ parts: SyncPart[]; ms: number }>;
+  check(id: string, which?: Which): Promise<CheckResult>;
+  previewLod(id: string): Promise<{ tris:number; png:string }[]>;
+  blenderCopy(id: string, action: 'open' | 'receive' | 'cancel'): Promise<boolean>;
+  freeze(id: string, part: string): Promise<Snapshot>;
+  preparePaint(id: string, part: string, opts: { size: number; ao: number }): Promise<Snapshot>;
+  describeStyle(blobs: string[], brain: { kind: string; profileId: string; model: string; effort: string }, kind: string): Promise<{ name: string; guide: string; pixel: boolean; look: Look }>;
+  duplicate(id: string, name?: string): Promise<Snapshot>;
+  batch(): Promise<Batch | null>;
+  batchPlan(o: { text: string; kind: string; style: string; brain: unknown }): Promise<{ set: string; items: { name: string; type: string; text: string }[] }>;
+  batchStart(o: unknown): Promise<Batch>;
+  batchRestyle(o: { ids: string[]; style: string; brain: unknown }): Promise<Batch>;
+  batchStop(): Promise<Batch | null>;
+  batchResume(): Promise<Batch>;
+  batchRetry(i: number): Promise<Batch>;
+  batchClear(): Promise<null>;
+  engineCheck(id: string): Promise<EngineResult | null>;
+  image3d(): Promise<Image3DState>;
+  image3dRun(o: { blob: string; name: string; type: string; style: string; size: number; faces: number }): Promise<{ id: string }>;
+  image3dStop(): Promise<Image3DState>;
+  image3dChoose(): Promise<Image3DState>;
+  remove(id: string): Promise<{ token: string; id: string }>;
+  restore(token: { token: string; id: string }): Promise<unknown>;
+  thumb(id: string): Promise<Uint8Array | null>;
+  blob(id: string): Promise<Uint8Array | null>;
+  putImage(bytes: Uint8Array): Promise<{ blob: string; w: number; h: number }>;
+  importImage(bytes: Uint8Array, name: string, opts?: { type?: string; style?: string; pixel?: boolean; set?: string }): Promise<Snapshot>;
+  importFiles(): Promise<{ opened: string[]; errors: string[] }>;
+  exportFile(id: string, format: string): Promise<{ canceled?: boolean; files?: string[] }>;
+  exportProject(id: string, format: string, folder?: string): Promise<ExportResult>;
+  undoExport(token: string): Promise<unknown>;
+  reveal(rel: string): Promise<unknown>;
+  chooseBlender(): Promise<Catalog>;
+  keep(id: string, only?: string[]): Promise<Snapshot>;
+  discard(id: string): Promise<Snapshot>;
+  pick(id: string, i: number): Promise<Snapshot>;
+  clearChat(id: string): Promise<Snapshot>;
+  saveStyle(style: unknown): Promise<Catalog & { id: string }>;
+  removeStyle(id: string): Promise<Catalog>;
+  palette(blobs: string[], n?: number): Promise<string[]>;
+  onEvent(cb: (ev: { type: string; payload: unknown }) => void): () => void;
+}
+/** Ảnh thành 3D (TripoSG trên máy): đã cài chưa và việc đang chạy. */
+export interface Image3DState { ready: boolean; job: { step: string; at: number; of: number; started: number } | null }
+export const api = (): StudioApi => (window as unknown as { studio: { asset: StudioApi } }).studio.asset;
+/** Lỗi qua IPC có tiền tố của Electron; chỉ hiện phần người dùng cần đọc. */
+export const errText = (e: unknown) => diagnostic(String((e as Error)?.message || e).replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, ''));

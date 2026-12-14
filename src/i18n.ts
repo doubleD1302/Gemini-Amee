@@ -30,3 +30,6 @@ export function t(source: string, values: Record<string, string | number> = {}):
   const template = language === 'en' && Object.hasOwn(en, source) ? en[source] : source;
   return template.replace(/\{(\w+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token);
 }
+
+/** Phần giao diện nạp sau (Studio) tự thêm bản dịch của mình, để không làm nặng lần mở app. */
+export function addEnglish(more: Record<string, string>) { for (const [k, v] of Object.entries(more)) if (!Object.hasOwn(en, k)) en[k] = v; }

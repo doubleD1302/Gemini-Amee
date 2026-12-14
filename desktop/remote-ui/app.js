@@ -211,6 +211,17 @@
     });
     if (S.tab === 'cli') syncComposer();
   }
+  const CHANGE = { add: ['+', 'Tạo'], update: ['✎', 'Sửa'], delete: ['×', 'Xoá'], rename: ['→', 'Đổi tên'] };
+  function lineCount(added, removed) { const s = el('span', 'lines'); s.appendChild(el('span', 'plus', `+${added}`)); s.appendChild(el('span', 'minus', ` −${removed}`)); return s; }
+  function changeRow(c) {
+    const k = String(c.kind || '');
+    const kind = /delete|remove/i.test(k) ? 'delete' : /move|rename/i.test(k) ? 'rename' : /^add|create/i.test(k) ? 'add' : 'update';
+    const r = el('div', kind);
+    r.appendChild(el('span', 'k', CHANGE[kind].join(' ')));
+    r.appendChild(document.createTextNode((c.from ? `${c.from} → ` : '') + (c.path || '')));
+    if (Number.isInteger(c.added) && Number.isInteger(c.removed)) r.appendChild(lineCount(c.added, c.removed));
+    return r;
+  }
   function cliItem(it) {
     if (it.role === 'user') { const d = el('div', 'it user', it.text); if (it.meta) d.appendChild(el('div', 'meta', it.meta)); return d; }
     if (it.role === 'assistant') { if (!(it.text || '').trim()) return null; const d = el('div', 'it'); d.appendChild(richText(it.text)); return d; }
@@ -223,11 +234,21 @@
     if (it.role === 'file') {
       const d = el('div', 'it file');
       (it.changes && it.changes.length ? it.changes : [{ path: it.title, kind: '' }]).forEach(c => {
-        const r = el('div'); r.appendChild(el('span', 'k', /add|create/i.test(c.kind) ? 'Tạo' : /delete|remove/i.test(c.kind) ? 'Xoá' : 'Sửa')); r.appendChild(document.createTextNode(c.path || '')); d.appendChild(r);
+        d.appendChild(changeRow(c));
       });
       return d;
     }
-    if (it.role === 'plan') { const d = el('div', 'it plan'); (it.items || []).forEach(x => d.appendChild(el('div', x.done ? 'done' : '', `${x.done ? '✓' : '○'} ${x.text}`))); return d; }
+    if (it.role === 'changes') {
+      if (!it.changes || !it.changes.length) return null;
+      const d = el('details', 'it file changes'); d.open = it.changes.length <= 8;
+      const s = el('summary', '', `Thay đổi trong lượt này · ${it.total || it.changes.length} file`);
+      const known = it.changes.filter(c => Number.isInteger(c.added) && Number.isInteger(c.removed));
+      if (known.length) s.appendChild(lineCount(known.reduce((n, c) => n + c.added, 0), known.reduce((n, c) => n + c.removed, 0)));
+      d.appendChild(s);
+      it.changes.forEach(c => d.appendChild(changeRow(c)));
+      return d;
+    }
+    if (it.role === 'plan') { const d = el('div', 'it plan'); (it.items || []).forEach(x => d.appendChild(el('div', x.status || (x.done ? 'done' : ''), `${x.done ? '✓' : x.status === 'in_progress' ? '▸' : '○'} ${x.text}`))); return d; }
     if (it.role === 'thinking') return null;
     return el('div', 'it ' + (it.role === 'error' ? 'error' : 'info'), it.text);
   }

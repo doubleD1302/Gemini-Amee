@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
-const { app, BrowserWindow, dialog, ipcMain, shell, clipboard, Notification, powerMonitor } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, clipboard, Notification, powerMonitor, nativeImage } = require('electron');
 const { Notifier } = require('./notify.cjs');
 const workspace = require('./workspace.cjs');
 const tools = require('./tools.cjs');
@@ -31,6 +31,8 @@ const attachmentsLib = require('./attachments.cjs');
 const { planDelivery } = require('./delivery.cjs');
 const { ReceivedStore } = require('./received.cjs');
 const { RemoteServer, loadOrCreateToken, saveToken, newToken, lanAddresses, liteAgent } = require('./remote.cjs');
+const { registerStudio } = require('./studio/ipc.cjs');
+let studio = null;            // Studio tạo asset (userData/asset-studio)
 let cliProfiles = null;
 let received = null;          // tệp Gemini tạo ra (userData/received, NGOÀI dự án)
 let cli = null;
@@ -318,6 +320,7 @@ function activateWorkspace(index, { force = false, restoreSlots = true } = {}) {
   chatGeneration++;
   terminal.stopAll();
   cli.disposeAll();
+  if (studio) studio.closeAll();
   preview.close();
   try {
     if (nextRoot && checkpoints.dir !== defaultCheckpointDir) validateCheckpointDir(checkpoints.dir, nextRoot);
@@ -329,6 +332,7 @@ function activateWorkspace(index, { force = false, restoreSlots = true } = {}) {
   startProjectRunners(restoreSlots);
   send('studio:sessions', listSessions());
   if (remote) remote.broadcast('sessions', listSessions());
+  if (studio) studio.refresh();
   return index ? currentIndex() : null;
 }
 function createWindow() {
@@ -459,7 +463,14 @@ app.whenReady().then(async () => {
   assistant = new LocalAssistant({ workspace, git, sessions: sessionStore, statsFile: path.join(userData, 'assistant.json') });
   cliProfiles = new CliProfileStore(path.join(userData, 'cli-profiles.json'));
   cli = new CliService({ profiles: cliProfiles, getRoot: () => currentRoot, getFolders: () => (currentRoot ? workspace.extraFolders(currentRoot) : []), attachDir: path.join(userData, 'cli-attachments'), sessionDir: path.join(userData, 'cli-sessions'),
-    onSave: (root, slot, data) => history.save(root, 'cli', slot, root, data) });
+    onSave: (root, slot, data) => history.save(root, 'cli', slot, root, data), progress: true,
+    autoSwitch: () => !settingsStore || settingsStore.get().cliAutoSwitch !== false });
+  // Studio: model 3D, ảnh 2D, hoạt hình. Dữ liệu làm việc nằm trong userData; chỉ tệp xuất mới vào dự án.
+  studio = registerStudio({ ipcMain, dialog, shell, nativeImage, getWindow: () => mainWindow, send, dir: path.join(userData, 'asset-studio'), getRoot: () => currentRoot,
+    writeTarget: (root, rel) => workspace.resolveWriteTarget(root, rel, { image: true }).dest, downloads: () => app.getPath('downloads'),
+    profiles: cliProfiles, bridge, received, version: APP_VERSION, lang: () => settingsStore.get().replyLanguage,
+    delivery: () => { const c = settingsStore.get(); return { mode: c.promptDelivery, threshold: c.fileDeliveryThreshold }; },
+    onFinished: r => notifier.notify({ kind: 'agent', key: `studio:${r.id}`, title: r.status === 'done' ? 'Studio đã làm xong' : r.status === 'error' ? 'Studio gặp lỗi' : 'Studio đã dừng', body: r.error || r.name || '' }) });
   cliHistory = new UsageHistory({ file: path.join(userData, 'cli-usage.json'), parseWindows: parseCodexRateLimits });
   cliWatch = new CliWatcher({
     service: cli,
@@ -1064,4 +1075,4 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length===0) createWindow(); });
 });
 app.on('window-all-closed', () => { if(process.platform!=='darwin') app.quit(); });
-app.on('before-quit', () => { if (updater) updater.stop(); if (remote) remote.stop().catch(() => {}); if (cliWatch) cliWatch.stop(); if (cliHistory) cliHistory.flush(); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });
+app.on('before-quit', () => { if (updater) updater.stop(); if (remote) remote.stop().catch(() => {}); if (cliWatch) cliWatch.stop(); if (cliHistory) cliHistory.flush(); if (studio) studio.dispose(); if (cli) cli.disposeAll(); if (preview) preview.close(); if (terminal) terminal.dispose(); for (const r of runners.values()) r.dispose(); if (bridge) bridge.stop().catch(()=>{}); });

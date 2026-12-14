@@ -264,3 +264,6 @@
   .pd-name { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { .pd, .pd-overlay, .pd .spin, .pd-cell-fill.live { animation: none; } .pd-cell-fill, .pd-mini i { transition: none; } }
+.pd-switch { display: flex; align-items: flex-start; gap: 10px; margin-top: 14px; font-size: 12.5px; line-height: 1.5; color: var(--text-muted); cursor: pointer; }
+.pd-switch input { margin: 3px 0 0; accent-color: var(--accent); flex: none; }
+.pd-switch strong { color: var(--text-main); font-weight: 600; }

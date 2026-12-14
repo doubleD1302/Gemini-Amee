@@ -71,7 +71,10 @@ select { height: 34px; padding: 0 8px; border-radius: 6px; border: 1px solid var
 .tool.failed summary { color: var(--bad); }
 .tool .st { color: var(--dim); margin-left: 6px; }
 .file { font: 12.5px/1.5 var(--mono); }
-.file .k { display: inline-block; width: 34px; color: var(--ok); font-family: var(--sans); font-size: 12px; }
+.file .k { display: inline-block; min-width: 62px; margin-right: 6px; color: #e5b567; font-family: var(--sans); font-size: 12px; }
+.file .add .k { color: var(--ok); } .file .delete .k { color: var(--bad); } .file .rename .k { color: #8fb8f0; }
+.lines { margin-left: 8px; white-space: nowrap; } .lines .plus { color: var(--ok); } .lines .minus { color: var(--bad); }
+.changes summary { cursor: pointer; font-family: var(--sans); font-size: 13px; margin-bottom: 4px; }
 .it.error { color: var(--bad); border-left: 2px solid var(--bad); padding-left: 10px; white-space: pre-wrap; font-size: 13.5px; }
 .it.info { color: var(--dim); font-size: 13px; }
 .plan div { font-size: 13.5px; color: var(--muted); } .plan .done { color: var(--dim); text-decoration: line-through; }

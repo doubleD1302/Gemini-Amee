@@ -3,11 +3,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { agentHandoffText } from '../utils/sessionMenu';
 import type { ReactNode } from 'react';
 import {
-  Bot, Check, Circle, CircleCheck, ExternalLink, ChevronDown, ChevronRight, ClipboardCopy,
+  Bot, Check, CircleCheck, ExternalLink, ChevronDown, ChevronRight, ClipboardCopy,
   FilePen, FileSearch, History, GitBranch, Globe, ListChecks, LoaderCircle, MessageSquareWarning,
   Paperclip, ScrollText, Play, RotateCcw, ShieldAlert, ShieldCheck, Square, TerminalSquare, Undo2, X
 } from 'lucide-react';
-import type { AgentAttachment, AgentPending, AgentPlan, AgentPlanStatus, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession, WorktreeDiffResult, WorkspaceFolder } from '../types';
+import type { AgentAttachment, AgentPending, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession, WorktreeDiffResult, WorkspaceFolder } from '../types';
 import { LiveAgentProse, ProgressiveMarkdown } from './ProgressiveText';
 import { t } from '../i18n';
 import { RulesPanel } from './RulesPanel';
@@ -16,6 +16,7 @@ import { TerminalPanel } from './TerminalPanel';
 import { PreviewPanel } from './PreviewPanel';
 import { ContextUsagePanel, contextRows } from './ContextUsage';
 import { AgentActivity } from './AgentActivity';
+import { PlanChecklist } from './PlanChecklist';
 import { QueueList } from './SendQueue';
 import { describeActivity, summarizeLiveStream } from '../utils/agentActivity';
 import './AgentPanel.css';
@@ -50,41 +51,6 @@ function ContextMeterBar({ context: c, canRotate, onRotate }: { context: AgentSt
         </span>
       </button>
       {open && <div className="agent-context-detail"><ContextUsagePanel context={c} canRotate={canRotate} onRotate={onRotate} /></div>}
-    </div>
-  );
-}
-
-const PLAN_STATUS_LABEL: Record<AgentPlanStatus, string> = { pending: 'chưa làm', in_progress: 'đang làm', done: 'xong' };
-
-/**
- * Checklist kế hoạch do model lập (tool `plan`) — chỉ để xem, không có nút nào thực thi gì.
- * Văn bản mục do model viết (không tin cậy) nên chỉ render bằng text thuần của React (không markdown/HTML).
- */
-function PlanChecklist({ plan }: { plan: AgentPlan }) {
-  const [open, setOpen] = useState(true);
-  const total = plan.items.length;
-  const done = plan.items.filter(i => i.status === 'done').length;
-  return (
-    <div className="agent-plan" role="region" aria-label="Kế hoạch của agent">
-      <button className="agent-plan-head" onClick={() => setOpen(o => !o)} aria-expanded={open} title="Kế hoạch do Gemini lập; chỉ để hiển thị, không tự thực thi gì">
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <ListChecks size={14} />
-        <strong>Kế hoạch</strong>
-        <span className="agent-plan-count">{done}/{total} xong</span>
-        <span className="agent-plan-bar" aria-hidden="true"><span className="agent-plan-fill" style={{ width: `${total ? Math.round((done / total) * 100) : 0}%` }} /></span>
-      </button>
-      {open && (
-        <ul className="agent-plan-list">
-          {plan.items.map((item, i) => (
-            <li key={i} className={`agent-plan-item ${item.status}`}>
-              <span className="agent-plan-icon" role="img" aria-label={PLAN_STATUS_LABEL[item.status]} title={PLAN_STATUS_LABEL[item.status]}>
-                {item.status === 'done' ? <CircleCheck size={14} /> : item.status === 'in_progress' ? <LoaderCircle size={14} className="agent-spin" /> : <Circle size={14} />}
-              </span>
-              <span className="agent-plan-text">{item.text}</span>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

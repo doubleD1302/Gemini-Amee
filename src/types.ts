@@ -216,7 +216,7 @@ export interface AgentApi {
   worktreeApply?(): Promise<{ applied: number; paths: string[]; milestoneId: string }>;
   onState(fn: (state: AgentState) => void): () => void;
 }
-export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; remoteEnabled?: boolean; remotePort?: number; autoUpdate?: boolean; promptDelivery?: 'auto' | 'inline' | 'file'; fileDeliveryThreshold: number; }
+export interface AppSettings { maxTurns: number; contextBudgetTokens: number; contextFiles: number; contextChars: number; bridgePort: number; checkpointDir: string; replyLanguage: string; autoApplyEdits?: boolean; autoRunCommands?: boolean; cliAutoSwitch?: boolean; remoteEnabled?: boolean; remotePort?: number; autoUpdate?: boolean; promptDelivery?: 'auto' | 'inline' | 'file'; fileDeliveryThreshold: number; }
 export interface SettingsPayload {
   settings: AppSettings; defaults: AppSettings; ranges: Record<string, [number, number]>; labels: Record<string, string>; restartKeys: string[];
   languages?: { id: string; label: string }[];
@@ -367,11 +367,15 @@ export interface CliHistorySeries { label: string; group: string; points: [numbe
 export interface CliHistory { series: CliHistorySeries[]; days: { day: string; tokens: number }[]; }
 /** Số liệu hạn mức gần nhất của một profile; error ≠ '' ⇒ lần đọc mới nhất lỗi, quota là số liệu cũ (hoặc null). */
 export interface CliQuotaEntry { quota: CliQuota | null; error: string; checkedAt: number; }
-export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: { path: string; kind: string }[]; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean }[]; }
+/** Một file CLI đã đổi. Không rõ số dòng ⇒ không có added/removed. viaShell = không qua công cụ sửa file của CLI. */
+export interface CliChange { path: string; kind: string; added?: number; removed?: number; from?: string; viaShell?: boolean }
+export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'changes' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: CliChange[]; total?: number; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean; status?: AgentPlanStatus }[]; }
 export interface CliQueuedPrompt { id: string; text: string; createdAt: number; files?: number; }
 export interface CliSessionState { id: string; historyId?: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; queue?: CliQueuedPrompt[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string;
   /** Tin "Gửi ngay" đang chờ lượt cũ dừng. */
   pending?: { text: string; files: number } | null;
+  /** Lần gần nhất Amee tự chuyển profile vì hết hạn mức. */
+  switched?: { from: string; to: string; at: number } | null;
   /** Lần cuối CLI báo tiến độ. */
   activeAt?: number;
   seq?: number;
@@ -418,6 +422,7 @@ export interface RemoteApi { info(): Promise<RemoteInfo>; rotate(): Promise<Remo
 export interface StudioApi {
   integratedTitlebar?: boolean;
   cli: CliApi;
+  asset?: import('./studio/types').StudioApi;
   remote: RemoteApi;
   projects?: ProjectsApi;
   updates?: UpdatesApi;

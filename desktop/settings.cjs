@@ -19,6 +19,8 @@ const DEFAULTS = Object.freeze({
   // KHÔNG ảnh hưởng lệnh terminal/tiến trình/git commit/xem trước: các tool `exec` luôn cần duyệt.
   autoApplyEdits: true,
   autoRunCommands: true,
+  // Tự chuyển việc sang profile CLI cùng loại còn hạn mức khi profile đang chạy hết hạn mức (desktop/cli-switch.cjs).
+  cliAutoSwitch: true,
   // Điều khiển từ điện thoại qua mạng LAN: TẮT mặc định; bật/tắt và đổi cổng áp dụng ngay.
   remoteEnabled: false,
   remotePort: 47823,
@@ -31,7 +33,7 @@ const DEFAULTS = Object.freeze({
   promptDelivery: 'auto',
   fileDeliveryThreshold: 48000
 });
-const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'remoteEnabled', 'autoUpdate']);
+const BOOL_KEYS = Object.freeze(['autoApplyEdits', 'autoRunCommands', 'cliAutoSwitch', 'remoteEnabled', 'autoUpdate']);
 const RANGES = Object.freeze({
   maxTurns: [5, 100], contextBudgetTokens: [6000, 1000000], contextFiles: [1, 40], contextChars: [8000, 200000], bridgePort: [1025, 65535], remotePort: [1025, 65535],
   fileDeliveryThreshold: [8000, 400000]
@@ -151,6 +153,7 @@ const LABELS = {
   contextChars: 'Số ký tự tối đa gửi kèm', bridgePort: 'Cổng bridge', checkpointDir: 'Thư mục checkpoint',
   autoApplyEdits: 'Agent tự ghi/tạo/xoá file (có hoàn tác)',
   autoRunCommands: 'Toàn quyền: Agent tự chạy lệnh terminal (lệnh nguy hiểm vẫn hỏi)',
+  cliAutoSwitch: 'Tự chuyển profile CLI cùng loại khi hết hạn mức',
   remoteEnabled: 'Điều khiển từ điện thoại (mạng LAN)',
   autoUpdate: 'Tự kiểm tra và tải bản mới từ GitHub',
   remotePort: 'Cổng điều khiển từ xa',

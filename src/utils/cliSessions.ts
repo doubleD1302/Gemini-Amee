@@ -71,6 +71,17 @@ export function sessionProfileId(
   return (profiles.find(p => p.loggedIn) || profiles[0])?.id || '';
 }
 
+interface SwitchPrefs { profileId: string; bySession?: Record<string, string>; switchSeen?: Record<string, number>; model: Record<string, string>; effort: Record<string, string>; speed: Record<string, boolean> }
+/**
+ * Amee tự chuyển profile (hết hạn mức): chọn profile mới cho phiên đó, đúng một lần cho mỗi lần chuyển để người dùng vẫn đổi tay lại được.
+ * Model/mức suy nghĩ/Fast đang dùng đi theo nếu profile mới chưa có lựa chọn riêng. Không có gì đổi ⇒ trả lại đúng đối tượng cũ.
+ */
+export function followSwitch<T extends SwitchPrefs>(prefs: T, sessionId: string, switched: { from: string; to: string; at: number }, used: { model: string; effort: string; speed: boolean }): T {
+  if ((prefs.switchSeen || {})[sessionId] === switched.at) return prefs;
+  const { to } = switched, keep = <V,>(map: Record<string, V>, value: V) => (map[to] === undefined ? { ...map, [to]: value } : map);
+  return { ...rememberSessionProfile(prefs, sessionId, to), switchSeen: { ...prefs.switchSeen, [sessionId]: switched.at }, model: keep(prefs.model, used.model), effort: keep(prefs.effort, used.effort), speed: keep(prefs.speed, used.speed) };
+}
+
 /** Ghi lựa chọn profile cho một phiên (và làm mặc định cho phiên mới); giữ tối đa 16 phiên gần nhất. */
 export function rememberSessionProfile<T extends { profileId: string; bySession?: Record<string, string> }>(prefs: T, sessionId: string, profileId: string): T {
   const rest = Object.entries(prefs.bySession || {}).filter(([k]) => k !== sessionId);

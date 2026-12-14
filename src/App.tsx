@@ -1,5 +1,5 @@
 import { ConfirmProvider, useConfirm } from './components/ConfirmDialog';
-import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, ErrorInfo, FormEvent, KeyboardEvent, MouseEvent, ReactNode, UIEvent } from 'react';
 import {
   ArrowUp, Bot, BrainCircuit, CircleAlert,
@@ -63,6 +63,9 @@ import {
   formatDuration
 } from './utils/historyStorage';
 import { applyMention, mentionChoices, extractMentions, findMentionAt, rankMentionFiles, removeMention, type MentionQuery } from './utils/mentions';
+
+/** Studio (3D/2D) nạp khi mở lần đầu để không làm nặng lần mở app. */
+const Studio = lazy(() => import('./studio/Studio'));
 
 const NO_FOLDERS: WorkspaceFolder[] = [];
 type Message = ChatMessage;
@@ -270,6 +273,8 @@ function MainApp() {
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [search, setSearch] = useState('');
   const [searchResults, setSearchResults] = useState<SearchMatch[]>([]);
+  const [studioOpen, setStudioOpen] = useState(() => { try { return !!window.studio.asset && localStorage.getItem('gps.workspace') === 'studio'; } catch { return false; } });
+  const showStudio = (on: boolean) => { setStudioOpen(on); try { localStorage.setItem('gps.workspace', on ? 'studio' : 'work'); } catch { /* chỉ nhớ trong lần mở này */ } };
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('preview');
   const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(() => readBoolPref('gps.leftSidebar', true));
   const [rightInspectorOpen, setRightInspectorOpen] = useState<boolean>(() => readBoolPref('gps.rightInspector', false));
@@ -1929,7 +1934,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   // Phím lưu file chỉ có hiệu lực trong trình sửa mã. Các phím còn lại dùng toàn cửa sổ.
   useEffect(() => {
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || onboardingOpen || manualOpen || projectManager) return;
+      if (e.defaultPrevented || studioOpen || onboardingOpen || manualOpen || projectManager) return;
       const combo = comboFromEvent(e);
       const id = combo ? findShortcut(combo, shortcuts)?.id : undefined;
       if (!id || id === 'save' || (shortcutsOpen && id !== 'shortcuts')) return;
@@ -1947,18 +1952,18 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           }, 30);
           break;
         case 'sidebar': toggleLeftSidebar(); break;
-        case 'inspector': toggleRightInspector(); break;
+        case 'inspector': if (!studioOpen) toggleRightInspector(); break;
         case 'agentMode':
           if (agentMode) setAgentMode(false); else switchToAgent();
           inform(t(agentMode ? 'Đã chuyển sang chế độ Chat (chỉ đọc)' : 'Đã chuyển sang chế độ Agent'));
           break;
         case 'shortcuts': setShortcutsOpen(open => !open); break;
-        case 'preview': case 'agent': case 'bridge': case 'settings': openInspectorTab(id); break;
+        case 'preview': case 'agent': case 'bridge': case 'settings': showStudio(false); openInspectorTab(id); break;
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [shortcuts, shortcutsOpen, onboardingOpen, manualOpen, projectManager, handleNewChat, leftSidebarOpen, setSidebarView, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, switchToAgent, inform, openInspectorTab]);
+  }, [studioOpen, shortcuts, shortcutsOpen, onboardingOpen, manualOpen, projectManager, handleNewChat, leftSidebarOpen, setSidebarView, toggleLeftSidebar, toggleRightInspector, agentMode, setAgentMode, switchToAgent, inform, openInspectorTab]);
 
   const pasteFromClipboard = useCallback(async () => {
     try {
@@ -2038,7 +2043,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     : friendlyModelLabel(selectedModel);
 
   return (
-    <div className="app-shell">
+    <div className={studioOpen ? 'app-shell studio-on' : 'app-shell'}>
       {/* Unified Command Topbar */}
       <header className={window.studio.integratedTitlebar ? 'topbar integrated-titlebar' : 'topbar'}>
         <div className="topbar-left">
@@ -2069,7 +2074,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           </button>
         </div>
 
-        <div className="topbar-center" />
+        {window.studio.asset && <div className="topbar-center workspace-switch" role="group" aria-label={t('Không gian')}>
+          <button type="button" className={studioOpen ? '' : 'on'} aria-pressed={!studioOpen} onClick={() => showStudio(false)}>{t('Làm việc')}</button>
+          <button type="button" className={studioOpen ? 'on' : ''} aria-pressed={studioOpen} onClick={() => showStudio(true)}>Studio</button>
+        </div>}
 
         {/* Right: Connection, Gemini Web, Guide & Inspector Toggle */}
         <div className="top-actions">
@@ -2077,7 +2085,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           <button
             type="button"
             className={`status-pill ${connected ? 'connected' : 'disconnected'}`}
-            onClick={() => openInspectorTab('bridge')}
+            onClick={() => { showStudio(false); openInspectorTab('bridge'); }}
             title={`${t(connected ? t("Bridge đã kết nối Extension") : t("Đang ở chế độ thủ công · Bấm để kết nối Extension"))} (${shortcutHint('bridge')})`}
           >
             <span className="status-light" />
@@ -2125,7 +2133,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       </header>
 
       {/* Main 3-Zone Responsive Grid */}
-      <div className={gridClass}>
+      {studioOpen && <Suspense fallback={<div className="studio" aria-busy="true" />}><Studio connection={connection} /></Suspense>}
+      <div className={gridClass} style={studioOpen ? { display: 'none' } : undefined}>
         {/* Left Sidebar: Project Explorer */}
         {leftSidebarOpen && (
           <aside className="sidebar" aria-label={t("Cây thư mục dự án")}>

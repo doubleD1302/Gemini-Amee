@@ -73,3 +73,46 @@ export function shortCommand(cmd: string): string {
   }
   return inner.trim() || s;
 }
+
+export type ChangeKind = 'add' | 'update' | 'delete' | 'rename';
+/** Loại thay đổi; phiên lưu từ bản cũ có thể còn giữ tên công cụ (`write_file`, `edit_file`…). */
+export function changeKind(kind: string): ChangeKind {
+  if (/delete|remove/i.test(kind)) return 'delete';
+  if (/move|rename/i.test(kind)) return 'rename';
+  return /^add|create/i.test(kind) ? 'add' : 'update';
+}
+/** Tổng số dòng; không file nào biết số dòng ⇒ không có tổng. */
+export function changeTotals(changes: { added?: number; removed?: number }[]): { added?: number; removed?: number } {
+  const known = changes.filter(c => c.added !== undefined && c.removed !== undefined);
+  return known.length ? { added: known.reduce((n, c) => n + c.added!, 0), removed: known.reduce((n, c) => n + c.removed!, 0) } : {};
+}
+
+export type ToolKind = 'command' | 'delete' | 'read' | 'search' | 'web' | 'mcp' | 'think';
+/** Loại của một bước, đoán theo lệnh đầu tiên (chỉ để chọn biểu tượng). */
+export function toolKind(item: TranscriptItemLike): ToolKind {
+  if (item.role === 'thinking') return 'think';
+  const title = item.title || '';
+  if (SEARCH_RE.test(title) || /^(search_web|read_url\w*|webfetch|websearch|browser_\w+)\b/i.test(title)) return 'web';
+  const cmd = shortCommand(title).replace(/^[&\s"']+/, '');
+  if (/^(Remove-Item|rm|del|erase|rmdir|rd|unlink|git\s+rm)\b/i.test(cmd)) return 'delete';
+  if (/^(rg|grep|grep_search|find_by_name|findstr|Select-String|glob|find|fd|ls|dir|Get-ChildItem|list|list_dir|git\s+grep)\b/i.test(cmd)) return 'search';
+  if (/^(Get-Content|gc|cat|type|head|tail|sed\s+-n|read|read_file|view_file|view|git\s+(diff|show|log|status))\b/i.test(cmd)) return 'read';
+  return /^[\w-]+\.[\w-]+$/.test(title) && !/\.(exe|cmd|bat|ps1|sh|py|js)$/i.test(title) ? 'mcp' : 'command';
+}
+
+interface PlanItemLike extends TranscriptItemLike { items?: { text: string; done: boolean; status?: 'pending' | 'in_progress' | 'done' }[] }
+/**
+ * Kế hoạch ghim trên đầu khung CLI: của lượt gần nhất, hoặc kế hoạch cũ còn bước chưa xong. Mục đó không vẽ lại trong transcript;
+ * kế hoạch của các lượt trước vẫn nằm ở chỗ cũ.
+ */
+export function pinnedPlan<T extends PlanItemLike>(items: T[]): { id: string; items: { text: string; status: 'pending' | 'in_progress' | 'done' }[] } | null {
+  let newer = false;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.role === 'user') newer = true;
+    if (it.role !== 'plan' || !it.items || !it.items.length) continue;
+    const list = it.items.map(x => ({ text: x.text, status: x.status || (x.done ? 'done' as const : 'pending' as const) }));
+    return newer && list.every(x => x.status === 'done') ? null : { id: it.id, items: list };
+  }
+  return null;
+}
