@@ -1,4 +1,5 @@
 'use strict';
+require('./helpers/studio-exclusive.cjs');
 // Dịch vụ Studio: lệnh, hoàn tác, bản nháp của agent, lưu/mở lại, chấm, nhập/xuất. Phần dựng hình chạy Blender thật nếu máy có.
 const test = require('node:test');
 const assert = require('node:assert/strict');

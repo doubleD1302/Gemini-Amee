@@ -60,9 +60,13 @@
 .st-history span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-history i { width: 12px; } .st-history time { color: var(--text-dim); font-size: 11px; }
 .st-brains > button i { width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); } .st-brains > button i.ok { background: var(--success); }
-.st-brains b { font-weight: 500; } .st-brains em { margin-left: auto; padding-left: 14px; font-size: 11.5px; }
+.st-brains { min-width: 330px; }
+.st-brains b { font-weight: 500; } .st-brains em { display: flex; gap: 10px; margin-left: auto; padding-left: 14px; font-size: 11.5px; white-space: nowrap; }
+.st-brain-name { overflow: hidden; min-width: 0; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.st-brain-quota b { color: var(--text-main); font-variant-numeric: tabular-nums; } .st-brain-quota.mid b { color: var(--warning); } .st-brain-quota.low b { color: var(--danger); }
+.st-brain-detail { margin-top: 6px; padding: 8px; border-top: 1px solid var(--border-subtle); } .st-brain-detail h4 { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
 .st-brains > button.on { background: var(--bg-elev-3); }
-.st-brain-models { display: grid; gap: 6px; margin-top: 6px; padding: 8px; border-top: 1px solid var(--border-subtle); }
+.st-brain-models { display: grid; gap: 6px; margin-top: 10px; }
 .st-brain-models label { display: grid; grid-template-columns: 90px 1fr; align-items: center; gap: 8px; color: var(--text-muted); }
 .st-brain-models select { color: var(--text-main); }
 .st-brain span { overflow: hidden; max-width: 130px; text-overflow: ellipsis; }
@@ -209,7 +213,7 @@
 
 /* dòng thời gian */
 .st-time { flex: none; min-width: 0; border-top: 1px solid var(--border-subtle); background: var(--bg-surface); outline: none; }
-.st-time .st-frames-bar { gap: 5px; } .st-time .st-frames-bar .st-num { width: 104px; margin: 0; } .st-clip { width: auto; max-width: 170px; height: 28px; }
+.st-time .st-frames-bar { gap: 5px; height:auto; min-height:36px; padding-block:4px; flex-wrap:wrap; } .st-time .st-frames-bar .st-num { width: 104px; margin: 0; } .st-clip { width: auto; max-width: 170px; height: 28px; }
 .st-time-body { display: flex; height: 188px; border-top: 1px solid var(--border-subtle); }
 .st-time-rows { flex: 1; min-width: 0; overflow: auto; padding-bottom: 6px; } .st-time-side { display: grid; align-content: start; gap: 5px; width: 300px; flex: none; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--border-subtle); }
 .st-time-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: stretch; height: 22px; } .st-time-row.on { background: var(--bg-elev-2); }
@@ -225,7 +229,8 @@
 .curve .dot { position: absolute; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg-surface); transform: translate(-50%, -50%); cursor: ns-resize; touch-action: none; }
 .st-time-val { display: grid; grid-template-columns: 62px minmax(0, 1fr) 22px; align-items: center; gap: 6px; } .st-time-val > :is(span, .st-link) { color: var(--text-muted); font-size: 11.5px; text-align: left; text-decoration: none; } .st-time-val > .st-link.on, .st-time-val .key { color: var(--accent); }
 .st-motion-menu { display: grid; gap: 4px; width: 320px; padding: 6px; } .st-motion-menu > b { padding: 4px 4px 0; color: var(--text-muted); font-size: 11.5px; font-weight: 500; } .st-motion-menu > div { display: flex; flex-wrap: wrap; gap: 4px; } .st-motion-menu > .st-hint { padding: 0 4px; }
-.st-time .st-frames-bar .st-tool { flex: none; }
+.st-time .st-frames-bar > *, .st-time .st-frames-bar .st-tool { flex:none; }
+.st-time .st-pop:has(.st-events) { left:50%; transform:translateX(-50%); }
 .st-events { width: 310px; display: grid; gap: 6px; padding: 5px; }
 .st-events .st-row button { width: auto; flex: none; white-space: nowrap; }
 .st-events .st-text { flex: 1; min-width: 60px; }
@@ -243,7 +248,20 @@
 @media (max-width: 760px) { .st-set ol:not(.rows) li { grid-template-columns: 1fr 1fr 22px; } .st-set ol:not(.rows) textarea { grid-column: 1 / 3; } }
 .st-weights { position:absolute; top: 52px; left: 10px; width: 235px; padding:10px; border:1px solid var(--border-subtle); border-radius:10px; background:var(--bg-surface); display:grid; gap:6px; }
 .st-lod { position:absolute; top:52px; left:3%; width:94%; z-index:3; padding:14px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-surface); }
-.st-lod .st-row { justify-content:space-between; }
+.st-lod .st-row, .st-weights .st-row, .st-events .st-row { display:flex; justify-content:space-between; }
+.st-lod .st-row button, .st-weights .st-row button { width:auto; white-space:nowrap; flex:none; }
+.st-lod { max-height:calc(100% - 62px); overflow:auto; }
+.st-cutout .st-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.st-weights { max-width:calc(100% - 20px); max-height:calc(100% - 62px); overflow:auto; }
+.st-weights .st-row { flex-wrap:wrap; }
+.st-events { max-width:calc(100vw - 48px); }
+.st-joint-handle { position:absolute; transform:translate(-50%,-50%); width:19px; height:19px; border:2px solid white; background:#1767af; border-radius:50%; box-shadow:0 0 0 1px #132437, 0 2px 5px #0009; cursor:grab; touch-action:none; display:grid; place-content:center; padding:0; }
+.st-joint-handle::before { content:""; width:5px; height:5px; border-radius:50%; background:white; }
+.st-joint-handle:active { cursor:grabbing; background:#d7630a; }
 .st-lod-list { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:10px 0; }
 .st-lod figure { margin:0; text-align:center; }
 .st-lod img { width:100%; border-radius:8px; }
+.st-cut-preview { position:relative; display:grid; place-items:center; height:clamp(140px,31vh,300px); border-radius:9px; background:repeating-conic-gradient(#52565b 0 25%,#44474c 0 50%) 0/20px 20px; overflow:hidden; }
+.st-cut-preview img { position:absolute; width:100%; height:100%; object-fit:contain; }
+.st-cut-preview .st-icon { position:absolute; top:6px; right:6px; background:var(--bg-surface-elevated); }
+.st-shadow-option { display:flex; gap:8px; align-items:center; cursor:pointer; }

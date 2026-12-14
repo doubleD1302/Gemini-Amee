@@ -13,6 +13,7 @@ exports.values = values;
 exports.boneMatrices = boneMatrices;
 exports.cutKey = cutKey;
 exports.cutPose = cutPose;
+exports.jointHandle = jointHandle;
 exports.boneEnds = boneEnds;
 exports.partMatrices = partMatrices;
 exports.neighborFrames = neighborFrames;
@@ -177,6 +178,20 @@ function cutPose(doc, frame) {
         if (l.joint)
             visit(l.id);
     return poses;
+}
+function jointHandle(doc, joint, frame) {
+    const p = cutPose(doc, frame).get(joint.parent || '');
+    const { cos, sin, x, y } = p || { cos: 1, sin: 0, x: 0, y: 0 };
+    const key = cutKey(doc, joint, frame);
+    const u = joint.x + key.dx, v = joint.y + key.dy;
+    return {
+        x: x + cos * u - sin * v, y: y + sin * u + cos * v,
+        move(dx, dy, w, h) {
+            return { ...joint,
+                x: Math.min(w, Math.max(0, Math.round(joint.x + cos * dx + sin * dy))),
+                y: Math.min(h, Math.max(0, Math.round(joint.y - sin * dx + cos * dy))) };
+        }
+    };
 }
 function boneEnds(bones, mats) { return Object.fromEntries(bones.map(b => [b.id, { head: (0, exports.apply)(mats[b.id], b.head), tail: (0, exports.apply)(mats[b.id], b.tail) }])); }
 function partMatrices(doc, vals, mats) {

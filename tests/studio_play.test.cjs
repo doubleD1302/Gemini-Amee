@@ -1,4 +1,5 @@
 'use strict';
+require('./helpers/studio-exclusive.cjs');
 // Động tác qua Blender thật rồi phát trong Godot thật (bỏ qua khi máy thiếu một trong hai).
 const test = require('node:test');
 const assert = require('node:assert/strict');

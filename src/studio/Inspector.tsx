@@ -156,7 +156,7 @@ function PartPanel({ part: p, doc, catalog, act, readOnly, stats, onFreeze, onPa
       </Section>
       <Section title={t('Hình gốc')} extra={p.src.kind !== 'mesh' || p.mods.length ? <button type="button" className="st-icon" disabled={off} title={t('Biến thành lưới thường (không chỉnh lại được hình gốc, vẫn hoàn tác được)')} onClick={() => onFreeze(p.id)}><Snowflake size={13} /></button> : undefined}>
         {p.src.kind !== 'mesh' && <div className="st-row"><span>{t('Kiểu')}</span><select value={p.src.kind} disabled={off} onChange={e => void act([{ op: 'set_src', part: p.id, src: { kind: e.target.value } }], { label: t('Đổi hình gốc') })}>{Object.entries(catalog.schema.sources).filter(([k]) => k !== 'mesh').map(([k, d]) => <option key={k} value={k}>{t(d.label)}</option>)}</select></div>}
-        {srcDef && <SchemaRows fields={srcDef.fields} value={p.src} disabled={off} onChange={(patch, m) => void act([{ op: 'set_src', part: p.id, src: { ...p.src, ...patch } as Src }], { label: t('Sửa hình gốc'), merge: m && `${m}-src-${Object.keys(patch)[0]}` })} />}
+        {srcDef && p.src.kind !== 'mesh' && <SchemaRows fields={srcDef.fields} value={p.src} disabled={off} onChange={(patch, m) => void act([{ op: 'set_src', part: p.id, src: { ...p.src, ...patch } as Src }], { label: t('Sửa hình gốc'), merge: m && `${m}-src-${Object.keys(patch)[0]}` })} />}
         {p.src.kind === 'mesh' && <p className="st-hint">{t('Lưới tự do. Bấm "Sửa lưới" (Tab) để sửa từng điểm, cạnh, mặt.')}</p>}
       </Section>
       <Section title={t('Thao tác ({n})', { n: p.mods.length })} extra={<button type="button" className="st-icon" disabled={off} title={t('Thêm thao tác')} onClick={() => setAdding(!adding)}><Plus size={13} /></button>}>

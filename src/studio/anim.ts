@@ -132,6 +132,23 @@ export function cutPose(doc: CutDoc, frame: string) {
   for (const l of doc.layers) if (l.joint) visit(l.id);
   return poses;
 }
+
+// Tâm khớp chỉ đi theo lớp cha và phần dời của mốc hiện tại.
+// Khi kéo, đổi độ dời trên ảnh về hệ trục của chính lớp cha.
+export function jointHandle(doc: CutDoc, joint: Joint, frame: string) {
+  const p = cutPose(doc,frame).get(joint.parent || '');
+  const {cos,sin,x,y} = p || {cos:1,sin:0,x:0,y:0};
+  const key = cutKey(doc,joint,frame);
+  const u = joint.x + key.dx, v = joint.y + key.dy;
+  return {
+    x: x + cos*u - sin*v, y: y + sin*u + cos*v,
+    move(dx:number,dy:number,w:number,h:number) {
+      return {...joint,
+        x:Math.min(w,Math.max(0,Math.round(joint.x + cos*dx + sin*dy))),
+        y:Math.min(h,Math.max(0,Math.round(joint.y - sin*dx + cos*dy)))};
+    }
+  };
+}
 /** Vị trí từng xương sau khi bẻ. */
 export function boneEnds(bones: Bone[], mats: Record<string, M4>): Record<string, { head: V3; tail: V3 }> { return Object.fromEntries(bones.map(b => [b.id, { head: apply(mats[b.id], b.head), tail: apply(mats[b.id], b.tail) }])); }
 /** Ma trận từng bộ phận trong không gian model. Bộ phận gắn xương đi theo xương; bộ phận 'auto' giữ chỗ, lưới của nó được uốn. */

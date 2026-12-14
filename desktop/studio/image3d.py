@@ -76,8 +76,6 @@ with torch.no_grad():
     v, f = hierarchical_extract_geometry(lambda p: vae.decode(x, sampled_points=p).sample, 'cuda', bounds=(-1.005,) * 3 + (1.005,) * 3, dense_octree_depth=min(a.depth, 8), hierarchical_octree_depth=a.depth)[0]
 if v is None or not len(f): sys.exit('Không dựng được hình từ ảnh này')
 m = trimesh.Trimesh(v, f[:, ::-1] if trimesh.Trimesh(v, f, process=False).volume < 0 else f)
-bits = m.split(only_watertight=False)
-if len(bits) > 1:  # bỏ mảnh vụn nhỏ hơn 0,5% mảnh lớn nhất
-    top = max(len(b.faces) for b in bits); m = trimesh.util.concatenate([b for b in bits if len(b.faces) > top * .005])
+# Giữ cả phần nhỏ. Blender xét hình dạng, vị trí và liên thông trước khi giảm lưới.
 m.export(a.out)
 say(step='xong', s=round(time.time() - t0, 1), verts=len(m.vertices), faces=len(m.faces), kin=bool(m.is_watertight), vram=round(torch.cuda.max_memory_reserved() / 2**30, 2))

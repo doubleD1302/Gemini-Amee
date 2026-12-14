@@ -1,5 +1,10 @@
 /** Bản tiếng Anh của Amee Studio. tests/studio_english.test.cjs kiểm tra mọi chữ trên giao diện Studio đều có ở đây hoặc ở i18n.en.ts. */
 export const en: Record<string, string> = {
+  "Hạn mức của {name}": "Limits for {name}",
+  'Ảnh đã tách nền': 'Background removed',
+  'Bỏ bóng đổ và mảnh mỏng sát đáy': 'Remove shadows and thin fragments near the base',
+  'Góc nhìn chưa khớp đủ để phủ màu. Model giữ màu trung bình của ảnh.': 'The view did not match closely enough. The model uses the average image color.',
+  'Chọn một vật trên nền trơn hoặc trong suốt. Kiểm tra phần chân và đế trước khi dựng. Studio sẽ phủ màu nếu góc nhìn khớp.': 'Choose a single object on a plain or transparent background. Check the feet and base before building. Studio applies a texture if the view matches.',
   "Xem mức chi tiết": "Preview detail levels",
   "Chọn mẫu LOD trong menu Xuất để lưu cả ba mức.": "Choose an LOD preset under Export to save all three levels.",
   "Mở trong Blender": "Open in Blender",
@@ -7,6 +12,8 @@ export const en: Record<string, string> = {
   "Bỏ liên kết": "Unlink",
   "Sửa lưới ở dáng gốc. Giữ tên bộ phận, lưu trong Blender rồi bấm nhận.": "Edit the rest mesh. Keep part names, save in Blender and import here.",
   "Xương 2D": "2D bones",
+  "Đã trải UV riêng": "Unique UV layout",
+  "Kéo để dời tâm khớp": "Drag to move the joint pivot",
   "Gắn xương vào lớp": "Rig layer",
   "Lớp cha": "Parent layer",
   "Không có lớp cha": "No parent layer",
@@ -164,6 +171,8 @@ export const en: Record<string, string> = {
 
 /** Thông báo từ tiến trình chính và Blender. Chỉ thay ngôn ngữ khi hiển thị. */
 export const diagnostics: Record<string, string> = {
+  "Đã dừng Blender.": "Blender was stopped.",
+  "Blender đã dừng bất ngờ hai lần. Hãy đóng bớt ứng dụng nặng rồi thử lại.": "Blender stopped unexpectedly twice. Close heavy applications and try again.",
   "chưa có": "none",
   "chưa có động tác nào": "none",
   "tên": "name",

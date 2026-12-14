@@ -1578,7 +1578,49 @@ def base_color(sock, img):
     return Vector((1, 1, 1))
 
 
-def tidy_scan(faces, size):
+def trim_floor(bm):
+    """Chỉ xét đảo rời: dải rất bẹt sát đất. Không cắt một phần của đảo."""
+    islands = []
+    for v in bm.verts:
+        v.tag = False
+    for v in bm.verts:
+        if v.tag:
+            continue
+        v.tag = True
+        group = [v]
+        for p in group:
+            for e in p.link_edges:
+                q = e.other_vert(p)
+                if not q.tag:
+                    q.tag = True
+                    group.append(q)
+        islands.append(group)
+    if len(islands) < 2:
+        return 0
+    def bounds(group):
+        xyz = np.array([v.co[:] for v in group], dtype=np.float32)
+        return xyz.min(0), xyz.max(0)
+    main = max(islands, key=len)
+    lo, hi = bounds(main)
+    span = max(hi-lo)
+    remove = []
+    for group in islands:
+        if group is main:
+            continue
+        a, b = bounds(group)
+        x, y, z = b-a
+        length, width = max(x, y), min(x, y)
+        # Giữ đế rộng, khối dày, phần trên cao và vật mỏng nằm ngang.
+        if (hi[2]-lo[2] > .2*span and lo[2]-.07*span < a[2] and b[2] < lo[2]+.065*span
+                and z < .022*span and length > 5*z and width < .12*span
+                and length > width*1.8 and length < .75*span):
+            remove.extend(group)
+    if remove:
+        bmesh.ops.delete(bm, geom=remove, context='VERTS')
+    return len(remove)
+
+
+def tidy_scan(faces, size, clean, unwrap):
     """Lưới dựng từ ảnh rất dày (hàng trăm nghìn mặt): gộp một khối, giảm còn `faces` tam giác, cạnh dài nhất = size mét, đặt đứng trên sàn giữa gốc."""
     obs = [o for o in bpy.context.scene.objects if o.type == 'MESH']
     bpy.ops.object.select_all(action='DESELECT')
@@ -1593,6 +1635,8 @@ def tidy_scan(faces, size):
     bm = bmesh.new()
     bm.from_mesh(me)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+    if clean:
+        trim_floor(bm)
     bm.to_mesh(me)
     bm.free()
     n = sum(len(p.vertices) - 2 for p in me.polygons)
@@ -1606,6 +1650,15 @@ def tidy_scan(faces, size):
     me.shade_smooth()
     me.set_sharp_from_angle(angle=math.radians(40))
     me.update()
+    if unwrap:
+        only(ob)
+        me.uv_layers.new(name='UVMap')
+        bpy.ops.object.mode_set(mode='EDIT')
+        try:
+            bpy.ops.mesh.select_all(action='SELECT')
+            bpy.ops.uv.smart_project(angle_limit=math.radians(65), island_margin=.004, scale_to_bounds=True)
+        finally:
+            bpy.ops.object.mode_set(mode='OBJECT')
 
 
 def op_import(req):
@@ -1639,7 +1692,7 @@ def op_import(req):
                 'head': list(arm.matrix_world @ b.head_local), 'tail': list(arm.matrix_world @ b.tail_local)}
                for b in arm.data.bones]
     if req.get('faces'):
-        tidy_scan(req['faces'], req.get('size') or 1)
+        tidy_scan(req['faces'], req.get('size') or 1, req.get('clean', True), req.get('unwrap', False))
     bpy.context.view_layer.update()
     dg = bpy.context.evaluated_depsgraph_get()
     parts, total = [], 0

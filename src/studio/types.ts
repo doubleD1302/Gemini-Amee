@@ -88,7 +88,8 @@ export interface StudioApi {
   batchClear(): Promise<null>;
   engineCheck(id: string): Promise<EngineResult | null>;
   image3d(): Promise<Image3DState>;
-  image3dRun(o: { blob: string; name: string; type: string; style: string; size: number; faces: number }): Promise<{ id: string }>;
+  image3dPreview(o: { blob?: string; asset?: string; which?: Which; frame?: string; clean: boolean }): Promise<{blob:string; preview:string}>;
+  image3dRun(o: { blob: string; name: string; type: string; style: string; size: number; faces: number; clean: boolean }): Promise<{ id: string; pose: { iou: number; colored: boolean }; total: number; vram?: number }>;
   image3dStop(): Promise<Image3DState>;
   image3dChoose(): Promise<Image3DState>;
   remove(id: string): Promise<{ token: string; id: string }>;

@@ -446,7 +446,7 @@ class StudioService {
     const p = doc.kind === 'model' && doc.parts.find(x => x.id === part);
     if (!p) throw new D.OpError(`Không có bộ phận "${part}".`);
     size = [64, 128, 256, 512, 1024, 2048].find(x => x >= Number(size)) || 2048; ao = Math.min(1, Math.max(0, Number(ao) || 0));
-    const last = [...p.mods].reverse().find(m => !m.off), ready = last?.type === 'uv' && last.mode === 'smart', ops = ready ? [] : [{ op: 'add_mod', part, mod: { type: 'uv', mode: 'smart' } }];
+    const last = [...p.mods].reverse().find(m => !m.off), ready = last ? last.type === 'uv' && last.mode === 'smart' : p.src.kind === 'mesh' && p.src.smartUV === true, ops = ready ? [] : [{ op: 'add_mod', part, mod: { type: 'uv', mode: 'smart' } }];
     const next = ops.length ? D.applyOps(doc, ops).doc : doc, old = doc.materials[p.material];
     const blob = await this._tmp(async dir => {
       const color = path.join(dir, 'mau.png'), shade = ao ? path.join(dir, 'ao.png') : '';
@@ -560,14 +560,29 @@ class StudioService {
     });
   }
   /** Lưới dày dựng từ ảnh ⇒ asset một khối đứng trên sàn, đã giảm còn `faces` tam giác. */
-  async importScan(file, { name, type, style, size = 1, faces, color = '#a0a0a0', keep = () => true }) {
+  async importScan(file, { name, type, style, size = 1, faces, color = '#a0a0a0', image, clean = true, keep = () => true }) {
     const T = C.typeOf(type, 'model'), S = C.styleOf(style, 'model', this.customStyles), n = Math.max(200, Math.min(100_000, Math.trunc(Number(faces)) || T.budget));
-    const ops = (await this._importParts(file, { faces: n, size })).filter(o => o.op === 'add_part');
+    const ops = (await this._importParts(file, { faces: n, size, clean, unwrap:!!image })).filter(o => o.op === 'add_part');
     if (!ops.length) throw new Error('Không dựng được hình từ ảnh này. Hãy thử ảnh rõ khối hơn.');
     if (!keep()) throw new Error('Đã dừng.');
-    const doc = D.applyOps(D.createModel({ title: String(name || 'Từ ảnh').slice(0, 80), type: T.id, style: S.id }), [{ op: 'set_material', id: 'than', color, roughness: .7 }, { ...ops[0], id: 'khoi', name: 'Khối', material: 'than' }]).doc;
-    doc.budget = Math.max(T.budget, n);
-    return this._adopt(doc);
+    const material = { op: 'set_material', id: 'than', color, roughness: .7 };
+    let pose;
+    if (image) {
+      const mesh = JSON.parse(this.store.getBlob(ops[0].src.blob).toString('utf8'));
+      const {texture, ...match} = await require('./scan-color.cjs').colorScan(mesh, image, keep);
+      if (!keep()) throw new Error('Đã dừng.');
+      pose = {...match, colored: !!texture};
+      if (texture) {
+        // tidy_scan đã trải UV. Giữ bố cục này để vẽ trực tiếp ở độ phân giải gốc.
+        ops[0].src = {...ops[0].src, smartUV:true};
+        Object.assign(material, {color:'#ffffff', texture:this.putImage(texture)});
+      }
+    }
+    const doc = D.applyOps(D.createModel({ title: String(name || 'Từ ảnh').slice(0, 80), type: T.id, style: S.id }), [
+      {op:'set_meta',budget:Math.max(T.budget,n)}, material,
+      { ...ops[0], id: 'khoi', name: 'Khối', material: 'than' }
+    ]).doc;
+    return {...this._adopt(doc),pose};
   }
   async importFile(file) {
     const name = path.basename(file).replace(/\.[^.]+$/, '').slice(0, 80) || 'Asset', st = fs.statSync(file);

@@ -376,6 +376,10 @@ export interface CliSessionState { id: string; historyId?: string; status: 'idle
   pending?: { text: string; files: number } | null;
   /** Lần gần nhất Amee tự chuyển profile vì hết hạn mức. */
   switched?: { from: string; to: string; at: number } | null;
+  /** Ngữ cảnh hội thoại CLI đang chiếm (số CLI báo). window = null ⇒ CLI không báo giới hạn. */
+  context?: { used: number; window: number | null; at: number } | null;
+  /** Tin nhắn kế tiếp mở hội thoại mới kèm tóm tắt. */
+  freshNext?: boolean;
   /** Lần cuối CLI báo tiến độ. */
   activeAt?: number;
   seq?: number;
@@ -410,6 +414,8 @@ export interface CliApi {
   unqueue?(sid: string, qid: string): Promise<CliSessionState>;
   clearQueue?(sid: string): Promise<CliSessionState>;
   runNext?(sid: string): Promise<{ ok: boolean }>;
+  /** Tin nhắn kế tiếp mở hội thoại CLI mới kèm tóm tắt (bật/tắt). */
+  freshNext?(sid: string, on: boolean): Promise<CliSessionState>;
   cancel(sid: string): Promise<{ ok: boolean }>;
   reset(sid: string): Promise<CliSessionState>;
   close(sid: string): Promise<{ ok: boolean }>;

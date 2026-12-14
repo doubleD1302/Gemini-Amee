@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Ảnh thành 3D bằng TripoSG chạy trên máy người dùng (card NVIDIA từ 8 GB, không gửi ảnh đi đâu). App không kèm và không tự tải:
- * người dùng chỉ thư mục đã cài một lần. Mỗi lúc một ảnh; kết quả là một asset 3D bình thường, một khối, một màu.
+ * người dùng chỉ thư mục đã cài một lần. Mỗi lúc một ảnh; kết quả là một asset 3D bình thường, một khối có ảnh phủ khi khớp được góc nhìn.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,14 +25,16 @@ function missing(home) {
 }
 
 /** Cắt nền: ảnh đã trong suốt thì giữ, ảnh nền trơn thì tách, còn lại báo rõ (nền còn sót sẽ thành một khối bao quanh vật). */
-function cutout(src) {
+function cutout(src, clean = true) {
   const img = { ...src, data: Uint8ClampedArray.from(src.data) }, n = img.w * img.h;
   let clear = 0;
   for (let i = 3; i < img.data.length; i += 4) if (img.data[i] < 8) clear++;
-  if (clear / n > .02) return img;
-  const { removed } = R.removeBackground(img, { tolerance: 40 });
-  if (removed < .05) throw new Error('Chưa tách được nền. Hãy dùng ảnh một vật trên nền trơn một màu, hoặc ảnh nền trong suốt.');
+  const transparent = clear / n > .02;
+  const { removed, background } = transparent ? {removed:0} : R.removeBackground(img, { tolerance: 40 });
+  if (!transparent && removed < .05) throw new Error('Chưa tách được nền. Hãy dùng ảnh một vật trên nền trơn một màu, hoặc ảnh nền trong suốt.');
   if (removed > .98) throw new Error('Vật và nền quá giống màu nhau nên không tách được. Hãy đổi màu nền.');
+  if (clean) require('./scan.cjs').removeShadow(img, src, background);
+  if (!I.opaqueBox(img, 127)) throw new Error('Ảnh đang trống.');
   return img;
 }
 /** Màu trung bình của vật, để model không trắng toát. */
@@ -58,13 +60,23 @@ class Image3D {
   _tell(patch) { if (this.job) Object.assign(this.job, patch); this.emit(this.state()); }
   stop() { const j = this.job; if (!j) return; j.stopped = true; if (j.child) killTree(j.child); }
 
-  async run({ blob, name = '', type, style, size = 1, faces, seed = 1 } = {}) {
+  preview({blob, asset, frame, which, clean = true} = {}) {
+    if (asset) {
+      const doc = this.svc.docOf(asset, which);
+      if (doc.kind !== 'image') throw new Error('Không tìm thấy ảnh.');
+      blob = this.svc.putImage(require('./imagedoc.cjs').flatten(doc, frame, this.svc.io));
+    }
+    if (!this.svc.store.hasBlob(blob)) throw new Error('Không tìm thấy ảnh.');
+    const image = cutout(this.svc.image(blob), clean !== false);
+    return {blob, preview:this.svc.putImage(image)};
+  }
+  async run({ blob, name = '', type, style, size = 1, faces, seed = 1, clean = true } = {}) {
     if (this.job) throw new Error('Đang dựng một ảnh khác. Chờ xong hoặc bấm Dừng.');
     const home = this.getHome();
     if (missing(home)) throw new Error('Chưa cài TripoSG.');
     if (!this.svc.worker.available()) throw new Error('Cần Blender để dựng lưới.');
     if (!this.svc.store.hasBlob(blob)) throw new Error('Không tìm thấy ảnh.');
-    const img = cutout(this.svc.image(blob)), job = this.job = { step: 'nap', at: 0, of: 0, started: Date.now(), child: null, stopped: false };
+    const img = cutout(this.svc.image(blob), clean !== false), job = this.job = { step: 'nap', at: 0, of: 0, started: Date.now(), child: null, stopped: false };
     this._tell({});
     try {
       return await this.svc._tmp(async dir => {
@@ -73,8 +85,8 @@ class Image3D {
         await this._python(job, home, ['--image', png, '--out', glb, '--seed', String(Math.max(0, Math.min(1e6, Math.trunc(Number(seed)) || 0)))]);
         if (job.stopped) throw new Error('Đã dừng.');
         this._tell({ step: 'gon' });
-        const asset = await this.svc.importScan(glb, { name, type, style, faces, size: Math.max(.01, Math.min(100, Number(size) || 1)), color: mainColor(img), keep: () => !job.stopped });
-        return { id: asset.id };
+        const asset = await this.svc.importScan(glb, { name, type, style, faces, size: Math.max(.01, Math.min(100, Number(size) || 1)), image:img, clean:clean !== false, color: mainColor(img), keep: () => !job.stopped });
+        return { id: asset.id, pose:asset.pose, ...job.metrics, total:(Date.now()-job.started)/1000 };
       });
     } finally { this.job = null; this.emit(this.state()); }
   }
@@ -88,7 +100,7 @@ class Image3D {
         const lines = (rest + chunk).split(/\r?\n/); rest = lines.pop();
         for (const l of lines) {
           if (!l.startsWith('@@')) { tail = (tail + l + '\n').slice(-4000); continue; }
-          try { const m = JSON.parse(l.slice(2)); if (['nap', 'tao', 'luoi'].includes(m.step)) this._tell({ step: m.step, at: Number(m.at) || 0, of: Number(m.of) || 0 }); } catch { /* dòng hỏng: bỏ */ }
+          try { const m = JSON.parse(l.slice(2)); if (m.step === 'xong') job.metrics = { seconds: m.s, vram: m.vram, faces: m.faces }; if (['nap', 'tao', 'luoi'].includes(m.step)) this._tell({ step: m.step, at: Number(m.at) || 0, of: Number(m.of) || 0 }); } catch { /* dòng hỏng: bỏ */ }
         }
       };
       child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');

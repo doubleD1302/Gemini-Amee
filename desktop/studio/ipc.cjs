@@ -46,7 +46,7 @@ function registerStudio(deps) {
     return img.toPNG();
   };
   const svc = new StudioService({ dir, worker, getRoot, writeTarget, toPng, emit: (type, payload) => send('studio:asset', { type, payload }) });
-  const agent = deps.profiles ? new StudioAgent({ svc, dir: path.join(dir, 'agent'), profiles: deps.profiles, bridge: deps.bridge, received: deps.received, lang: deps.lang, delivery: deps.delivery, onFinished: deps.onFinished, version: deps.version, env: deps.env, spawnImpl: deps.spawnImpl }) : null;
+  const agent = deps.profiles ? new StudioAgent({ svc, dir: path.join(dir, 'agent'), profiles: deps.profiles, bridge: deps.bridge, received: deps.received, lang: deps.lang, delivery: deps.delivery, onFinished: deps.onFinished, onCliEnd: deps.onCliEnd, version: deps.version, env: deps.env, spawnImpl: deps.spawnImpl }) : null;
   let godot = null;
   const getGodot = () => { if (godot === null || (godot && !fs.existsSync(godot))) godot = findGodot(deps.env || process.env); return godot; };
   const batch = agent ? new StudioBatch({ svc, agent, file: path.join(dir, 'bo.json'), emit: (type, payload) => send('studio:asset', { type, payload }), check: id => svc.engineCheck(id, getGodot()), onFinished: deps.onFinished }) : null;
@@ -139,6 +139,7 @@ function registerStudio(deps) {
     return { ok: true };
   });
   on('image3d', () => image3d.state());
+  on('image3d-preview', o => image3d.preview(obj(o)));
   on('image3d-run', o => image3d.run(obj(o)));
   on('image3d-stop', () => { image3d.stop(); return image3d.state(); });
   on('image3d-choose', async () => {
@@ -163,6 +164,7 @@ function registerStudio(deps) {
 
   return {
     service: svc, agent, batch, worker, config: () => config, saveConfig, on,
+    busyProfiles: () => agent?.busyProfiles() || [],
     /** Đổi dự án: lưu và đóng mọi asset, giao diện nạp thư viện của dự án mới. */
     closeAll() { image3d.stop(); batch?.close(); agent?.closeAll(); svc.closeAll(); },
     refresh() { send('studio:asset', { type: 'project', payload: svc.list() }); send('studio:asset', { type: 'batch', payload: batch?.get() || null }); },

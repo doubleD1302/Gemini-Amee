@@ -1,4 +1,5 @@
 'use strict';
+require('./helpers/studio-exclusive.cjs');
 // Vẽ thẳng lên bề mặt model (src/studio/texpaint.ts) và nướng ảnh phủ bằng Blender thật.
 const test = require('node:test');
 const assert = require('node:assert/strict');

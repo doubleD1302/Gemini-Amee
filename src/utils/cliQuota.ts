@@ -27,6 +27,19 @@ export function quotaLeft(quota: CliQuota | null | undefined, now: number): numb
 }
 
 /**
+ * Hạn mức của một tài khoản viết gọn trên một dòng: từng cửa sổ (5 giờ, Tuần), hoặc mỗi nhóm model một số khi tài khoản có nhiều nhóm
+ * (Antigravity: Gemini, Claude). Hạn mức riêng của từng model Codex không liệt kê ở đây.
+ */
+export function quotaParts(quota: CliQuota | null | undefined, now: number): { label: string; left: number }[] {
+  if (!quota || !quota.windows.length) return [];
+  const groups = new Map<string, CliQuota['windows']>();
+  for (const w of quota.windows) groups.set(w.group || '', [...(groups.get(w.group || '') || []), w]);
+  const own = groups.get('') || (groups.size === 1 ? quota.windows : null);
+  if (own) return own.map(w => ({ label: w.label, left: Math.round(windowLeft(w, now)) }));
+  return [...groups].map(([g, ws]) => ({ label: g.split(' ')[0], left: Math.round(Math.min(...ws.map(w => windowLeft(w, now)))) }));
+}
+
+/**
  * Một loại CLI trong dashboard Profile: profile đã đăng nhập trước, rồi theo tên (không xếp theo hạn mức, để hàng không nhảy chỗ khi số thay đổi).
  */
 export function groupProfiles<P extends { id: string; name: string; loggedIn: boolean }>(profiles: P[]): { list: P[]; signedIn: number } {

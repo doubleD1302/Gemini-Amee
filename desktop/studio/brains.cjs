@@ -25,12 +25,12 @@ function mcpFor(kind, url, token) {
 }
 
 class CliBrain {
-  constructor({ dir, profiles, mcp, env, spawnImpl, profileId, model = '', effort = '', label = '' }) {
-    Object.assign(this, { dir, profiles, mcp, profileId, model, effort, label });
+  constructor({ dir, profiles, mcp, env, spawnImpl, profileId, model = '', effort = '', label = '', active = new Set(), onCliEnd = () => {} }) {
+    Object.assign(this, { dir, profiles, mcp, profileId, model, effort, label, active });
     this.extras = null;
     this.session = new CliSession({ id: 'studio', profiles, getRoot: () => dir, attachDir: path.join(dir, '.tep'), env, spawnImpl, getExtras: profile => this._extras(profile) });
     this.done = null;
-    this.session.on('finished', ev => { if (ev.status !== 'failover' && ev.status !== 'interrupted' && this.done) this.done(ev); });
+    this.session.on('finished', ev => { onCliEnd(ev); if (ev.status !== 'failover' && ev.status !== 'interrupted' && this.done) this.done(ev); });
   }
   kind() { return this.profiles.get(this.profileId).kind; }
   /** Lượt kế tiếp có phải mở hội thoại mới (cần gửi lại hướng dẫn) không. */
@@ -58,6 +58,7 @@ class CliBrain {
     const said = () => { const list = s.state.items; let i = list.length; while (i && list[i - 1].role !== 'user') i--; return list.slice(i).filter(x => x.role === 'assistant' && x.text).map(x => x.text); };
     const watch = () => { const t = said().pop(); if (t) onText(t); };
     s.on('update', watch);
+    this.active.add(s);
     try {
       const end = new Promise(resolve => { this.done = resolve; });
       s.send(prompt, { profileId: this.profileId, autoFailover: fresh, model: this.model, effort: this.effort, attachments: images.map((b, i) => ({ name: `anh-${i + 1}.png`, base64: b.toString('base64') })) });
@@ -76,6 +77,7 @@ class CliBrain {
       } else return { text: said().pop() || '' };
     } finally {
       this.done = null;
+      this.active.delete(s);
       s.off('update', watch);
       if (token) this.mcp.revoke(token);
       this.grant = null;

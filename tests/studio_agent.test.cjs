@@ -83,6 +83,18 @@ test('CLI làm việc qua MCP: lệnh vào bản nháp, giữ là một bước 
   assert.equal(agent.mcp.grants.size, 0);
 });
 
+test('tài khoản Studio đang dùng được báo lúc chạy, lượt xong thì báo để đọc lại hạn mức', async t => {
+  const { svc, go, agent } = make(t, { script: `await wait(300);await tool('finish',{note:'ok'});` });
+  const ends = [], { id } = svc.create({});
+  agent.onCliEnd = ev => ends.push(ev);
+  const work = go(id, { text: 'Hỏi thử' });
+  for (let i = 0; i < 100 && !agent.busyProfiles().length; i++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(agent.busyProfiles(), ['codex:main']);
+  await work;
+  assert.deepEqual(agent.busyProfiles(), []);
+  assert.deepEqual(ends.map(e => [e.profileId, e.status, e.usage.output_tokens]), [['codex:main', 'done', 1]]);
+});
+
 test('agent không vượt phạm vi, không sửa bộ phận đã khoá; chỉ hỏi thì không có bản nháp', async t => {
   const { svc, go } = make(t, { script: `
     if(prompt.includes('Câu hỏi')){await tool('finish',{note:'Có hai bộ phận.'});return;}
@@ -143,6 +155,23 @@ test('làm mới: chấm bằng phiên AI riêng, đưa lỗi lại cho người
   for (const j of judges) { assert.ok(!j.args.includes('resume')); assert.ok(!j.args.join(' ').includes('amee_studio'), 'người chấm không có công cụ sửa'); assert.ok(j.args.filter(a => a === '-i').length === 2); }
 });
 
+test('lượt chấm sau bị lỗi không được thay bản đã có điểm thật bằng bản chưa được chấm', async t => {
+  const {svc,agent,go}=make(t,{script:`
+    const k=(prompt.match(/"id":"pham-\\d"/g)||[]).length+1;
+    await tool('apply_ops',{ops:[{op:'add_part',id:'pham-'+k,src:{kind:'box'}}]});
+    await tool('finish',{note:'Xong.'});`});
+  agent._judge=async (_run,_doc,_issues,round)=>{
+    if (round===1) return {score:6,pass:false,issues:[{piece:'',severity:'major',problem:'Cần sửa',fix:''}]};
+    throw new Error('Mất kết quả chấm');
+  };
+  const {id}=svc.create({});
+  const r=await go(id,{text:'Dựng hộp',mode:'build'});
+  assert.equal(last(svc)(id).judgeError,'Mất kết quả chấm');
+  assert.equal(r.score,6);
+  assert.equal(r.pass,false);
+  assert.deepEqual(svc.session(id).draft.doc.parts.map(p=>p.id),['pham-1']);
+});
+
 test('không khá hơn sau hai vòng: dừng, giữ bản tốt nhất và nói rõ điều chưa đạt', async t => {
   const { svc, calls, go } = make(t, { script: `
     const fs=require('fs'),f=require('os').tmpdir()+'/x';
@@ -153,7 +182,8 @@ test('không khá hơn sau hai vòng: dừng, giữ bản tốt nhất và nói 
   const { id } = svc.create({});
   const r = await go(id, { text: 'Làm đi', mode: 'build' });
   assert.equal(r.pass, false);
-  assert.equal(r.score, 6);
+  assert.equal(r.status, 'done', r.error);
+  assert.equal(r.score, 6, JSON.stringify({judgeError:last(svc)(id).judgeError, left:r.left, turns:calls.length}));
   assert.deepEqual(r.left, ['Xấu vòng 1']);
   assert.deepEqual(svc.session(id).draft.doc.parts.map(p => p.id), ['pham-1'], 'giữ bản điểm cao nhất');
   assert.equal(calls.filter(c => c.stdin.startsWith('You are a strict')).length, 3);

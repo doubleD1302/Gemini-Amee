@@ -44,14 +44,14 @@ export default function Studio({ connection }: { connection: BridgeConnection })
   return (
     <BrainContext.Provider value={ctx}>
       <div className="studio">
-        {!catalog ? null : openId ? <Open key={openId} id={openId} catalog={catalog} onBack={() => open(null)} onGone={gone} onError={onError} notify={notify} onCatalog={setCatalog} /> : <Library catalog={catalog} onCatalog={setCatalog} onOpen={open} onError={onError} notify={notify} brain={brain} />}
+        {!catalog ? null : openId ? <Open key={openId} id={openId} catalog={catalog} onOpen={open} onBack={() => open(null)} onGone={gone} onError={onError} notify={notify} onCatalog={setCatalog} /> : <Library catalog={catalog} onCatalog={setCatalog} onOpen={open} onError={onError} notify={notify} brain={brain} />}
         <div className="st-toasts" aria-live="polite">{toasts.map(x => <div key={x.id} className={`st-toast ${x.error ? 'error' : ''}`} role={x.error ? 'alert' : undefined}><span>{t(x.text)}</span>{x.actions?.map(a => <button key={a.label} type="button" onClick={() => { drop(x.id); a.run(); }}>{a.label}</button>)}<button type="button" className="st-icon" aria-label={t('Đóng')} onClick={() => drop(x.id)}><X size={12} /></button></div>)}</div>
       </div>
     </BrainContext.Provider>
   );
 }
 
-interface OpenProps { id: string; catalog: Catalog; onBack: () => void; onGone: (text: string) => void; onError: (text: string) => void; notify: Notify; onCatalog: (c: Catalog) => void }
+interface OpenProps { id: string; onOpen: (id:string) => void; catalog: Catalog; onBack: () => void; onGone: (text: string) => void; onError: (text: string) => void; notify: Notify; onCatalog: (c: Catalog) => void }
 function Open({ id, onGone, ...p }: OpenProps) {
   const { snap, act, call, failed } = useAsset(id, p.onError);
   useEffect(() => { if (failed) onGone(failed); }, [failed, onGone]);

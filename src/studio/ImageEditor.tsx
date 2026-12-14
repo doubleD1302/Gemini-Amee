@@ -4,6 +4,8 @@ import { t } from '../i18n';
 import { Chat } from './Chat';
 import { clampRect, clipTo, clone, compose, ctx2, cut, lasso, make, pickColor, png, StrokePainter, union, type Rect, type Selection } from './canvas';
 import { colorSelection, gradient, lettering, localFonts, Stamp } from './imageTools';
+import { jointHandle, type Joint } from './anim';
+import { Image3D } from './Image3D';
 import { EditorFrame } from './EditorFrame';
 import { Color, Slider } from './Fields';
 import { Frames } from './Frames';
@@ -49,7 +51,7 @@ function useCels(doc: ImageDoc, onError: (s: string) => void) {
   return useCallback((id: string) => map.current.get(id), [tick]);
 }
 
-export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify }: EditorProps) {
+export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify, onOpen }: EditorProps & {onOpen:(id:string)=>void}) {
   const [which, setWhich] = useState<Which>(snap.draft ? 'draft' : 'doc'), drafting = !!snap.draft;
   useEffect(() => { setWhich(drafting ? 'draft' : 'doc'); }, [drafting]);
   const readOnly = which === 'draft' && drafting, doc = (readOnly ? snap.draft!.doc : snap.doc) as ImageDoc, get = useCels(doc, onError);
@@ -67,6 +69,12 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify 
   const [shape, setShape] = useState<{ a: Pt; b: Pt } | null>(null), [path, setPath] = useState<Pt[] | null>(null), [cur, setCur] = useState<Pt | null>(null), [space, setSpace] = useState(false);
   const layer = doc.layers.find(l => l.id === rawLayer) || doc.layers[doc.layers.length - 1], frame = Math.min(rawFrame, doc.frames.length - 1), F = doc.frames[frame];
   const editable = !readOnly && !layer.hidden && !layer.groupHidden && !layer.locked;
+  const [pivot,setPivot] = useState<Joint | null>(null);
+  const holding = useRef<{x:number;y:number;pointer:number;move:ReturnType<typeof jointHandle>['move']} | null>(null);
+  const canDrag = !!layer.joint && editable && !play && !space;
+  useEffect(() => { holding.current=null; setPivot(null); }, [doc,layer.id,F.id,canDrag]);
+  const pin = canDrag && layer.joint ? jointHandle(doc,pivot || layer.joint,F.id) : null;
+  const previewDoc = useMemo(() => pivot ? {...doc,layers:doc.layers.map(l=>l===layer?{...l,joint:pivot}:l)} : doc,[doc,pivot,layer]);
   const host = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), live = useRef<Live | null>(null), ask = useRef<(s: string) => void>(() => {}), drag = useRef<Drag | null>(null);
   // Vùng chọn chỉ thuộc cửa sổ hiện tại. Khi có nét vẽ mới, hoàn tác nét vẽ trước.
   type Step = { at: number; before: Selection | null; after: Selection | null };
@@ -101,12 +109,12 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify 
     const g = c.getContext('2d')!, one = make(doc.w, doc.h), h = ctx2(one);
     if (onion && !play) for (const [i, a] of [[frame - 1, .28], [frame + 1, .16]]) if (doc.frames[i]) { const o = make(doc.w, doc.h); compose(ctx2(o), doc, i, get); h.globalAlpha = a; h.drawImage(o, 0, 0); h.globalAlpha = 1; }
     const l = live.current, now = make(doc.w, doc.h);
-    compose(ctx2(now), doc, frame, get, l && l.frame === F.id ? l : null);
+    compose(ctx2(now), previewDoc, frame, get, l && l.frame === F.id ? l : null);
     h.drawImage(now, 0, 0);
     if (sel?.mask && !sel.path && tool === 'wand') { h.globalAlpha = .32; h.drawImage(sel.mask, 0, 0); h.globalAlpha = 1; }
     g.clearRect(0, 0, c.width, c.height);
     for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) g.drawImage(one, x * doc.w, y * doc.h);
-  }, [doc, frame, F, get, tiled, onion, play, sel, tool]);
+  }, [doc, previewDoc, frame, F, get, tiled, onion, play, sel, tool]);
   useEffect(paint, [paint]);
 
   useEffect(() => {
@@ -297,7 +305,10 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify 
   return (
     <EditorFrame snap={snap} selectionUndo={selectionUndo} selectionRedo={selectionRedo} exports={catalog.exports.image} which={which} setWhich={setWhich} call={call} rename={n => void act([{ op: 'set_meta', name: n }], { label: t('Đổi tên') })} onBack={onBack} onError={onError} notify={notify}
       partName={id => doc.layers.find(l => l.id === id)?.name || id} onIssue={() => {}} askAi={s => ask.current(s)}
-      tools={<div className="st-group st-image-tools">{TOOLS.map(x => <button key={x.id} type="button" className={`st-tool ${tool === x.id ? 'on' : ''}`} title={`${t(x.label)} (${x.key})`} aria-label={t(x.label)} aria-pressed={tool === x.id} onClick={() => setTool(x.id)}>{x.icon}</button>)}</div>}
+      tools={<div className="st-group st-image-tools">{TOOLS.map(x => <button key={x.id} type="button" className={`st-tool ${tool === x.id ? 'on' : ''}`} title={`${t(x.label)} (${x.key})`} aria-label={t(x.label)} aria-pressed={tool === x.id} onClick={() => setTool(x.id)}>{x.icon}</button>)}
+        <Image3D type={doc.type === 'sprite' ? 'character' : 'prop'} style="lowpoly" disabled={!catalog.blender} onOpen={onOpen} onError={onError} notify={notify}
+          source={{asset:snap.id,which,frame:F.id,name:doc.name}} />
+      </div>}
       chat={<Chat snap={snap} call={call} onError={onError} catalog={catalog} selection={[]} region={sel?.rect || null} mask={maskBlob} onClearSelection={() => setSel(null)} bind={bind} shot={shot} />}
       right={<>
         <div className="st-brush">
@@ -338,6 +349,29 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify 
           {sel && !sel.path && ['a', 'b'].map(c => <rect key={c} className={`ants ${c}`} x={sel.rect.x} y={sel.rect.y} width={sel.rect.w} height={sel.rect.h} />)}
           {brush && cur && editable && (doc.pixel ? <rect className="cur" x={Math.floor(cur[0]) - o} y={Math.floor(cur[1]) - o} width={size} height={size} /> : <circle className="cur" cx={cur[0]} cy={cur[1]} r={size / 2} />)}
         </svg>
+        {pin && <button type="button" className="st-joint-handle" title={t('Kéo để dời tâm khớp')} aria-label={t('Kéo để dời tâm khớp')}
+          style={{left:view.x+pin.x*view.z,top:view.y+pin.y*view.z}}
+          onPointerDown={e=>{
+            if(e.button!==0 || holding.current) return;
+            e.stopPropagation(); e.preventDefault(); setCur(null);
+            holding.current={x:e.clientX,y:e.clientY,pointer:e.pointerId,move:pin.move};
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={e=>{
+            e.stopPropagation();
+            const h=holding.current;
+            if(h && h.pointer===e.pointerId) setPivot(h.move((e.clientX-h.x)/view.z,(e.clientY-h.y)/view.z,doc.w,doc.h));
+          }}
+          onPointerUp={e=>{
+            e.stopPropagation();
+            const h=holding.current;
+            if(!h || h.pointer!==e.pointerId) return;
+            holding.current=null; setPivot(null);
+            if(e.clientX===h.x && e.clientY===h.y) return;
+            const joint=h.move((e.clientX-h.x)/view.z,(e.clientY-h.y)/view.z,doc.w,doc.h);
+            if(joint.x!==layer.joint?.x || joint.y!==layer.joint?.y) void act([{op:'set_joint',layer:layer.id,joint}],{label:t('Xương 2D')});
+          }}
+          onLostPointerCapture={()=>{ holding.current=null; setPivot(null); }} />}
         {empty && !readOnly && <div className="st-stage-empty low"><ImageIcon size={20} /><p>{t('Mô tả ảnh cho AI, dán ảnh có sẵn, hoặc cầm cọ vẽ luôn.')}</p></div>}
         <div className="st-view-bar"><div className="st-group right">
           {toggle(mirror, setMirror, t('Vẽ đối xứng trái phải'), <FlipHorizontal2 size={14} />)}

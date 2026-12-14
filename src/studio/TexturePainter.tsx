@@ -14,7 +14,8 @@ const rgb = (c: string): V3 => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16
 /** Vẽ thẳng lên bề mặt một bộ phận. Mỗi nét là một bước hoàn tác; kéo ngoài model vẫn xoay khung nhìn. */
 export function TexturePainter({ id, doc, part, scene, act, pixel, onClose, onError }: TexturePainterProps) {
   const p = doc.parts.find(x => x.id === part), mat = p?.material ? doc.materials[p.material] : null, last = p && [...p.mods].reverse().find(m => !m.off);
-  const ready = !!mat?.texture && last?.type === 'uv' && last.mode === 'smart' && !doc.parts.some(x => x.id !== part && x.material === p!.material);
+  const uniqueUV = last ? last.type === 'uv' && last.mode === 'smart' : p?.src.kind === 'mesh' && p.src.smartUV === true;
+  const ready = !!mat?.texture && uniqueUV && !doc.parts.some(x => x.id !== part && x.material === p!.material);
   const [size, setSize] = useState(pixel ? 128 : 512), [ao, setAo] = useState(true), [busy, setBusy] = useState(false);
   const [color, setColor] = useState(mat && mat.color !== '#ffffff' ? mat.color : '#c8a060'), [brush, setBrush] = useState(12), [opacity, setOpacity] = useState(1), [soft, setSoft] = useState(pixel ? 0 : .4), [tool, setTool] = useState<'brush' | 'pick'>('brush');
   const canvas = useRef<HTMLCanvasElement | null>(null), shown = useRef(''), pending = useRef(0), [tick, setTick] = useState(0);
@@ -96,7 +97,7 @@ export function TexturePainter({ id, doc, part, scene, act, pixel, onClose, onEr
         <div className="st-btns"><button type="button" className={`st-btn ${tool === 'pick' ? 'on' : ''}`} title={t('Lấy màu từ bề mặt (hoặc giữ Alt rồi bấm)')} onClick={() => setTool(tool === 'pick' ? 'brush' : 'pick')}><Pipette size={12} /> {t('Lấy màu')}</button><button type="button" className="st-btn" onClick={fill}><PaintBucket size={12} /> {t('Phủ kín')}</button></div>
         <p className="st-hint">{t('Kéo trên model để vẽ, kéo ngoài model để xoay.')}</p>
       </> : <>
-        <p className="st-hint">{mat?.texture && last?.type === 'uv' && last.mode === 'smart' ? t('Ảnh phủ đang dùng chung với bộ phận khác. Amee sẽ tạo bản riêng để vẽ.') : t('Bộ phận này cần ảnh phủ riêng. Màu đang có được giữ nguyên.')}</p>
+        <p className="st-hint">{mat?.texture && uniqueUV ? t('Ảnh phủ đang dùng chung với bộ phận khác. Amee sẽ tạo bản riêng để vẽ.') : t('Bộ phận này cần ảnh phủ riêng. Màu đang có được giữ nguyên.')}</p>
         <div className="st-row"><span>{t('Cỡ ảnh phủ')}</span><select value={size} onChange={e => setSize(Number(e.target.value))}>{[64, 128, 256, 512, 1024, 2048].map(n => <option key={n} value={n}>{n} × {n}</option>)}</select></div>
         <label className="st-check-row"><input type="checkbox" checked={ao} onChange={e => setAo(e.target.checked)} /> {t('Thêm bóng ở khe và góc')}</label>
         <div className="st-btns"><button type="button" className="st-btn cta" disabled={busy} onClick={() => void prepare()}>{busy && <Loader2 size={12} className="spin" />} {t('Tạo ảnh phủ')}</button></div>

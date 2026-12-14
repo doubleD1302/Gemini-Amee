@@ -1,4 +1,5 @@
 'use strict';
+require('./helpers/studio-exclusive.cjs');
 // Ảnh thành 3D: tách nền, đọc tiến độ, lỗi, dừng (TripoSG giả) và đường thật (Blender thật; TripoSG thật khi đặt GPS_TRIPOSG_DIR).
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -81,6 +82,60 @@ test('lưới dày từ ảnh thành asset gọn, đứng trên sàn, đúng c�
 });
 
 const real = process.env.GPS_TRIPOSG_DIR || '';
+
+test('xem trước khung đang mở, bỏ bóng mềm nhưng giữ chân đế và giữ nguyên bản gốc', () => {
+  const {svc,job}=setup('xem-truoc','');
+  const {id}=svc.create({kind:'image',type:'sprite',w:128,h:128,name:'Đế'});
+  const src=paint(128,128,(x,y)=>{
+    if(x>=48&&x<80&&y>=12&&y<=108) return [158,20,13,255];
+    if(x>=39&&x<89&&y>=109&&y<=116) return [30,30,30,255];
+    const c=Math.min(255,168+Math.round(1.5*Math.abs(x-64)+12*Math.abs(y-114)));
+    return [c,c,c,255];
+  });
+  const original=svc.putImage(src);
+  svc.apply(id,[{op:'set_cel',layer:'lop-1',frame:'f1',blob:original}]);
+  const {blob,preview}=job.preview({asset:id,frame:'f1'});
+  const alpha=(key,x,y)=>svc.image(key).data[4*(128*y+x)+3];
+  assert.equal(alpha(job.preview({blob,clean:false}).preview,37,114),255);
+  assert.equal(alpha(preview,37,114),0);
+  assert.equal(alpha(preview,40,114),255);
+  assert.equal(alpha(original,0,0),255);
+  assert.equal(svc.session(id).doc.frames[0].cels['lop-1'],original);
+});
+
+test('ước lượng góc cho mặt bên, phủ hai màu đúng chỗ và từ chối hình bóng lệch',async()=>{
+  const mesh={v:[0,-1,0, 0,1,0, 0,1,2, 0,-1,2],f:[[0,1,2,3]],uv:[[[0,0],[1,0],[1,1],[0,1]]]};
+  const {colorScan}=require('../desktop/studio/scan-color.cjs');
+  const img=paint(64,64,x=>x<32?[225,0,0,255]:[0,200,0,255]);
+  const r=await colorScan(mesh,img,undefined,64);
+  assert.ok(r.iou>.98 && Math.abs(r.az-90)<12,JSON.stringify([r.iou,r.az]));
+  assert.equal(r.texture.data[4*(32*64+12)],225);
+  assert.equal(r.texture.data[4*(32*64+52)+1],200);
+  const cross=paint(64,64,(x,y)=>[221,10,20,Math.min(Math.abs(x-32),Math.abs(y-32))<6?255:0]);
+  assert.equal((await colorScan(mesh,cross,undefined,64)).texture,null);
+});
+
+test('Blender bỏ riêng dải mỏng, giữ thân, chân, đế rộng, đuôi và UV màu khi mở GLB bằng Godot', {skip:!findBlender(),timeout:120000},async()=>{
+  const {svc}=setup('dao','','real'), {id}=svc.create({kind:'model',name:'Đảo',type:'prop'});
+  const boxes=[[[1,1,1],[0,0,.5]],[[.1,.1,.09],[.3,.2,-.015]],[[.9,.9,.01],[0,0,-.04]],[[.3,.04,.01],[0,.1,.7]],[[.35,.04,.005],[.2,.1,-.01]]];
+  svc.apply(id,boxes.map(([size,t],i)=>({op:'add_part',id:'k'+i,src:{kind:'box',size},t})));
+  const file=path.join(root,'dao.glb');
+  fs.writeFileSync(file,(await svc.build(id,'glb'))[0].data);
+  for(const clean of [false,true]){
+    const image=paint(64,64,x=>x<32?[200,40,50,255]:[35,145,20,255]);
+    const a=await svc.importScan(file,{image,clean,faces:500});
+    const doc=svc.session(a.id).doc, c=await svc.worker.request('check',{doc});
+    assert.equal(c.tris,clean?48:60);
+    assert.ok(a.pose.colored && doc.materials.than.texture);
+    assert.equal(doc.parts[0].src.smartUV,true);
+    assert.equal(svc.image(doc.materials.than.texture).w,1024);
+    const mesh=JSON.parse(svc.store.getBlob(doc.parts[0].src.blob));
+    assert.equal(mesh.uv.length,mesh.f.length);
+    const godot=require('../desktop/studio/godot.cjs').findGodot();
+    if(clean&&godot) await require('./helpers/studio-scan.cjs').readBack(godot,(await svc.build(a.id,'glb'))[0],path.join(root,'godot'),svc.image(doc.materials.than.texture));
+  }
+});
+
 test('TripoSG thật dựng được khối từ ảnh', { skip: !findBlender() || !real || !!missing(real), timeout: 600_000 }, async t => {
   const x = setup('triposg', '', 'real'), seen = [];
   const job = new Image3D({ svc: x.svc, dir: path.join(root, 'tsg'), getHome: () => real, emit: s => s.job && seen.push(s.job.step) });

@@ -466,7 +466,9 @@ app.whenReady().then(async () => {
     onSave: (root, slot, data) => history.save(root, 'cli', slot, root, data), progress: true,
     autoSwitch: () => !settingsStore || settingsStore.get().cliAutoSwitch !== false });
   // Studio: model 3D, ảnh 2D, hoạt hình. Dữ liệu làm việc nằm trong userData; chỉ tệp xuất mới vào dự án.
-  studio = registerStudio({ ipcMain, dialog, shell, nativeImage, getWindow: () => mainWindow, send, dir: path.join(userData, 'asset-studio'), getRoot: () => currentRoot,
+  // Lượt CLI vừa tiêu hạn mức của tài khoản này (khung CLI và Studio dùng chung).
+  const cliTurnEnded = info => { cli.invalidateQuota(info.profileId); cliHistory.addTokens(info.profileId, info.usage); void cliWatch.refresh(info.profileId); };
+  studio = registerStudio({ onCliEnd: cliTurnEnded, ipcMain, dialog, shell, nativeImage, getWindow: () => mainWindow, send, dir: path.join(userData, 'asset-studio'), getRoot: () => currentRoot,
     writeTarget: (root, rel) => workspace.resolveWriteTarget(root, rel, { image: true }).dest, downloads: () => app.getPath('downloads'),
     profiles: cliProfiles, bridge, received, version: APP_VERSION, lang: () => settingsStore.get().replyLanguage,
     delivery: () => { const c = settingsStore.get(); return { mode: c.promptDelivery, threshold: c.fileDeliveryThreshold }; },
@@ -474,6 +476,7 @@ app.whenReady().then(async () => {
   cliHistory = new UsageHistory({ file: path.join(userData, 'cli-usage.json'), parseWindows: parseCodexRateLimits });
   cliWatch = new CliWatcher({
     service: cli,
+    busy: () => (studio ? studio.busyProfiles() : []),
     isVisible: () => (!!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) || (!!remote && remote.streams.size > 0),
     onQuota: (id, entry) => { if (entry) cliHistory.record(id, entry); else cliHistory.breakLine(id); const ev = { id, entry }; send('studio:cli-quota', ev); if (remote) remote.broadcast('cli-quota', ev); },
     onProfiles: list => { send('studio:cli-profiles', list); if (remote) remote.broadcast('cli-profiles', remoteProfiles()); }
@@ -489,9 +492,7 @@ app.whenReady().then(async () => {
       else phoneTimer ??= setTimeout(toPhone, 500);
     });
     s.on('finished', info => {
-      cli.invalidateQuota(info.profileId);
-      cliHistory.addTokens(info.profileId, info.usage);
-      void cliWatch.refresh(info.profileId);
+      cliTurnEnded(info);
       const cliName = CLI_KIND_NAME[info.kind] || 'CLI';
       if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, cliName);
       else if (info.status === 'error') notifier.agentAttention({ kind: 'cli-error', id: `cli:${info.sessionId}:${Date.now()}` }, cliName);
@@ -1068,6 +1069,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('cli:unqueue', (_event, sid, qid) => cli.session(sid).removeQueued(String(qid || '')));
   ipcMain.handle('cli:clear-queue', (_event, sid) => cli.session(sid).clearQueue());
   ipcMain.handle('cli:run-next', (_event, sid) => cli.session(sid).runNextQueued());
+  ipcMain.handle('cli:fresh-next', (_event, sid, on) => cli.session(sid).setFreshNext(on === true));
   ipcMain.handle('cli:cancel', (_event, sid) => cli.session(sid).cancel());
   ipcMain.handle('cli:reset', (_event, sid) => cli.session(sid).reset());
   ipcMain.handle('cli:close', (_event, sid) => cli.closeSession(String(sid || '')));

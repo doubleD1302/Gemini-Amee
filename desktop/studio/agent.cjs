@@ -20,6 +20,8 @@ class StudioAgent {
   constructor(deps) {
     Object.assign(this, { svc: deps.svc, dir: deps.dir, profiles: deps.profiles, lang: deps.lang || (() => 'auto'), env: deps.env, spawnImpl: deps.spawnImpl });
     this.onFinished = deps.onFinished || (() => {});
+    this.onCliEnd = deps.onCliEnd || (() => {});   // một lượt CLI vừa xong: đọc lại hạn mức tài khoản đó
+    this.cliActive = new Set();                    // phiên CLI đang làm việc cho Studio
     this.link = new GeminiLink({ bridge: deps.bridge, received: deps.received, delivery: deps.delivery });
     this.tools = new StudioTools(this.svc, { art: () => (this.link.ready() ? o => this.link.draw(o) : null), jobWait: deps.jobWait });
     this.mcp = new StudioMcp({ list: run => this.tools.list(run), call: (n, a, run) => this.tools.call(n, a, run) }, { version: deps.version });
@@ -28,12 +30,14 @@ class StudioAgent {
     this.brains = new Map();   // asset → { key, brain }: giữ hội thoại để chat tiếp
   }
   running(id) { return this.runs.has(id); }
+  /** Tài khoản CLI Studio đang dùng (bộ theo dõi hạn mức đọc chúng dày hơn). */
+  busyProfiles() { return [...this.cliActive].map(s => s.state.profileId).filter(Boolean); }
 
   /** Chọn AI: { kind:'gemini' } hoặc { kind:'cli', profileId, model, effort }. */
   _make(id, b, sub = '') {
     if (b.kind === 'gemini') return new GeminiBrain({ link: this.link, tools: this.tools });
     const p = this.profiles.get(String(b.profileId || ''));
-    return new CliBrain({ dir: path.join(this.dir, id + sub), profiles: this.profiles, mcp: this.mcp, env: this.env, spawnImpl: this.spawnImpl, profileId: p.id, model: b.model, effort: b.effort, label: p.name ? `${{ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }[p.kind] || p.kind} · ${p.name}` : p.id });
+    return new CliBrain({ dir: path.join(this.dir, id + sub), profiles: this.profiles, mcp: this.mcp, env: this.env, spawnImpl: this.spawnImpl, active: this.cliActive, onCliEnd: ev => this.onCliEnd(ev), profileId: p.id, model: b.model, effort: b.effort, label: p.name ? `${{ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }[p.kind] || p.kind} · ${p.name}` : p.id });
   }
   _brain(id, b) {
     const key = JSON.stringify([b.kind, b.kind === 'gemini' ? '' : b.profileId, b.model || '', b.effort || '']), old = this.brains.get(id);
@@ -189,10 +193,12 @@ class StudioAgent {
       this._say(run, run.reply, { force: true, status: `Đang chấm vòng ${round}` });
       let verdict = null;
       try { verdict = await this._judge(run, doc, check.issues, round); } catch (e) { if (e.stopped) throw e; out.judgeError = e.message; }
-      const score = (verdict ? verdict.score : bad.length ? 4 : 6.5) - Math.min(3, bad.length);
       out.rounds = round;
-      svc.patchChat(id, run.msg, { scores: [...(svc.session(id).chat.find(m => m.id === run.msg)?.scores || []), Number(score.toFixed(1))] });
-      if (!best || score > best.score + .2) { best = { doc, score, verdict, bad }; flat = 0; } else flat++;
+      // Không để một vòng thiếu kết quả chấm thay thế bản đã được chấm.
+      if (!verdict && best?.verdict) break;
+      const score = (verdict ? verdict.score : 0) - Math.min(3, bad.length);
+      if (verdict) svc.patchChat(id, run.msg, { scores: [...(svc.session(id).chat.find(m => m.id === run.msg)?.scores || []), Number(score.toFixed(1))] });
+      if (!best || (verdict && !best.verdict) || score > best.score + .2) { best = { doc, score, verdict, bad }; flat = 0; } else flat++;
       if ((verdict ? verdict.pass : true) && !bad.length) break;
       if (flat >= 2 || round === MAX_ROUNDS) break;
       this._say(run, run.reply, { force: true, status: `Đang sửa theo góp ý vòng ${round}` });

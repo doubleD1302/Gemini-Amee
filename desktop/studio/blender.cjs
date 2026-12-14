@@ -1,7 +1,7 @@
 'use strict';
 /**
- * Giữ một Blender chạy ngầm (worker.py) cho Studio. Yêu cầu chạy tuần tự; Blender chết hoặc quá giờ ⇒ yêu cầu đó lỗi,
- * lần gọi sau tự mở lại (tài liệu nằm ở phía Amee nên không mất gì). Không dùng shell, không chạy mã Python nhận từ ngoài.
+ * Giữ một Blender chạy ngầm (worker.py) cho Studio. Yêu cầu chạy tuần tự; Chỉ thử lại một lần khi tiến trình thoát bất ngờ.
+ * Tài liệu và dữ liệu gốc nằm ở phía Amee. Không dùng shell, không chạy mã Python nhận từ ngoài.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,6 +9,9 @@ const { spawn } = require('node:child_process');
 const { StringDecoder } = require('node:string_decoder');
 const { killTree } = require('../process-end.cjs');
 
+const {stage} = require('./blender-output.cjs');
+class WorkerExit extends Error {}
+const REPLAY = new Set(['sync','bounds','check','rays','render','bake','freeze','import','export']);
 const READY_MS = 60_000;
 const IDLE_MS = 10 * 60_000;
 const MIN_VERSION = 402;
@@ -65,6 +68,7 @@ class BlenderWorker {
     this.child = null;
     this.version = '';
     this._seq = 0;
+    this._stops = 0;
     this._queue = Promise.resolve();
     this._wait = null;
     this._idle = null;
@@ -80,9 +84,9 @@ class BlenderWorker {
     const dec = new StringDecoder('utf8');
     let chunks = [], err = '';
     const settle = (fn, v) => { const w = this._wait; this._wait = null; clearTimeout(w.timer); w[fn](v); };
-    const gone = why => {
+    const gone = error => {
       if (this.child === child) this.child = null;
-      if (this._wait && this._wait.child === child) settle('reject', new Error(`${why}${err.trim() ? ': ' + err.trim().split(/\r?\n/).slice(-3).join(' ') : ''}`));
+      if (this._wait && this._wait.child === child) settle('reject', error);
     };
     const onLine = line => {
       const k = line.indexOf('@@{');
@@ -101,8 +105,12 @@ class BlenderWorker {
     });
     child.stderr.on('data', d => { err = (err + d).slice(-2000); });
     child.stdin.on('error', () => {});
-    child.on('error', e => gone(`Không mở được Blender: ${e.message}`));
-    child.on('exit', code => gone(`Blender đã dừng (mã ${code})`));
+    child.on('error', e => gone(new Error(`Không mở được Blender: ${e.message}`)));
+    child.on('exit', (code, signal) => {
+      if (this.child !== child) return;
+      gone(new WorkerExit('Blender đã dừng.'));
+      this.onLog('Blender exit ' + (signal || code) + ' ' + err.trim().slice(-500));
+    });
     await this._await(0, this.readyMs, 'Blender khởi động quá lâu');
   }
   _await(id, ms, why) {
@@ -117,11 +125,27 @@ class BlenderWorker {
   request(op, data = {}, { timeoutMs = 120_000 } = {}) {
     const run = async () => {
       clearTimeout(this._idle);
-      await this._start();
-      const id = ++this._seq;
-      const wait = this._await(id, timeoutMs, 'Blender xử lý quá lâu');
-      this.child.stdin.write(ascii({ ...data, op, id }) + '\n');
-      try { return await wait; } finally {
+      const stops = this._stops;
+      try {
+        for (let attempt = 0; ; attempt++) {
+          if (stops !== this._stops) throw new Error('Đã dừng Blender.');
+          const files = stage(op, data);
+          try {
+            await this._start();
+            if (stops !== this._stops) throw new Error('Đã dừng Blender.');
+            if (!this.child) throw new WorkerExit('Blender đã dừng.');
+            // Không dùng lại danh sách lưới có thể đã thay đổi trong lúc khởi động lại.
+            if (attempt && op === 'sync') files.data.have = [];
+            const id = ++this._seq, line = ascii({ ...files.data, op, id }) + '\n';
+            const wait = this._await(id, timeoutMs, 'Blender xử lý quá lâu');
+            this.child.stdin.write(line);
+            return files.publish(await wait);
+          } catch (e) {
+            if (!(e instanceof WorkerExit) || stops !== this._stops || !REPLAY.has(op)) throw e;
+            if (attempt) throw new Error('Blender đã dừng bất ngờ hai lần. Hãy đóng bớt ứng dụng nặng rồi thử lại.');
+          } finally { files.cleanup(); }
+        }
+      } finally {
         clearTimeout(this._idle);
         this._idle = setTimeout(() => this.kill(), this.idleMs);
         this._idle.unref?.();
@@ -133,6 +157,7 @@ class BlenderWorker {
   }
   kill(why = 'Đã dừng Blender.') {
     clearTimeout(this._idle);
+    this._stops++;
     const c = this.child, w = this._wait;
     this.child = null;
     this._wait = null;

@@ -26,7 +26,7 @@ const SOURCES = {
   tube: { label: 'Ống theo đường', help: 'sweep a circle along a 3D path; radii gives one radius per point. Use for handles, branches, ropes, horns', fields: { path: { t: 'points3', def: [[0, 0, 0], [0, 0, 1]], min: 2, max: 200, label: 'Đường' }, r: num(0.05, 0.0005, 100, 'Bán kính'), radii: opt({ t: 'nums', min: 0, max: 100, label: 'Bán kính từng điểm' }), sides: int(8, 3, 48, 'Số cạnh'), closed: { t: 'bool', def: false, label: 'Khép kín' } } },
   text: { label: 'Chữ 3D', help: 'extruded text standing in XZ, facing -Y', fields: { text: { t: 'text', def: 'A', max: 60, label: 'Chữ' }, size: num(0.5, 0.01, 100, 'Cỡ'), depth: num(0.05, 0.001, 50, 'Dày') } },
   voxels: { label: 'Khối voxel', help: 'cubes of edge `size` at integer cells [[x,y,z,"#rrggbb"?],...]', fields: { size: num(0.1, 0.005, 10, 'Cạnh'), cells: { t: 'cells', def: [[0, 0, 0]], max: 20000, label: 'Ô' } } },
-  mesh: { label: 'Lưới tự do', help: 'stored mesh (created by freeze, import or mesh_create)', fields: { blob: { t: 'blob', label: 'Dữ liệu' } } }
+  mesh: { label: 'Lưới tự do', help: 'stored mesh (created by freeze, import or mesh_create)', fields: { blob: { t: 'blob', label: 'Dữ liệu' }, smartUV: opt({ t:'bool', label:'Đã trải UV riêng' }) } }
 };
 
 const EXPECT = { t: 'expect', optional: true, label: 'Khớp lưới' };

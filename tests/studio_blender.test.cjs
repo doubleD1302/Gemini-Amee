@@ -1,4 +1,5 @@
 'use strict';
+require('./helpers/studio-exclusive.cjs');
 // Chạy Blender thật (bỏ qua khi máy không có). Đây là phần mà test giả không thay được: hình học, ảnh và GLB thật.
 const test = require('node:test');
 const assert = require('node:assert/strict');

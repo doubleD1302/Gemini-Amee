@@ -18,10 +18,10 @@ const MAX_PARALLEL = 2;
 
 class CliWatcher {
   /**
-   * @param {{service:any, isVisible?:()=>boolean, onQuota?:(id:string, entry:any)=>void, onProfiles?:(list:any[])=>void, now?:()=>number}} opts
+   * @param {{service:any, isVisible?:()=>boolean, onQuota?:(id:string, entry:any)=>void, onProfiles?:(list:any[])=>void, busy?:()=>Iterable<string>, now?:()=>number}} opts
    */
-  constructor({ service, isVisible = () => true, onQuota = () => {}, onProfiles = () => {}, now = Date.now }) {
-    Object.assign(this, { service, isVisible, onQuota, onProfiles, now });
+  constructor({ service, isVisible = () => true, onQuota = () => {}, onProfiles = () => {}, busy = () => [], now = Date.now }) {
+    Object.assign(this, { service, isVisible, onQuota, onProfiles, busy, now });
     this.entries = new Map();    // id → {quota, error, checkedAt}
     this._next = new Map();      // id → thời điểm đọc kế tiếp
     this._fails = new Map();
@@ -45,7 +45,7 @@ class CliWatcher {
   snapshot() { return Object.fromEntries(this.entries); }
 
   _busyIds() {
-    const ids = new Set();
+    const ids = new Set(this.busy());   // Studio chạy phiên CLI riêng, không nằm trong service
     for (const s of this.service.sessions.values()) if (s.isRunning() && s.state.profileId) ids.add(s.state.profileId);
     return ids;
   }

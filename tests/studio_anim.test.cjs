@@ -7,6 +7,16 @@ const path = require('node:path');
 const A = require('../desktop/studio/anim.cjs');
 const R = require('../desktop/studio/rigs.cjs');
 const D = require('../desktop/studio/document.cjs');
+
+test('kéo tâm khớp theo lớp cha xoay, giữ nguyên các mốc và giới hạn trong ảnh',()=>{
+  const joint={x:30,y:20,parent:'cha',keys:[{frame:'f1',angle:50,dx:3,dy:2}]};
+  const doc={frames:[{id:'f1',ms:100}],layers:[{id:'cha',joint:{x:20,y:20,parent:null,keys:[{frame:'f1',angle:90,dx:2,dy:-1}]}},{id:'con',joint}]};
+  const pin=A.jointHandle(doc,joint,'f1');
+  assert.ok(Math.abs(pin.x-20)<1e-6 && Math.abs(pin.y-32)<1e-6);
+  assert.deepEqual(pin.move(5,7,64,64),{...joint,x:37,y:15});
+  assert.deepEqual(pin.move(-200,-100,64,64),{...joint,x:0,y:64});
+  assert.equal(joint.x,30);
+});
 const { build } = require('../scripts/make-studio-anim.cjs');
 
 const near = (a, b, e = 1e-6, m = '') => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < e, `${m} ${a} ≠ ${b}`));

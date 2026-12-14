@@ -32,3 +32,6 @@
 .ctx-popover { position: absolute; right: 0; z-index: 60; background: var(--bg-elev-2, #1d1d1f); border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 .ctx-popover.up { bottom: calc(100% + 6px); }
 .ctx-popover.down { top: calc(100% + 6px); }
+.ctx-seg-cli { background: var(--accent, #c9a46a); }
+.ctx-seg-cli.mid { background: var(--warning, #d9a441); }
+.ctx-seg-cli.high { background: var(--danger, #d5654f); }

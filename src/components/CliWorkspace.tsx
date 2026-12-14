@@ -3,6 +3,7 @@ import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
 import { ArrowUp, ChevronRight, ChevronsDownUp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, RefreshCw, Square, Users, Zap } from 'lucide-react';
 import type { CliItem, CliKind, CliModels, CliProfile, CliSessionState } from '../types';
 import { QuotaBars } from './CliQuota';
+import { CliContext } from './CliContext';
 import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
 import { ProgressiveMarkdown } from './ProgressiveText';
 import { useFollowOutput } from './useFollowOutput';
@@ -472,6 +473,15 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
             title={profile?.kind === 'agy' ? 'Đính kèm ảnh hoặc tệp văn bản (Antigravity đọc từ thư mục tạm ngoài dự án)' : profile?.kind === 'opencode' ? t('Đính kèm ảnh (gửi bằng -f) hoặc tệp văn bản (nhúng vào yêu cầu)') : 'Đính kèm ảnh (gửi bằng -i) hoặc tệp văn bản (nhúng vào yêu cầu)'}
           />
           <span className="cli-grow" />
+          {/* Chọn profile khác thì tin kế tiếp không còn nối hội thoại này nên ẩn số liệu cũ. */}
+          {state?.context && state.kind && state.profileId === profileId && (
+            <CliContext
+              context={state.context}
+              kind={state.kind}
+              freshNext={!!state.freshNext}
+              onFreshNext={state.thread && window.studio.cli.freshNext ? on => void window.studio.cli.freshNext!(sessionId, on).catch(err => onToast(errText(err))) : undefined}
+            />
+          )}
           {window.studio.cli.queue && !running && (
             <button type="button" className="cli-text-btn" disabled={!text.trim() || !profileId || !workspaceOpen || sending} onClick={() => void queueStage()} title="Thêm vào hàng đợi để chạy nối tiếp nhiều chặng">
               <ListPlus size={13} /> Hàng đợi

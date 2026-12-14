@@ -165,6 +165,14 @@ test('watcher: a profile that is running is read every 30s, even while the windo
   t.st.visible = true; await t.step(0);
   assert.ok(t.svc.reads.includes('codex:b'), 'the rest catches up when the window is back');
 });
+test('watcher: an account Studio is using counts as running', async () => {
+  const using = [];
+  const t = watch([prof('codex:a'), prof('codex:b')], { busy: () => using });
+  await t.step(0);
+  using.push('codex:b'); t.st.visible = false; t.svc.reads.length = 0;
+  await t.step(BUSY_MS);
+  assert.deepEqual(t.svc.reads, ['codex:b']);
+});
 test('watcher: a failed read keeps the old numbers and backs off', async () => {
   const t = watch([prof('codex:a')]);
   await t.step(0);
@@ -222,6 +230,19 @@ test('quotaLeft picks one honest number per profile', () => {
   assert.equal(quotaLeft(q([win(97, 'Gemini'), win(1, 'Gemini'), win(100, 'Claude')]), now), 3, 'agy: best of the independent groups');
   assert.equal(quotaLeft(q([win(95), win(0, 'GPT mini')]), now), 5, 'codex: the shared limit decides');
   assert.deepEqual([5, 20, 60].map(quotaLevel), ['low', 'mid', '']);
+});
+
+test('quotaParts shows every window of an account, or one number per independent model group', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'utils', 'cliQuota.ts'), 'utf8');
+  const out = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const m = { exports: {} }; new Function('module', 'exports', 'require', out)(m, m.exports, () => ({}));
+  const win = (label, usedPercent, group, resetsAt = 2000) => ({ label, usedPercent, resetsAt, ...(group ? { group } : {}) });
+  const show = windows => m.exports.quotaParts({ windows, at: 1 }, 1000).map(p => `${p.label} ${p.left}`);
+  assert.deepEqual(show([win('5 giờ', 63), win('Tuần', 38), win('Tuần', 100, 'GPT-Spark')]), ['5 giờ 37', 'Tuần 62']);
+  assert.deepEqual(show([win('5 giờ', 100, '', 500)]), ['5 giờ 100'], 'đã qua giờ hồi');
+  assert.deepEqual(show([win('5 giờ', 20, 'Gemini Models'), win('Tuần', 90, 'Gemini Models'), win('Tuần', 5, 'Claude and GPT models')]), ['Gemini 10', 'Claude 95']);
+  assert.deepEqual(show([win('Tuần', 5, 'OpenCode Go')]), ['Tuần 95']);
+  assert.deepEqual(show([]), []); assert.deepEqual(m.exports.quotaParts(null, 1), []);
 });
 
 test('profile dashboard: signed-in profiles first, then by name', () => {
