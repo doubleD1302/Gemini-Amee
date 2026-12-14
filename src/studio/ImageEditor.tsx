@@ -1,3 +1,8 @@
+import { World } from './lab/World';
+import { VFX } from './lab/VFX';
+import { Game } from './lab/Game';
+import { Director } from './lab/Director';
+import { Rig } from './lab/Rig';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bone, Blend, Type, Stamp as StampIcon, Wand, Brush, Circle, Eraser, FlipHorizontal2, Focus, Grid3x3, Image as ImageIcon, Lasso, LayoutGrid, Minus, Move, PaintBucket, Pipette, Square, SquareDashed } from 'lucide-react';
 import { t } from '../i18n';
@@ -53,7 +58,9 @@ function useCels(doc: ImageDoc, onError: (s: string) => void) {
   return useCallback((id: string) => map.current.get(id), [tick]);
 }
 
-export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify, onOpen }: EditorProps & {onOpen:(id:string)=>void}) {
+export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify, onOpen }: EditorProps) {
+  const [lab,openLab]=useState('');
+  const launch=(name:string)=>{transport.stop();openLab(name);};
   const [which, setWhich] = useState<Which>(snap.draft ? 'draft' : 'doc'), drafting = !!snap.draft;
   useEffect(() => { setWhich(drafting ? 'draft' : 'doc'); }, [drafting]);
   const readOnly = which === 'draft' && drafting, doc = (readOnly ? snap.draft!.doc : snap.doc) as ImageDoc, get = useCels(doc, onError);
@@ -109,7 +116,8 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
     const r = host.current?.getBoundingClientRect();
     if (!r || !r.width) return;
     const k = tiled ? 3 : 1, raw = Math.min((r.width - 80) / (doc.w * k), (r.height - 110) / (doc.h * k)), z = Math.max(.02, raw >= 1 && doc.pixel ? Math.floor(raw) : Math.min(raw, 8));
-    setView({ z, x: (r.width - doc.w * z) / 2, y: (r.height - doc.h * z) / 2 });
+    const center = (v:number,start:number) => doc.pixel && z>=1 ? Math.round(start+v)-start : v;
+    setView({ z, x: center((r.width - doc.w * z) / 2,r.left), y: center((r.height - doc.h * z) / 2,r.top) });
   }, [doc.w, doc.h, doc.pixel, tiled]);
   useEffect(() => { const el = host.current; if (!el) return; const ro = new ResizeObserver(() => fit()); ro.observe(el); return () => ro.disconnect(); }, [fit]);
 
@@ -369,6 +377,12 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
         <Image3D type={doc.type === 'sprite' ? 'character' : 'prop'} style="lowpoly" disabled={!catalog.blender} onOpen={onOpen} onError={onError} notify={notify}
           source={{asset:snap.id,which,frame:F.id,name:doc.name}} />
       </div>}
+      workbench={<>
+        <World onOpen={onOpen} blender={catalog.blender} initial={doc.world}/><VFX onOpen={onOpen}/>
+        <button className="st-tool" disabled={readOnly} onClick={()=>launch('rig')}><Bone size={14}/> Rig & Mesh</button>
+        <button className="st-tool" disabled={readOnly||drafting} onClick={()=>launch('Director')}>AI Director</button>
+        <button className="st-tool" disabled={readOnly} onClick={()=>launch('Game')}>Game Preview</button>
+      </>}
       chat={<Chat snap={snap} call={call} onError={onError} catalog={catalog} selection={[]} region={sel?.rect || null} mask={maskBlob} onClearSelection={() => setSel(null)} bind={bind} shot={shot} />}
       right={<>
         <div className="st-brush">
@@ -394,6 +408,9 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
       </>}
       bottom={<Frames doc={doc} get={get} transport={transport} act={act} readOnly={readOnly} layer={layer} setLayer={setLayer}
         selection={sel?.rect} showBox={showBox} setShowBox={setShowBox} drawBox={() => { setTool('rect'); setSel(null); }} />}>
+      {lab==='Director'&&<Director doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')} />}
+      {lab==='Game'&&<Game doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')} />}
+      {lab==='rig'&&<Rig doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')}/>}
       <div className={`st-stage st-canvas tool-${space ? 'pan' : tool}`} ref={host} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setCur(null)}
         onPointerCancel={() => { drag.current = null; live.current = null; setPivot(null); setShape(null); setPath(null); paint(); }}
         onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/')); if (f && !readOnly) { e.preventDefault(); void addImage(f); } }}>
@@ -460,7 +477,13 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
 
 const norm = (a: Pt, b: Pt): Rect => ({ x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(a[0] - b[0]), h: Math.abs(a[1] - b[1]) });
 const square = (a: Pt, b: Pt): Pt => { const d = Math.max(Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); return [a[0] + Math.sign(b[0] - a[0] || 1) * d, a[1] + Math.sign(b[1] - a[1] || 1) * d]; };
-function rectSel(a: Pt, b: Pt, doc: ImageDoc): Selection | null { const r = clampRect(norm(a, b), doc.w, doc.h); return r && (Math.abs(a[0] - b[0]) > .3 || Math.abs(a[1] - b[1]) > .3) ? { rect: r, mask: null, path: null } : null; }
+function rectSel(a: Pt, b: Pt, doc: ImageDoc): Selection | null {
+  if (Math.abs(a[0]-b[0])<=.3 && Math.abs(a[1]-b[1])<=.3) return null;
+  // Pixel-art selections snap to the nearest grid boundary even at fractional display scales.
+  const snap=(p:Pt):Pt=>doc.pixel?[Math.round(p[0]),Math.round(p[1])]:p;
+  const r = clampRect(norm(snap(a),snap(b)),doc.w,doc.h) || clampRect(norm(a,b),doc.w,doc.h);
+  return r ? { rect:r,mask:null,path:null } : null;
+}
 function moved(base: HTMLCanvasElement, sel: Selection | null, dx: number, dy: number) { const out = sel ? cut(base, sel) : make(base.width, base.height); ctx2(out).drawImage(sel ? clipTo(base, sel) : base, dx, dy); return out; }
 function shifted(sel: Selection, dx: number, dy: number, doc: ImageDoc): Selection | null {
   const r = clampRect({ ...sel.rect, x: sel.rect.x + dx, y: sel.rect.y + dy }, doc.w, doc.h);

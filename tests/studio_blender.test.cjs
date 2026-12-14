@@ -157,3 +157,23 @@ test('Blender bị dừng giữa chừng ⇒ lỗi rõ, lần sau tự mở lạ
   await assert.rejects(p, /dừng/i);
   assert.equal((await w.request('sync', { doc })).parts[0].stats.faces, 6);
 });
+
+test('Sculpt, Cloth và UV Transform thay đổi dữ liệu thật trong Blender', { skip: !has, timeout: 120_000 }, async () => {
+  const part = (id, mods) => ({ op: 'add_part', id, src: { kind: 'box' }, mods });
+  const uv = { type: 'uv', mode: 'box' };
+  const doc = build([
+    part('base', [uv]),
+    part('brush', [{ type: 'sculpt', path: [[.5,.5,.5]], radius: .2, strength: .1 }]),
+    part('cloth', [{ type: 'cloth', pin: .1, wind: 8, steps: 20 }]),
+    part('shift', [uv, { type: 'uv_transform', u: .2 }]),
+  ]);
+  const parts = (await w.request('sync', { doc })).parts;
+  const floats = (id, key) => new Float32Array(Uint8Array.from(Buffer.from(parts.find(p => p.id === id).mesh[key], 'base64')).buffer);
+  const pos = floats('base', 'pos'), brush = floats('brush', 'pos'), cloth = floats('cloth', 'pos');
+  assert.ok(brush.some(v => v > .51));
+  assert.ok(cloth.some((v, i) => Math.abs(v - pos[i]) > .001));
+  for (let i = 0; i < pos.length; i += 3) if (pos[i+2] > 0) assert.deepEqual(cloth.slice(i,i+3), pos.slice(i,i+3));
+  const a = floats('base', 'uv'), b = floats('shift', 'uv');
+  assert.ok(a.length > 0);
+  assert.ok(a.every((v,i) => Math.abs(b[i]-v-(i%2 ? 0 : .2)) < .0001));
+});

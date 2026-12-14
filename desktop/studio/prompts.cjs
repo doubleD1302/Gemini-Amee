@@ -66,7 +66,7 @@ ${refText(doc.kind, 'ops', !!doc.rig || !!T.rules?.rig)}`;
 function compact(doc, { max = 18_000, part = '' } = {}) {
   const trim = (k, v) => (Array.isArray(v) && v.length > 60 && typeof v[0] !== 'object' ? `[${v.length} items]` : k === 'cells' && Array.isArray(v) && v.length > 80 ? `[${v.length} voxels]` : Array.isArray(v) && v.length > 120 ? `[${v.length} items]` : v);
   if (doc.kind === 'image') {
-    const o = { name: doc.name, w: doc.w, h: doc.h, pixel: doc.pixel, tile: doc.tile, palette: doc.palette.slice(0, 64), grid: doc.grid, auto: doc.auto || undefined, nine: doc.nine, layers: doc.layers, frames: doc.frames.map(f => ({ id: f.id, ms: f.ms, event:f.event, hitbox:f.hitbox, layers: Object.keys(f.cels) })), tags: doc.tags, notes: doc.notes };
+    const o = { name: doc.name, w: doc.w, h: doc.h, pixel: doc.pixel, tile: doc.tile, palette: doc.palette.slice(0, 64), grid: doc.grid, auto: doc.auto || undefined, nine: doc.nine, layers: doc.layers, frames: doc.frames.map(f => ({ id: f.id, ms: f.ms, event:f.event, hitbox:f.hitbox, layers: Object.keys(f.cels) })), tags: doc.tags, game:doc.game, world:doc.world, notes: doc.notes };
     return clip(JSON.stringify(o), max);
   }
   if (part) { const p = doc.parts.find(x => x.id === part); return p ? clip(JSON.stringify(p, trim), max) : ''; }
@@ -98,6 +98,7 @@ const BUILD_IMAGE = `Make this image from scratch:
 1. Decide composition, light direction and palette. Give it a fitting short name with set_meta.
 2. ${'Choose the method'}: pixel art up to 64x64 and geometric UI: draw it yourself with pixels/draw ops, silhouette first, then shading, then outline. Rich painted images: use image_generate, then paste the result, remove the background if the type needs it, and bring it to the exact size and palette.
 3. Separate layers for things the user may want to move or recolour.
+For a layered character, name limbs with side and role. Call auto_rig on an occupied frame, inspect joints, then use motion_2d or key_pose and ik_2d. Use asset_read with frame to inspect world pivots, render_view with clip for each new action. Check the rendered contact sheet for silhouette, limb continuity, foot sliding, and palette drift. Fix defects before finishing. For game sprites, assign set_game states to existing clips. Avoid changing unrelated actions.
 For animated sprites, make real frames with distinct poses and explicit durations. Name actions using set_tags (zero-based inclusive ranges), keep the baseline consistent and avoid repeating the start pose at the end of a loop. For cutouts, copy the cels before adding joint keys. Key both ends of each action to isolate it. Preserve existing frame events and collision boxes unless changing them is requested.
 4. Look at it with render_view, call check_asset, and fix what is wrong.`;
 

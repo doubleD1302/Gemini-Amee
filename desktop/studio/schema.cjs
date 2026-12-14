@@ -33,6 +33,15 @@ const EXPECT = { t: 'expect', optional: true, label: 'Khớp lưới' };
 const faces = { t: 'ids', min: 1, max: 20000, label: 'Mặt' };
 /** Thao tác, chạy lần lượt từ trên xuống. `edit: true` = sửa theo chỉ số điểm/mặt, phụ thuộc lưới của các bước trước. */
 const MODS = {
+  sculpt: { label:'Sculpt', help:'Displace along normals with a smooth radial brush in local space', fields:{
+    path:{t:'points3',def:[[0,0,0]],min:1,max:128,label:'Đường'},radius:num(.25,.0001,100,'Bán kính'),strength:num(.04,-50,50,'Mạnh')
+  }},
+  uv_transform: { label:'UV Transform', help:'Scale and rotate UVs around center, then translate', fields:{
+    u:num(0,-100,100,'U'),v:num(0,-100,100,'V'),scale:num(1,.001,100,'Tỉ lệ'),angle:num(0,-3600,3600,'Góc')
+  }},
+  cloth: {label:'Cloth',help:'Verlet cloth with edge constraints, top pinned in local Z, bake a simulation frame',fields:{
+    steps:int(24,1,120,'Steps'),wind:num(3,-20,20,'Wind'),pin:num(.1,0,1,'Pin'),gravity:num(9.81,0,20,'Gravity')
+  }},
   hollow: { label: 'Đục rỗng', help: 'remove the faces on side `open` and give the shell inner walls. open "none" keeps it closed', fields: { thickness: num(0.05, 0.0005, 50, 'Độ dày vách'), open: en('+z', [...DIRS, 'none'], 'Mặt mở') } },
   bevel: { label: 'Bo cạnh', help: 'bevel edges sharper than `angle` degrees', fields: { width: num(0.02, 0.0001, 20, 'Rộng'), segments: int(2, 1, 12, 'Số đoạn'), angle: num(30, 0, 180, 'Góc tối thiểu') } },
   subdiv: { label: 'Chia mịn', help: 'Catmull-Clark smoothing; simple=true only splits faces', fields: { levels: int(1, 1, 4, 'Cấp'), simple: { t: 'bool', def: false, label: 'Chỉ chia' } } },

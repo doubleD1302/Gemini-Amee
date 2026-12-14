@@ -1,3 +1,5 @@
+import { Recipes } from './lab/Recipes';
+import { useLayout } from './lab/UI';
 import { diagnostic } from './diagnostic';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleCheck, Download, Gamepad2, History, Loader2, MessageSquare, PanelRight, Redo2, ShieldCheck, Sparkles, Square, TriangleAlert, Undo2, X } from 'lucide-react';
@@ -6,11 +8,12 @@ import { api, errText, type CheckResult, type EngineResult, type Issue, type Sna
 
 export type Notify = (text: string, actions?: { label: string; run: () => void }[]) => void;
 interface Props {
+  workbench?: React.ReactNode;
   selectionUndo?: () => void; selectionRedo?: () => void;
   snap: Snapshot; exports: string[]; which: Which; setWhich: (w: Which) => void; tools?: React.ReactNode; chat: React.ReactNode; right: React.ReactNode; bottom?: React.ReactNode; children: React.ReactNode;
   call: (f: (id: string) => Promise<Snapshot>) => Promise<Snapshot | null>; rename: (name: string) => void; onBack: () => void; onError: (text: string) => void; notify: Notify; onIssue: (i: Issue) => void; askAi: (text: string) => void; partName: (id: string) => string;
 }
-const FORMAT: Record<string, string> = { godot_lod: 'Godot (LOD)', unity_lod: 'Unity (LOD)', unreal_lod: 'Unreal (LOD)', godot: 'Godot (GLB)', unity: 'Unity (FBX)', unreal: 'Unreal (FBX)', glb: 'GLB (Web / three.js)', fbx: 'FBX', obj: 'OBJ', blend: 'Blender (.blend)', png: 'Ảnh PNG', sheet: 'Sprite sheet + JSON', frames: 'Từng khung PNG', ameeasset: 'Gói Amee (.ameeasset)' };
+const FORMAT: Record<string, string> = { godot2d:'Godot · SpriteFrames',rig2d:'Godot · Rig + JSON',unity2d:'Unity · Sprite + Editor (.cs.txt)',unreal2d:'Unreal · Paper2D', godot_lod: 'Godot (LOD)', unity_lod: 'Unity (LOD)', unreal_lod: 'Unreal (LOD)', godot: 'Godot (GLB)', unity: 'Unity (FBX)', unreal: 'Unreal (FBX)', glb: 'GLB (Web / three.js)', fbx: 'FBX', obj: 'OBJ', blend: 'Blender (.blend)', png: 'Ảnh PNG', sheet: 'Sprite sheet + JSON', frames: 'Từng khung PNG', ameeasset: 'Gói Amee (.ameeasset)' };
 const readBool = (k: string, d: boolean) => { try { const v = localStorage.getItem(k); return v === null ? d : v === '1'; } catch { return d; } };
 const saveBool = (k: string, v: boolean) => { try { localStorage.setItem(k, v ? '1' : '0'); } catch { /* chỉ nhớ trong lần mở này */ } };
 
@@ -46,6 +49,7 @@ export function BlobImg({ id, alt = '', className }: { id: string; alt?: string;
 
 export function EditorFrame(p: Props) {
   const { snap, call } = p, d = snap.draft, doc = snap.doc;
+  const {layout,grip,bar}=useLayout(doc.kind);
   const [chatOn, setChatOn] = useState(() => readBool('gps.studio.chat', true)), [rightOn, setRightOn] = useState(() => readBool('gps.studio.right', true));
   const [check, setCheck] = useState<CheckResult | 'busy' | null>(null), [exporting, setExporting] = useState(false), [engine, setEngine] = useState<EngineResult | 'busy' | null>(null);
   useEffect(() => { setCheck(null); }, [snap.doc, p.which]);
@@ -92,9 +96,10 @@ export function EditorFrame(p: Props) {
         <button type="button" className={`st-tool ${chatOn ? 'on' : ''}`} title={t('Khung chat AI')} aria-label={t('Khung chat AI')} onClick={() => { setChatOn(!chatOn); saveBool('gps.studio.chat', !chatOn); }}><MessageSquare size={15} /></button>
         <button type="button" className={`st-tool ${rightOn ? 'on' : ''}`} title={t('Bảng thuộc tính')} aria-label={t('Bảng thuộc tính')} onClick={() => { setRightOn(!rightOn); saveBool('gps.studio.right', !rightOn); }}><PanelRight size={15} /></button>
       </header>
-      <div className="st-body">
-        {chatOn && <aside className="st-left">{p.chat}</aside>}
-        <main className="st-center">
+      <div className="lab-bar"><strong>STUDIO {doc.kind==='image'?'2D':'3D'}</strong>{p.workbench}<Recipes doc={doc} disabled={!!p.snap.draft}/><i className="st-gap"/>{bar}</div>
+      <div className={'st-body '+(layout.swap?'reversed':'')}>
+        {chatOn && <><aside className="st-left" style={{width:layout.chat}}>{p.chat}</aside>{grip('chat')}</>}
+        <main className="st-center" style={layout.timeline?{'--timeline-height':layout.timeline+'px'} as React.CSSProperties:undefined}>
           {d && <div className={`st-draft ${d.state}`}>
             {d.state === 'running' ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
             <span className="txt">{d.state === 'running' ? (d.steps.length ? d.steps[d.steps.length - 1].text : t('AI đang làm…')) : d.note || t('AI đã sửa xong')}</span>
@@ -104,9 +109,9 @@ export function EditorFrame(p: Props) {
               : <><button type="button" className="st-btn" onClick={() => void call(id => api().discard(id)).then(() => p.setWhich('doc'))}>{t('Bỏ')}</button><button type="button" className="st-btn cta" onClick={() => void keep()}><Check size={13} /> {t('Giữ')}</button></>}
           </div>}
           {p.children}
-          {p.bottom}
+          {p.bottom && grip('timeline')}{p.bottom}
         </main>
-        {rightOn && <aside className="st-right">{p.right}</aside>}
+        {rightOn && <>{grip('inspector')}<aside className="st-right" style={{width:layout.inspector}}>{p.right}</aside></>}
       </div>
     </div>
   );

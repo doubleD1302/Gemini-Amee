@@ -8,7 +8,8 @@ const crypto = require('node:crypto');
 const S = require('./schema.cjs');
 const I = require('./images.cjs');
 const R = require('./raster.cjs');
-const { cutPose } = require('./anim.cjs');
+const Motion = require('./motion.cjs');
+const { cutKey, cutPose } = require('./anim.cjs');
 const { OpError, slug, freeId, EASES } = require('./document.cjs');
 
 const MAX_SIDE = 4096;
@@ -83,6 +84,13 @@ function shape(s, i) {
 
 /** Lệnh sửa điểm ảnh: (doc, op, ảnh) → ảnh mới. Tên lệnh = op.op. */
 const PIXEL = {
+  mesh_2d(d,op,img) {
+    const side=int(op.side??5,2,9,'side');
+    if(!Array.isArray(op.points)||op.points.length!==side*side)fail('Mốc xương không hợp lệ.');
+    const points=op.points.map(p=>({x:num(p?.[0],0,d.w,'x'),y:num(p?.[1],0,d.h,'y')}));
+    img.data=Motion.warp(img.data,d.w,d.h,points,side);
+    return img;
+  },
   draw(d, op, img) {
     if (!Array.isArray(op.shapes) || !op.shapes.length || op.shapes.length > 600) fail('shapes cần từ 1 đến 600 hình.');
     op.shapes.map(shape).forEach(s => wrap(() => R.drawShape(img, s, { aa: op.aa ?? !d.pixel })));
@@ -159,6 +167,82 @@ function gameData(d, f, data) {
   }
 }
 const OPS = {
+  cut_part(d,op,io,ctx) {
+    if(ctx.scope?.region||ctx.scope?.mask)fail('Không đổi xương khi chỉ giao một vùng.');
+    const l=layerOf(d,op.layer),f=frameOf(d,op.frame??0);
+    const cut=I.create(d.w,d.h),src=copy(cel(d,io,f,l)),mask=I.create(d.w,d.h);
+    R.drawShape(mask,shape({shape:'polygon',points:op.points,fill:'#ffffff'},0),{aa:false});
+    for(let i=0;i<mask.data.length;i+=4)if(mask.data[i+3]){
+      cut.data.set(src.data.subarray(i,i+4),i);
+      src.data.fill(0,i,i+4);
+    }
+    const b=I.opaqueBox(cut,0);
+    if(!b)fail('Ảnh đang trống.');
+    OPS.add_layer(d,{id:op.id,name:op.name,at:d.layers.indexOf(l)+1,copy:l.id});
+    const part=d.layers[d.layers.indexOf(l)+1];
+    for(const frame of d.frames)delete frame.cels[part.id];
+    f.cels[l.id]=io.put(src);
+    f.cels[part.id]=io.put(cut);
+    if(!op.defer||l.joint)OPS.set_joint(d,{layer:part.id,joint:{x:op.x??b.x+b.w/2,y:op.y??b.y+b.h*.15,parent:l.joint?l.id:null,keys:[]}},io,ctx);
+  },
+  auto_rig(d,op,io,ctx) {
+    const f=frameOf(d,op.frame??0),bounds=new Map();
+    for(const l of d.layers)if(f.cels[l.id]){
+      const box=I.opaqueBox(io.get(f.cels[l.id]),12);
+      if(box)bounds.set(l.id,box);
+    }
+    for(const cmd of Motion.autoRig(d,bounds))OPS.set_joint(d,cmd,io,ctx);
+  },
+  key_pose(d,op,io,ctx) {
+    const f=frameOf(d,op.frame),l=layerOf(d,op.layer);
+    if(!l.joint)fail('Lớp cha chưa có xương.');
+    const k=cutKey(d,l.joint,f.id);
+    for(const key of ['angle','dx','dy','ease'])if(op[key]!==undefined)k[key]=op[key];
+    OPS.set_joint(d,Motion.keyed(l,[k]),io,ctx);
+  },
+  ik_2d(d,op,io,ctx) {
+    const f=frameOf(d,op.frame??0),l=layerOf(d,op.layer);
+    if(!l.joint?.parent)fail('Lớp cha chưa có xương.');
+    const point=p=>({x:num(p?.x,-8192,8192,'x'),y:num(p?.y,-8192,8192,'y')});
+    const from=op.from===undefined?d.frames.indexOf(f):int(op.from,0,d.frames.length-1,'from');
+    const to=int(op.to??from,from,d.frames.length-1,'to');
+    const ops=Motion.pinChain(d,l,point(op.tip),point(op.target),op.flip?-1:1,from,to);
+    if(!ops.length)fail('Mốc xương không hợp lệ.');
+    for(const cmd of ops)OPS.set_joint(d,cmd,io,ctx);
+  },
+  spring_2d(d,op,io,ctx) {
+    const l=layerOf(d,op.layer);
+    if(!l.joint)fail('Mốc xương không hợp lệ.');
+    const from=int(op.from??0,0,d.frames.length-1,'from'),to=int(op.to??d.frames.length-1,from+1,d.frames.length-1,'to');
+    const cmd=Motion.spring(d,l,{from,to,loop:op.loop!==false},num(op.hz??2,.5,8,'hz'),num(op.damping??.55,.05,1,'damping'),num(op.wind??18,0,90,'wind'));
+    OPS.set_joint(d,cmd,io,ctx);
+  },
+  motion_2d(d,op,io,ctx) {
+    const source=frameOf(d,op.frame??0);
+    if(!Motion.moves.includes(op.motion)||!Object.keys(source.cels).length)fail('Mốc xương không hợp lệ.');
+    const count=int(op.count??8,4,32,'count'),fps=int(op.fps??12,2,60,'fps');
+    const commands=Motion.motionOps(d,d.frames.indexOf(source),op.motion,count,fps,num(op.strength??1,.1,1.5,'strength'));
+    for(const cmd of commands)OPS[cmd.op](d,cmd,io,ctx);
+  },
+  set_world(d,op) {
+    if(!Array.isArray(op.cells)||op.cells.length!==32*18)fail('World · 32 × 18');
+    d.world={cells:op.cells.map(x=>int(x,0,4,'tile')),seed:int(op.seed,1,999,'seed'),hour:int(op.hour,0,23,'hour'),biome:int(op.biome,0,2,'biome')};
+  },
+  set_game(d,op) {
+    const game=d.game || {states:{},skins:[]};
+    if (op.states !== undefined) {
+      game.states={};
+      for(const key of ['idle','walk','run','jump','fall','land']) {
+        const value=op.states?.[key];
+        if(value && d.tags.some(t=>t.name===value)) game.states[key]=value;
+      }
+    }
+    if (op.skins !== undefined) {
+      if(!Array.isArray(op.skins)||op.skins.length>24) fail('tags không hợp lệ.');
+      game.skins=op.skins.map(s=>({name:name(s.name),layers:d.layers.filter(l=>Array.isArray(s.layers)&&s.layers.includes(l.id)).map(l=>l.id)}));
+    }
+    d.game=game;
+  },
   set_joint(d, op, io, ctx) {
     const layer = layerOf(d,op.layer);
     if (ctx.scope?.region || ctx.scope?.mask) fail('Không đổi xương khi chỉ giao một vùng.');
@@ -369,6 +453,7 @@ function applyImageOps(doc, ops, { actor = 'user', scope = null, io } = {}) {
       OPS[op.op](next, op, io, { scope: actor === 'user' ? null : scope });
     } catch (e) { throw new OpError(`Lệnh ${i + 1}${op && op.op ? ` (${op.op})` : ''}: ${e.message}`); }
   });
+  if(next.game) OPS.set_game(next,{...next.game});
   guard(doc, next, actor, scope);
   return { doc: next, changed: next.layers.filter(l => next.frames.some(f => doc.frames.find(g => g.id === f.id)?.cels[l.id] !== f.cels[l.id])).map(l => l.id), created: next.layers.filter(l => !doc.layers.some(x => x.id === l.id)).map(l => l.id) };
 }
@@ -436,7 +521,7 @@ function mergeImageDraft(base, current, draft) {
       else o[key] = clone(f[key]);
     }
   }
-  for (const k of ['name', 'type', 'style', 'notes', 'brief', 'pixel', 'palette', 'grid', 'auto', 'nine', 'tile']) if (!eq(base[k], current[k])) out[k] = clone(current[k]);
+  for (const k of ['name', 'type', 'style', 'notes', 'brief', 'pixel', 'palette', 'grid', 'auto', 'nine', 'tile', 'game', 'world']) if (!eq(base[k], current[k])) out[k] = clone(current[k]);
   for (const l of out.layers) if (l.joint) {
     if (!out.layers.some(p=>p.id===l.joint.parent && p.joint)) l.joint.parent = null;
     l.joint.keys = l.joint.keys.filter(k=>out.frames.some(f=>f.id===k.frame));
@@ -446,6 +531,7 @@ function mergeImageDraft(base, current, draft) {
   }
   if (!eq(base.tags,current.tags)) out.tags = clone(current.tags);
   out.tags = out.tags.filter(t => t.to < out.frames.length);
+  if(out.game) OPS.set_game(out,{...out.game});
   return { doc: out, conflicts };
 }
 
@@ -472,6 +558,8 @@ function sanitizeImage(raw) {
   }
   OPS.set_meta(d, Object.fromEntries(['type', 'style', 'notes', 'brief', 'tile', 'palette', 'grid', 'auto', 'nine'].filter(k => raw[k] !== undefined).map(k => [k, raw[k]])));
   OPS.set_tags(d, { tags: raw.tags || [] });
+  if (raw.world) OPS.set_world(d,raw.world);
+  if (raw.game) OPS.set_game(d,raw.game);
   return d;
 }
 const blobsOfImage = d => new Set([...(d.frames || []).flatMap(f => Object.values(f.cels)), ...(d.layers || []).map(l => l.mask).filter(Boolean)]);
@@ -481,6 +569,11 @@ const IMAGE_REFERENCE = `Coordinates are pixels, origin top-left. layer/frame de
 - set_meta {name?, type?, style?, pixel?, tile?, palette?:["#rrggbb"], grid?:{w,h}, nine?:{l,t,r,b}}
 - add_layer {id?, name, at?, copy?, opacity?, blend?} · set_layer {layer, name?, opacity?, blend?:normal|multiply|screen|add, hidden?} · remove_layer {layer} · move_layer {layer, at} · merge_layer {layer} (into the one below)
 - add_frame {id?, copy?, at?, ms?} · set_frame {frame, ms?, event?, hitbox?:{x,y,w,h}} (event and collision box are local to this frame, null clears) · remove_frame {frame} · move_frame {frame, at} · set_tags {tags:[{name, from, to, loop}]} (frame indexes)
+- cut_part {layer,frame?,id,name,points:[[x,y],...],x?,y?,defer?} separate one polygon into a child layer. For an unrigged character split limbs first with defer:true and then auto_rig. mesh_2d {layer,frame,side,points:[[x,y],...]} deform cel with side × side destination points in row order (2..9).
+- auto_rig {frame?} infer missing joints from visible cels. Use Body, Head, Eye L/R, Upper Arm L/R, Forearm L/R, Hand L/R, Thigh L/R, Shin L/R, Foot L/R layer names. Set custom pivots if needed.
+- key_pose {layer,frame,angle?,dx?,dy?,ease?} updates one key, preserves other keys. ik_2d {layer,frame,tip:{x,y},target:{x,y},flip?} use a child bone, rest tip in canvas pixels, world target. Provide from and to indexes to pin the tip over multiple frames.
+- spring_2d {layer,from?,to?,loop?,hz?,damping?,wind?} bake joint motion in a frame range. motion_2d {frame?,motion:"Idle"|"Walk"|"Run"|"Jump"|"Land"|"Climb"|"Wave"|"Float"|"Blink"|"Dash",count?:4..32,fps?:2..60,strength?:0.1..1.5} appends an editable action copied from the given frame.
+- set_game {states?:{idle,walk,run,jump,fall,land},skins?:[{name,layers}]} use existing tag names and layer ids.
 - set_joint {layer, joint:{x,y,parent,keys:[{frame,angle,dx,dy,ease?}]}} (parent is a layer id or null, angle in degrees, ease to next key: linear/smooth/in/out/step/bounce/elastic)
 - draw {layer?, frame?, shapes:[{shape:"rect",x,y,w,h,r?}|{shape:"ellipse",x,y,rx,ry?}|{shape:"polygon",points}|{shape:"line",points}|{shape:"path",d:"M0 0 C…Z"}, each with fill?, stroke?, width?, opacity?, erase?]} — fill/stroke: "#rrggbb", "#rrggbbaa" or {type:"linear"|"radial",from:[x,y],to:[x,y],stops:[[0,"#.."],[1,"#.."]]}
 - pixels {x?, y?, rows:["..aab"], key:{"a":"#rrggbb","x":null}} — one character per pixel, "." keeps the pixel, null erases. Best for pixel art
@@ -491,4 +584,4 @@ const IMAGE_REFERENCE = `Coordinates are pixels, origin top-left. layer/frame de
 - autotile {a:[col,row], b:[col,row], at?:[col,row], rough?:0..0.9, rim?:"#rrggbb", rim_width?} — from two seamless ground tiles makes the 16 transition tiles (corner based, 4x4 cells) that always match at the edges; a is the upper ground. Needs grid; the canvas grows if needed. Prefer it over drawing edges and corners by hand
 - resize {w, h, mode:"canvas"|"scale", anchor?:"center"}`;
 
-module.exports = { createImage, applyImageOps, mergeImageDraft, sanitizeImage, blobsOfImage, flatten, sheet, autoSet, IMAGE_OPS: OPS, IMAGE_REFERENCE, MAX_SIDE };
+module.exports = { masked, createImage, applyImageOps, mergeImageDraft, sanitizeImage, blobsOfImage, flatten, sheet, autoSet, IMAGE_OPS: OPS, IMAGE_REFERENCE, MAX_SIDE };

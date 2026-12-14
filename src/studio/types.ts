@@ -15,12 +15,16 @@ export interface Clip { id: string; name: string; fps: number; length: number; l
 export interface Bone { id: string; parent: string | null; head: Vec3; tail: Vec3 }
 export interface Rig { template: string; bones: Bone[] }
 export interface ModelDoc {
+  hour?:number;
   v: 1; id: string; kind: 'model'; name: string; type: string; style: string; notes: string; brief: string; set?: string;
   budget: number; materials: Record<string, Material>; parts: Part[]; params: Param[]; clips: Clip[]; rig: Rig | null;
 }
 export interface Layer { joint?: import('./anim').Joint; mask?: string; group?: string; groupHidden?: boolean; id: string; name: string; opacity: number; blend: string; hidden?: boolean; locked?: boolean }
 export interface Frame { id: string; ms: number; cels: Record<string, string>; event?: string; hitbox?: { x: number; y: number; w: number; h: number } }
+export interface WorldMap {cells:number[];seed:number;hour:number;biome:number}
 export interface ImageDoc {
+  world?:WorldMap;
+  game?: { states: Partial<Record<'idle'|'walk'|'run'|'jump'|'fall'|'land',string>>; skins:{name:string;layers:string[]}[] };
   v: 1; id: string; kind: 'image'; name: string; type: string; style: string; notes: string; brief: string; set?: string;
   w: number; h: number; pixel: boolean; palette: string[]; layers: Layer[]; frames: Frame[];
   tags: { name: string; from: number; to: number; loop: boolean }[]; grid: { w: number; h: number } | null; auto?: { x: number; y: number } | null; nine: { l: number; t: number; r: number; b: number } | null; tile: boolean;
@@ -61,6 +65,7 @@ export interface Batch { set: string; kind: 'model' | 'image'; style: string; st
 export type Which = 'doc' | 'draft' | 'base';
 
 export interface StudioApi {
+  saveWebm(bytes:Uint8Array): Promise<boolean>;
   catalog(): Promise<Catalog>;
   list(): Promise<AssetRow[]>;
   create(opts: { kind?: string; name?: string; type?: string; style?: string; w?: number; h?: number; pixel?: boolean; set?: string }): Promise<Snapshot>;
@@ -68,6 +73,7 @@ export interface StudioApi {
   close(id: string): Promise<unknown>;
   chat(id: string, opts: { text: string; brain: { kind: string; profileId: string; model: string; effort: string }; scope?: unknown; faces?: unknown; images?: string[]; variants?: number; auto?: boolean; review?: boolean; mode?: 'build' | 'edit' }): Promise<Snapshot>;
   stop(id: string): Promise<Snapshot>;
+  previewOps(id:string,ops:Op[]):Promise<Snapshot>;
   apply(id: string, ops: Op[], opts?: { label?: string; merge?: string }): Promise<Snapshot>;
   undo(id: string, n?: number): Promise<Snapshot>;
   redo(id: string): Promise<Snapshot>;

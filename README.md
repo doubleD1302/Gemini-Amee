@@ -46,6 +46,16 @@ In **Studio → 2D**, open **Sample character** to try the 24-frame Idle, Run an
 3. In **Game**, enter a frame event such as `step` or `land`. Click **Draw selection**, drag a rectangle and click **Use selection** to set the hitbox.
 4. Export **Sprite sheet + JSON**. Each animation has zero-based, inclusive `from` and `to` indices. Each frame stores its duration in `ms` and can include one `event` and one `hitbox`. Hitbox coordinates `x` and `y` are pixel offsets from the frame’s top-left corner, with width `w` and height `h`.
 
+### Studio 1.0
+
+Open **Rig & Mesh** to connect cutout layers, solve a two-bone chain, pin a hand or foot over a clip, or bake secondary motion. **AI Director** previews ten local presets. Its game draft fills missing actions, builds a rig and assigns states for **Game Preview**. Test movement with A/D, Shift and Space.
+
+**Studio Ops** accepts a JSON array of edit operations. Run it on a draft, review the result and keep or discard the whole batch. Local presets and JSON do not require an AI account. The Studio agent can also inspect joint positions at a frame and render an individual action. See the [Vietnamese workflow and example recipes](docs/STUDIO-1.0.md).
+
+**World** creates layered maps and low-poly scenes. **VFX** generates particle sprites and WebM previews. In 3D, select an unlocked part for **Sculpt** or **Material · UV · Cloth**. **Motion Lab** supports rig presets, name-based remapping, blending and local tracking of one color marker in a video.
+
+Godot 4 exports include SpriteFrames or an editable Node2D hierarchy with an AnimationPlayer. The Unity editor helper and Unreal Paper2D export are experimental and have not been tested inside those editors.
+
 ## Run it
 
 Download `Gemini.Project.Studio.Setup.X.Y.Z.exe` from [GitHub Releases](https://github.com/doubleD1302/Gemini-Amee/releases/latest) and run it. Installed copies check for new versions and show **Restart to update** when one is ready (Settings → Updates).

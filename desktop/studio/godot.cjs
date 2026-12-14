@@ -68,6 +68,8 @@ func play(n, o):
 	find(n, "AnimationPlayer", pl)
 	find(n, "Skeleton3D", sk)
 	find(n, "Node3D", nodes)
+	var joints = []
+	find(n, "Node2D", joints)
 	if pl.is_empty(): return
 	o.poses = {}
 	for k in pl[0].get_animation_list():
@@ -87,6 +89,9 @@ func play(n, o):
 			for x in nodes:
 				var p = world(x).origin
 				at[String(x.name)] = [p.x, p.y, p.z]
+			for j in joints:
+				if String(j.name).begins_with("Joint_"):
+					at[String(j.name)] = [j.global_position.x, j.global_position.y]
 			list.append({"q": q, "bones": bones, "nodes": at})
 		o.poses[k] = list
 func _initialize():
@@ -113,6 +118,20 @@ func _initialize():
 								break
 				await play(n, o)
 				n.free()
+		elif r is SpriteFrames:
+			for clip in r.get_animation_names():
+				var count = r.get_frame_count(clip)
+				var duration = 0.0
+				for idx in count:
+					duration += r.get_frame_duration(clip,idx) / r.get_animation_speed(clip)
+					var tex = r.get_frame_texture(clip,idx)
+					if tex is AtlasTexture and tex.atlas:
+						o.size = [tex.get_width(),tex.get_height()]
+						o.ok = true
+					else:
+						o.ok = false
+						break
+				o.clips.append({"name":clip,"count":count,"length":duration})
 		elif r is Texture2D:
 			o.ok = true
 			o.size = [r.get_width(), r.get_height()]
@@ -129,15 +148,15 @@ async function checkInGodot(exe, files, dir) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'project.godot'), 'config_version=5\n[application]\nconfig/name="Amee"\n');
   fs.writeFileSync(path.join(dir, 'kiem.gd'), SCRIPT);
-  const scene = files.some(f => f.name.endsWith('.tscn'));
+  const scene = files.some(f => /\.(tscn|tres)$/.test(f.name));
   const names = files.map((f, i) => {
     const model = f.name.endsWith('.events.json') ? files.findIndex(m => m.name === f.name.slice(0, -12) + '.glb' || m.name === f.name.slice(0, -12) + '.fbx') : -1;
     const n = `${scene ? '' : (model < 0 ? i : model) + '_'}${f.name.replace(/[^\w.-]/g, '_')}`; fs.writeFileSync(path.join(dir, n), f.data); return n; });
   const log = await run(exe, ['--headless', '--path', dir, '--import'], 120_000);
-  const out = await run(exe, ['--headless', '--path', dir, '--script', 'res://kiem.gd', '--', ...names.filter(n => /\.(glb|gltf|fbx|obj|png|tscn)$/i.test(n))], 60_000);
+  const out = await run(exe, ['--headless', '--path', dir, '--script', 'res://kiem.gd', '--', ...names.filter(n => /\.(glb|gltf|fbx|obj|png|tscn|tres)$/i.test(n))], 60_000);
   const line = out.split('\n').find(l => l.startsWith('@@'));
   if (!line) throw new Error('Godot không trả kết quả.');
   const bad = (log.match(/^(SCRIPT )?ERROR:.*$/gm) || []).filter(l => names.some(n => l.includes(n)));
-  return JSON.parse(line.slice(2)).map((r, i) => ({ ...r, file: files[i]?.name || r.file, errors: bad.filter(l => l.includes(names[i])).map(l => l.slice(0, 200)) }));
+  return JSON.parse(line.slice(2)).map(r => ({ ...r, file: files[names.indexOf(r.file)]?.name || r.file, errors: bad.filter(l => l.includes(r.file)).map(l => l.slice(0, 200)) }));
 }
 module.exports = { findGodot, checkInGodot };

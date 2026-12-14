@@ -1,3 +1,7 @@
+import { World } from './lab/World';
+import { daylight } from './lab/terrain';
+import { Motion } from './lab/MotionLab';
+import { Sculpt, Surface } from './lab/ModelTools';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, Box, Circle, Focus, Globe2, Grid3x3, Magnet, Move3d, MousePointer2, PenTool, Plus, Rotate3d, Scale3d, Slash, Square as SquareIcon } from 'lucide-react';
 import { t } from '../i18n';
@@ -13,7 +17,7 @@ import { TexturePainter } from './TexturePainter';
 import type { Act } from './useAsset';
 import { Viewport } from './Viewport';
 
-export interface EditorProps { snap: Snapshot; catalog: Catalog; act: Act; call: (f: (id: string) => Promise<Snapshot>) => Promise<Snapshot | null>; onBack: () => void; onError: (text: string) => void; notify: Notify; onCatalog: (c: Catalog) => void }
+export interface EditorProps { onOpen:(id:string)=>void; snap: Snapshot; catalog: Catalog; act: Act; call: (f: (id: string) => Promise<Snapshot>) => Promise<Snapshot | null>; onBack: () => void; onError: (text: string) => void; notify: Notify; onCatalog: (c: Catalog) => void }
 export const typing = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) && !(el instanceof HTMLInputElement && /^(range|checkbox|color|button)$/.test(el.type)); };
 const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] = [
   { id: 'select', key: 'Q', label: 'Chọn', icon: <MousePointer2 size={15} /> }, { id: 'move', key: 'W', label: 'Dời', icon: <Move3d size={15} /> },
@@ -22,7 +26,7 @@ const MODES: [ShadeMode, string][] = [['real', 'Vật liệu'], ['clay', 'Đất
 const VIEWS = [['free', 'Chéo'], ['front', 'Mặt trước'], ['right', 'Phải'], ['top', 'Trên']] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export function ModelEditor({ snap, catalog, act, call, onBack, onError, notify }: EditorProps) {
+export function ModelEditor({ snap, catalog, act, call, onOpen, onBack, onError, notify }: EditorProps) {
   const [which, setWhich] = useState<Which>(snap.draft ? 'draft' : 'doc');
   const drafting = !!snap.draft;
   useEffect(() => { setWhich(drafting ? 'draft' : 'doc'); }, [drafting]);
@@ -35,6 +39,8 @@ export function ModelEditor({ snap, catalog, act, call, onBack, onError, notify 
   const [pose, setPose] = useState<Pose | null>(null), [paint, setPaint] = useState<string | null>(null), [bottom, setBottom] = useState(false);
   const ask = useRef<(text: string) => void>(() => {});
   const selected = useMemo(() => rawSel.filter(id => doc.parts.some(p => p.id === id)), [rawSel, doc]);
+  const [lab,openLab]=useState(''), closeLab=()=>openLab('');
+  const target=selected.length===1?doc.parts.find(p=>p.id===selected[0]&&!p.locked&&!p.hidden):undefined;
   const [lod, setLod] = useState<{tris:number; png:string}[] | null>(null);
   const canLod = !readOnly && !doc.rig && !doc.clips.length && doc.parts.length > 0;
   const previewLod = () => {
@@ -55,7 +61,12 @@ export function ModelEditor({ snap, catalog, act, call, onBack, onError, notify 
   useEffect(() => { if (edit && (!editPart || readOnly || editPart.locked)) { setEdit(null); setMesh(null); } }, [edit, editPart, readOnly]);
   useEffect(() => { if (paint && readOnly) setPaint(null); }, [paint, readOnly]);
   const endPaint = useCallback(() => setPaint(null), []);
-  const look = useMemo(() => catalog.styles.find(s => s.id === doc.style)?.look || {}, [catalog, doc.style]);
+  const look = useMemo(() => {
+    const style=catalog.styles.find(s=>s.id===doc.style)?.look||{};
+    if(doc.hour===undefined)return style;
+    const sun=daylight(doc.hour);
+    return {...style,sun:.12+sun,ambient:.25+.75*sun,background:sun<.3?'#171f3c':'#9ad3f9'};
+  },[catalog,doc.style,doc.hour]);
 
   const startEdit = useCallback((kind?: EditKind) => {
     if (edit && !kind) { setEdit(null); setMesh(null); return; }
@@ -126,7 +137,13 @@ export function ModelEditor({ snap, catalog, act, call, onBack, onError, notify 
   const name = (id: string) => doc.parts.find(p => p.id === id)?.name || id;
 
   return (
-    <EditorFrame snap={snap} exports={catalog.exports.model.filter(f => canLod || !f.endsWith('_lod'))} which={which} setWhich={setWhich} call={call} rename={n => void act([{ op: 'set_meta', name: n }], { label: t('Đổi tên') })} onBack={onBack} onError={onError} notify={notify}
+    <EditorFrame workbench={<>
+        <World onOpen={onOpen} blender={catalog.blender}/>
+        {doc.hour!==undefined&&<label>☀ <input aria-label="Hour" type="range" min={0} max={23} value={doc.hour} disabled={readOnly} onChange={e=>void act([{op:'set_meta',hour:+e.target.value}],{label:'Hour',merge:'hour'})}/>{doc.hour}h</label>}
+        <button className="st-tool" disabled={readOnly||!target||!scene||!!pose||!!paint||!!edit||weightMode} onClick={()=>{setTool('select');openLab('sculpt');}}>Sculpt</button>
+        <button className="st-tool" disabled={readOnly||!target||!scene} onClick={()=>openLab('surface')}>Material · UV · Cloth</button>
+        <button className="st-tool" disabled={readOnly||!doc.parts.length} onClick={()=>openLab('motion')}>Motion Lab</button>
+      </>} snap={snap} exports={catalog.exports.model.filter(f => canLod || !f.endsWith('_lod'))} which={which} setWhich={setWhich} call={call} rename={n => void act([{ op: 'set_meta', name: n }], { label: t('Đổi tên') })} onBack={onBack} onError={onError} notify={notify}
       partName={name} onIssue={i => { if (i.part) { setSel([i.part]); scene?.select([i.part]); scene?.frame(); } }} askAi={text => ask.current(text)}
       tools={<>
         <div className="st-group">{TOOLS.map(x => <button key={x.id} type="button" className={`st-tool ${tool === x.id ? 'on' : ''}`} title={`${t(x.label)} (${x.key})`} aria-label={t(x.label)} aria-pressed={tool === x.id} disabled={readOnly} onClick={() => setTool(x.id)}>{x.icon}</button>)}</div>
@@ -158,6 +175,9 @@ export function ModelEditor({ snap, catalog, act, call, onBack, onError, notify 
             },
             onMeshEdit: setMesh, onMeshMove
           }} />
+        {!readOnly&&target&&scene&&lab==='sculpt'&&<Sculpt scene={scene} part={target} act={act} close={closeLab}/>}
+        {!readOnly&&target&&scene&&lab==='surface'&&<Surface scene={scene} part={target} act={act} close={closeLab}/>}
+        {!readOnly&&lab==='motion'&&<Motion doc={doc} catalog={catalog} act={act} close={closeLab}/>}
         {lod && <div className="st-lod">
           <div className="st-row"><strong>{t('Xem mức chi tiết')}</strong><button className="st-btn" onClick={() => setLod(null)}>{t('Đóng')}</button></div>
           {!lod.length ? <p>{t('Blender đang dựng…')}</p> : <>

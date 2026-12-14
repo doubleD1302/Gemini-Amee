@@ -1,3 +1,5 @@
+import { World } from './lab/World';
+import { VFX } from './lab/VFX';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Box, ChevronDown, Copy, FolderInput, Image as ImageIcon, Loader2, MoreHorizontal, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
 import { getUiLanguage, t } from '../i18n';
@@ -74,7 +76,7 @@ export function Library({ catalog, onCatalog, onOpen, onError, notify, brain }: 
         {noBlender && <p className="st-hint warn"><TriangleAlert size={13} /> {t('Chưa tìm thấy Blender. Studio dùng Blender (miễn phí, blender.org) để dựng model 3D.')} <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().chooseBlender()))}>{t('Chọn blender.exe…')}</button> <button type="button" className="st-link" onClick={() => void run(async () => onCatalog(await api().catalog()))}>{t('Tìm lại')}</button></p>}
         {plan && <PlanEditor plan={plan} catalog={catalog} brain={brain} onChange={setPlan} onClose={() => setPlan(null)} onError={onError} />}
         <BatchPanel onOpen={onOpen} onError={onError} />
-        <div className="st-new-more"><button type="button" className="st-btn" disabled={busy || noBlender} onClick={() => void create(false)}><Plus size={13} /> {kind === 'model' ? t('Model trống') : t('Ảnh trống')}</button><button type="button" className="st-btn" disabled={busy} onClick={() => void importFiles()}><FolderInput size={13} /> {t('Nhập tệp…')}</button>{kind === 'model' && <Image3D type={type.id} style={style.id} disabled={noBlender} onOpen={onOpen} onError={onError} notify={notify} />}</div>
+        <div className="st-new-more"><World onOpen={onOpen} blender={catalog.blender}/><VFX onOpen={onOpen}/><button type="button" className="st-btn" disabled={busy || noBlender} onClick={() => void create(false)}><Plus size={13} /> {kind === 'model' ? t('Model trống') : t('Ảnh trống')}</button><button type="button" className="st-btn" disabled={busy} onClick={() => void importFiles()}><FolderInput size={13} /> {t('Nhập tệp…')}</button>{kind === 'model' && <Image3D type={type.id} style={style.id} disabled={noBlender} onOpen={onOpen} onError={onError} notify={notify} />}</div>
       </section>
       {rows && rows.length > 0 && <section className="st-assets">
         <header>

@@ -8,6 +8,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const D = require('./document.cjs');
 const M = require('./imagedoc.cjs');
+const Engines = require('./engine2d.cjs');
 const I = require('./images.cjs');
 const R = require('./raster.cjs');
 const C = require('./catalog.cjs');
@@ -23,7 +24,7 @@ const MAX_CHAT = 200;
 const IMPORT_3D = /\.(glb|gltf|obj|fbx|stl|blend)$/i;
 /** Mẫu xuất theo engine: đuôi tệp, tiền tố tên, quy ước riêng (trục và tỉ lệ nằm trong worker.py). */
 const ENGINES = { godot: 'glb', unity: 'fbx', unreal: 'fbx' };
-const EXPORTS = { model: ['godot', 'unity', 'unreal', 'godot_lod', 'unity_lod', 'unreal_lod', 'glb', 'fbx', 'obj', 'blend', 'png'], image: ['png', 'sheet', 'frames'] };
+const EXPORTS = { model: ['godot', 'unity', 'unreal', 'godot_lod', 'unity_lod', 'unreal_lod', 'glb', 'fbx', 'obj', 'blend', 'png'], image: ['png', 'sheet', 'frames', 'godot2d', 'rig2d', 'unity2d', 'unreal2d'] };
 const VIEWS = [
   { label: '3/4 truoc', az: 32, el: 22 }, { label: 'truoc', az: 0, el: 4, ortho: true }, { label: 'phai', az: 90, el: 4, ortho: true },
   { label: '3/4 sau', az: 212, el: 22 }, { label: 'tren', az: 0, el: 89, ortho: true }, { label: 'nhin chech tu tren', az: 20, el: 58 }
@@ -252,6 +253,17 @@ class StudioService {
   _draft(id) { const d = this.session(id).draft; if (!d) throw new Error('Không có bản nháp.'); return d; }
   _running(id) { const d = this._draft(id); if (d.state !== 'running') throw new D.OpError('Lượt này đã kết thúc.'); return d; }
   /** Lệnh của agent: chỉ chạy trên bản nháp, trong phạm vi được giao. */
+  previewOps(id, ops) {
+    const s=this.session(id);
+    if(s.draft) throw new D.OpError('Studio · draft');
+    this._checkBlobs(ops);
+    const result=this._run(s.doc,ops,{actor:'agent'});
+    if(eq(result.doc,s.doc))throw new D.OpError('Studio · no changes');
+    this.beginDraft(id,{by:'JSON',note:'Studio Ops'});
+    this.setDraftDoc(id,result.doc,'Studio Ops × '+ops.length);
+    this.finishDraft(id);
+    return this.snapshot(id);
+  }
   applyDraft(id, ops, label = '') {
     const d = this._running(id);
     this._checkBlobs(ops);
@@ -300,7 +312,12 @@ class StudioService {
   discardDraft(id) { this._idle(id); this.session(id).draft = null; this._later(id, 'save'); return this._changed(id); }
 
   /* ---------- dựng hình ---------- */
-  look(doc) { return C.styleOf(doc.style, 'model', this.customStyles).look || {}; }
+  look(doc) {
+    const look=C.styleOf(doc.style,'model',this.customStyles).look||{};
+    if(doc.hour===undefined)return look;
+    const sun=Math.max(0,Math.cos((doc.hour-12)*Math.PI/12));
+    return {...look,sun:.12+sun,ambient:.25+.75*sun,background:sun<.3?'#171f3c':'#9ad3f9'};
+  }
   docOf(id, which) { const s = this.session(id); return which === 'draft' && s.draft ? s.draft.doc : which === 'base' && s.draft ? s.draft.base : s.doc; }
   /** Lưới của từng bộ phận cho khung xem; `have` là các khoá giao diện đã có nên không gửi lại. */
   async sync(id, have = [], which = 'doc') {
@@ -363,16 +380,23 @@ class StudioService {
     const r = await this.worker.request('check', { doc }), [x, y] = r.size, n = s => (s > .375 ? 3 : 1);
     return n(x) * n(y) > 1 ? [{ label: 'ghep thu', az: 28, el: 30, repeat: [n(x), n(y), x, y] }] : [];
   }
-  imageSheet(doc, { title = '', size = 384 } = {}) {
-    const cells = doc.frames.length > 1 ? doc.frames.slice(0, 16).map((f, i) => ({ img: M.flatten(doc, f.id, this.io), label: `${i} ${f.id}` })) : [{ img: M.flatten(doc, null, this.io), label: `${doc.w}x${doc.h}` }];
+  imageSheet(doc, { title = '', size = 384, from=0, to=doc.frames.length-1 } = {}) {
+    const count=Math.min(16,to-from+1);
+    const cells=Array.from({length:count},(_,i)=>{
+      const index=from+Math.round((to-from)*i/Math.max(1,count-1)),f=doc.frames[index];
+      let img=M.flatten(doc,f.id,this.io);
+      const scale=Math.min(1,size/Math.max(img.w,img.h));
+      if(scale<1&&count>1)img=I.resize(img,Math.max(1,Math.round(img.w*scale)),Math.max(1,Math.round(img.h*scale)));
+      return {img,label:doc.frames.length===1?doc.w+'x'+doc.h:index+' '+f.id};
+    });
     if (doc.tile) {
-      const one = cells[0].img, k = Math.min(1, 512 / Math.max(one.w, one.h)), s = k < 1 ? I.resize(one, one.w * k, one.h * k) : one, t = I.create(s.w * 3, s.h * 3);
+      const one = M.flatten(doc,null,this.io), k = Math.min(1, 512 / Math.max(one.w, one.h)), s = k < 1 ? I.resize(one, one.w * k, one.h * k) : one, t = I.create(s.w * 3, s.h * 3);
       for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) I.blit(t, s, x * s.w, y * s.h);
       cells.push({ img: t, label: 'lap 3x3' });
     }
     const set = M.autoSet(doc, this.io);
     if (set) cells.push({ img: R.tileMap(set, doc.grid.w, doc.grid.h), label: 'ban do thu' });
-    if (doc.nine) cells.push({ img: R.nineSlice(cells[0].img, doc.nine, Math.round(doc.w * 1.8), Math.round(doc.h * 1.6)), label: 'keo gian' });
+    if (doc.nine) cells.push({ img: R.nineSlice(M.flatten(doc,null,this.io), doc.nine, Math.round(doc.w * 1.8), Math.round(doc.h * 1.6)), label: 'keo gian' });
     return I.encodePng(I.contactSheet(cells, { cols: Math.min(4, Math.ceil(Math.sqrt(cells.length))), cell: cells.length === 1 ? Math.max(size, 512) : size, title }));
   }
   async thumbOf(doc, size = 256) {
@@ -396,11 +420,23 @@ class StudioService {
   }
   checkImage(doc) {
     const issues = [], T = C.typeOf(doc.type, 'image'), add = (level, code, text) => issues.push({ level, code, text });
-    const flats = doc.frames.map(f => M.flatten(doc, f.id, this.io)), boxes = flats.map(f => I.opaqueBox(f)), real = boxes.filter(Boolean), out = { issues, w: doc.w, h: doc.h, frames: doc.frames.length };
+    // Only the first composite needs to survive the pass over the timeline.
+    const first=M.flatten(doc,doc.frames[0].id,this.io), colors=new Set();
+    let soft=0;
+    const boxes=doc.frames.map((f,index)=>{
+      const img=index?M.flatten(doc,f.id,this.io):first;
+      if(doc.pixel)for(let i=0;i<img.data.length;i+=4){
+        const a=img.data[i+3];
+        if(a&&a<255)soft++;
+        else if(a&&colors.size<400)colors.add(img.data[i]<<16|img.data[i+1]<<8|img.data[i+2]);
+      }
+      return I.opaqueBox(img);
+    });
+    const real=boxes.filter(Boolean),out={issues,w:doc.w,h:doc.h,frames:doc.frames.length};
     if (!real.length) { add('error', 'empty', 'Ảnh đang trống.'); return out; }
     boxes.forEach((b, i) => { if (!b && doc.type !== 'vfx') add('warn', 'empty_frame', `Khung ${i} trống.`); });
     if ((doc.tile || T.rules.tile) && boxes[0]) {
-      const s = R.seamScore(flats[0]);
+      const s = R.seamScore(first);
       if (s > 1.6) add('error', 'seam', `Lộ đường nối khi lặp (${s.toFixed(1)}, cần dưới 1.6). Dùng make_seamless.`);
       if (boxes[0].w < doc.w || boxes[0].h < doc.h) add('warn', 'tile_gap', 'Texture lặp có mép trong suốt.');
     }
@@ -410,14 +446,11 @@ class StudioService {
       if (Math.max(...hs) / Math.max(1, Math.min(...hs)) > 1.35) add('warn', 'scale', 'Hình to nhỏ khác nhau nhiều giữa các khung.');
     }
     if (doc.pixel) {
-      let soft = 0;
-      const colors = new Set();
-      for (const f of flats) for (let i = 0; i < f.data.length; i += 4) { const a = f.data[i + 3]; if (a && a < 255) soft++; else if (a && colors.size < 400) colors.add(f.data[i] << 16 | f.data[i + 1] << 8 | f.data[i + 2]); }
       if (soft) add('warn', 'soft_pixels', `${soft} điểm ảnh mờ, pixel art cần mép cứng (dùng quantize).`);
       if (colors.size > 64) add('warn', 'colors', `${colors.size}${colors.size >= 400 ? '+' : ''} màu, quá nhiều cho pixel art (dùng quantize).`);
     }
     if (['icon', 'sprite', 'vfx'].includes(doc.type)) {
-      const d = flats[0].data, corners = [0, doc.w - 1, (doc.h - 1) * doc.w, doc.w * doc.h - 1];
+      const d = first.data, corners = [0, doc.w - 1, (doc.h - 1) * doc.w, doc.w * doc.h - 1];
       if (corners.every(i => d[i * 4 + 3] === 255)) add('warn', 'background', 'Ảnh còn nền đặc ở bốn góc. Dùng remove_background nếu cần nền trong suốt.');
     }
     if (T.rules.grid && doc.grid && (doc.w % doc.grid.w || doc.h % doc.grid.h)) add('error', 'grid', `Ảnh ${doc.w}×${doc.h} không chia hết cho ô ${doc.grid.w}×${doc.grid.h}.`);
@@ -677,10 +710,16 @@ class StudioService {
   _buildImage(doc, format, base) {
     const json = o => Buffer.from(JSON.stringify(o, null, 2));
     if (format === 'frames') return doc.frames.map((f, i) => ({ name: `${base}_${String(i).padStart(2, '0')}.png`, data: I.encodePng(M.flatten(doc, f.id, this.io)) }));
-    const meta = { name: doc.name, width: doc.w, height: doc.h, pixel: doc.pixel, ...(doc.grid ? { grid: doc.grid } : {}), ...(doc.auto ? { autotile: { ...doc.auto, columns: 4, rows: 4, bits: { topLeft: 8, topRight: 4, bottomLeft: 2, bottomRight: 1 } } } : {}), ...(doc.nine ? { nineSlice: doc.nine } : {}) };
-    if (format === 'sheet') {
+    if (format === 'rig2d') return Engines.rig(doc,base,this.io,M.masked);
+    const meta = { name: doc.name, ...(doc.world?{world:doc.world,parallax:[0,.22,.5,1]}:{}), width: doc.w, height: doc.h, pixel: doc.pixel, ...(doc.grid ? { grid: doc.grid } : {}), ...(doc.auto ? { autotile: { ...doc.auto, columns: 4, rows: 4, bits: { topLeft: 8, topRight: 4, bottomLeft: 2, bottomRight: 1 } } } : {}), ...(doc.nine ? { nineSlice: doc.nine } : {}) };
+    if (format !== 'png') {
       const s = M.sheet(doc, this.io);
-      return [{ name: `${base}.png`, data: I.encodePng(s.img) }, { name: `${base}.json`, data: json({ ...meta, columns: s.cols, rows: s.rows, frames: s.frames, animations: doc.tags }) }];
+      const tags=Engines.actions(doc);
+      const files=[{name:base+'.png',data:I.encodePng(s.img)},{name:base+'.json',data:json({...meta,columns:s.cols,rows:s.rows,frames:s.frames,animations:format==='sheet'?doc.tags:tags,states:doc.game?.states})}];
+      if(format==='godot2d')files.unshift(Engines.godot(base,s.frames,tags));
+      if(format==='unreal2d')files.push(Engines.paper(base,s));
+      if(format==='unity2d')files.push({name:'AmeeSpriteImporter.cs.txt',data:fs.readFileSync(path.join(__dirname,'AmeeSpriteImporter.cs.txt'))});
+      return files;
     }
     const png = { name: `${base}.png`, data: I.encodePng(M.flatten(doc, null, this.io)) };
     return doc.grid || doc.nine ? [png, { name: `${base}.json`, data: json(meta) }] : [png];
@@ -718,10 +757,18 @@ class StudioService {
   /** Cho Godot nhập thử. Trả null khi máy không có Godot. */
   async engineCheck(id, exe) {
     if (!exe) return null;
-    const { checkInGodot } = require('./godot.cjs'), doc = this.session(id).doc, files = await this.buildDoc(doc, doc.kind === 'model' ? 'godot' : 'png');
+    const { checkInGodot } = require('./godot.cjs'), doc = this.session(id).doc, files = await this.buildDoc(doc, doc.kind === 'model' ? 'godot' : doc.frames.length>1?'godot2d':'png');
     const [r] = await this._tmp(dir => checkInGodot(exe, files, dir)), bad = [];
     if (!r.ok) bad.push('Godot không mở được tệp.');
     if (r.errors.length) bad.push(r.errors[0]);
+    if (doc.kind === 'image' && doc.frames.length>1 && r.ok) {
+      for(const t of Engines.actions(doc)){
+        const clip=r.clips.find(c=>c.name===t.id);
+        const frames=doc.frames.slice(t.from,t.to+1);
+        const seconds=frames.reduce((sum,f)=>sum+f.ms,0)/1000;
+        if(!clip||clip.count!==frames.length||Math.abs(clip.length-seconds)>.001)bad.push('SpriteFrames · '+t.id);
+      }
+    }
     if (doc.kind === 'model' && r.ok) {
       const c = await this.worker.request('check', { doc }), want = [c.size[0], c.size[2], c.size[1]];
       if (!r.meshes) bad.push('Không có lưới nào trong tệp.');

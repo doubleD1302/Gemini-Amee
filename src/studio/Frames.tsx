@@ -1,3 +1,4 @@
+import { Curve } from './lab/Curve';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Copy, Diamond, Film, Flag, Gamepad2, Layers2, ListTree, Pause, Play, Plus, SlidersHorizontal, Tag, Trash2, X } from 'lucide-react';
 import { t } from '../i18n';
@@ -14,7 +15,7 @@ interface Props {
   transport: Transport; layer: Layer; setLayer: (id:string) => void;
   selection?: Rect; showBox: boolean; setShowBox: (v:boolean) => void; drawBox: () => void;
 }
-type Panel = 'clips' | 'timing' | 'onion' | 'game';
+type Panel = 'graph' | 'clips' | 'timing' | 'onion' | 'game';
 
 function Thumb({ doc, i, get }: { doc: ImageDoc; i: number; get: Props['get'] }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -73,6 +74,7 @@ function Settings(p: Props & {panel: Panel}) {
     if (hitbox) setShowBox(true);
     void act((all?frames:[frame]).map(f=>({op:'set_frame',frame:f.id,hitbox})),{label:t('Vùng va chạm')});
   };
+  if (p.panel==='graph') return <Curve {...p}/>;
   if (p.panel==='clips') return <ClipEditor {...p}/>;
   if (p.panel==='game') return <div className="st-sprite-line">
     <Flag size={13}/><input className="st-text" key={frame.id+'-'+frame.event} defaultValue={frame.event} placeholder={t('Sự kiện khung')} aria-label={t('Sự kiện khung')} maxLength={80} disabled={readOnly}
@@ -195,6 +197,7 @@ export function Frames(p: Props) {
         {button(t('Mốc theo lớp'),<ListTree size={15}/>,()=>setTracks(true),false,tracks)}
       </div>
       <Num label="ms" int step={10} min={10} max={60000} value={f.ms} disabled={readOnly||play} title={t('Thời gian hiện khung này')} onChange={(ms,m)=>void act([{op:'set_frame',frame:f.id,ms}],{label:t('Đổi thời gian'),merge:m&&m+f.id})}/>
+      {j && settings('graph','Graph Editor',<>Graph</>)}
       {settings('timing',t('Đổi thời gian'),<>FPS</>)}
       {button(t('Hiện mờ khung trước và sau'),<Layers2 size={14}/>,()=>s.setOnion({...onion,enabled:!onion.enabled}),single,onion.enabled)}
       {settings('onion',t('Tuỳ chỉnh khung mờ'),<SlidersHorizontal size={13}/>)}

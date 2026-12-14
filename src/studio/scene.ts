@@ -498,6 +498,12 @@ export class ModelScene {
     return rc;
   }
   partAt(x: number, y: number) { const h = this.ray(x, y).intersectObjects(this.pickables(), false)[0]; return h ? { part: h.object.userData.part as string, point: h.point.toArray() as Vec3 } : null; }
+  brushPoint(id:string,x:number,y:number) {
+    const mesh=this.nodes.get(id)?.mesh;
+    if(!mesh)return null;
+    const hit=this.ray(x,y).intersectObject(mesh,false)[0];
+    return hit?mesh.worldToLocal(hit.point.clone()).toArray() as Vec3:null;
+  }
   /** Điểm và hướng của mặt model dưới con trỏ (để vẽ thẳng lên bề mặt). */
   surfaceAt(x: number, y: number) {
     const h = this.ray(x, y).intersectObjects(this.pickables(), false)[0];

@@ -66,6 +66,7 @@ function registerStudio(deps) {
     return agent.start(id, { text: o.text, brain: b(o.brain), judge: b(o.judge), scope: o.scope, faces: o.faces && typeof o.faces.part === 'string' && Array.isArray(o.faces.faces) ? { part: o.faces.part, faces: o.faces.faces.filter(Number.isInteger).slice(0, 5000) } : null, images: Array.isArray(o.images) ? o.images : [], variants: o.variants, auto: o.auto === true, mode: o.mode === 'build' ? 'build' : 'edit', review: o.review === true });
   });
   on('stop', id => { agent.stop(id); return svc.snapshot(id); });
+  on('preview-ops', (id, ops) => svc.previewOps(id, ops));
   on('apply', (id, ops, opts) => svc.apply(id, ops, opts || {}));
   on('undo', (id, n) => svc.undo(id, n));
   on('redo', id => svc.redo(id));
@@ -110,6 +111,17 @@ function registerStudio(deps) {
     return out;
   });
   /** Xuất ra nơi người dùng chọn. */
+  on('save-webm', async bytes => {
+    if (!ArrayBuffer.isView(bytes) || bytes.byteLength>128*1024*1024) throw new Error('Invalid WebM size');
+    if (!bytes.byteLength) throw new Error('Empty WebM');
+    const video=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    if (video.subarray(0,4).toString('hex')!=='1a45dfa3') throw new Error('Invalid WebM header');
+    const r=await dialog.showSaveDialog(getWindow(),{defaultPath:'Amee.webm',filters:[{name:'WebM',extensions:['webm']}]});
+    if (r.canceled || !r.filePath) return false;
+    if (path.extname(r.filePath).toLowerCase()!=='.webm') throw new Error('Expected .webm');
+    writeAtomic(r.filePath,video);
+    return true;
+  });
   on('export-file', async (id, format) => {
     const files = await svc.build(id, String(format)), base = deps.downloads ? deps.downloads() : '';
     if (files.length === 1) {

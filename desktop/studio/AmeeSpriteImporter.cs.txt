@@ -1,0 +1,75 @@
+// Install one copy as Assets/Editor/AmeeSpriteImporter.cs with Unity's 2D Sprite package.
+// Place the exported PNG and JSON together under Assets, select the JSON, then run Tools > Amee > Import sprite.
+// Existing sprite IDs are reused by name. New clips get unique paths.
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.U2D.Sprites;
+using UnityEngine;
+
+public static class AmeeSpriteImporter {
+    [Serializable] class Frame { public string name; public int x,y,w,h,ms; }
+    [Serializable] class Sequence { public string id; public int from,to; public bool loop; }
+    [Serializable] class Sheet { public bool pixel; public Frame[] frames; public Sequence[] animations; }
+
+    [MenuItem("Tools/Amee/Import sprite")]
+    public static void Import() {
+        var json = Selection.activeObject as TextAsset;
+        string source = AssetDatabase.GetAssetPath(json);
+        if (!json || !source.StartsWith("Assets/") || !source.EndsWith(".json"))
+            throw new ArgumentException("Select the Amee JSON asset.");
+        var sheet = JsonUtility.FromJson<Sheet>(json.text);
+        var png = Path.ChangeExtension(source, "png").Replace('\\','/');
+        var importer = AssetImporter.GetAtPath(png) as TextureImporter;
+        if (importer == null || sheet?.frames == null || sheet.frames.Length == 0 || sheet.animations == null)
+            throw new ArgumentException("Check the JSON and matching PNG.");
+        importer.GetSourceTextureWidthAndHeight(out int width, out int height);
+        if (sheet.frames.Any(f => f.x < 0 || f.y < 0 || f.w <= 0 || f.h <= 0 || f.x + f.w > width || f.y + f.h > height || f.ms <= 0)
+            || sheet.animations.Any(a => a.from < 0 || a.to < a.from || a.to >= sheet.frames.Length))
+            throw new ArgumentException("Invalid frame or clip range.");
+        importer.textureType = TextureImporterType.Sprite;
+        importer.spriteImportMode = SpriteImportMode.Multiple;
+        importer.mipmapEnabled = false;
+        importer.filterMode = sheet.pixel ? FilterMode.Point : FilterMode.Bilinear;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        importer.SaveAndReimport();
+
+        var factory = new SpriteDataProviderFactories();
+        factory.Init();
+        var provider = factory.GetSpriteEditorDataProviderFromObject(importer);
+        provider.InitSpriteEditorDataProvider();
+        var old = provider.GetSpriteRects();
+        var rects = sheet.frames.Select(f => new SpriteRect {
+            name = f.name, rect = new Rect(f.x, height - f.y - f.h, f.w, f.h),
+            alignment = SpriteAlignment.Center, pivot = new Vector2(.5f, .5f),
+            spriteID = old.FirstOrDefault(r => r.name == f.name)?.spriteID ?? GUID.Generate()
+        }).ToArray();
+        provider.SetSpriteRects(rects);
+        provider.GetDataProvider<ISpriteNameFileIdDataProvider>().SetNameFileIdPairs(
+            rects.Select(r => new SpriteNameFileIdPair(r.name, r.spriteID)));
+        provider.Apply();
+        importer.SaveAndReimport();
+        var sprites = AssetDatabase.LoadAllAssetsAtPath(png).OfType<Sprite>().ToDictionary(s => s.name);
+        var binding = EditorCurveBinding.PPtrCurve("", typeof(SpriteRenderer), "m_Sprite");
+        foreach (var seq in sheet.animations) {
+            string slug = new string((seq.id ?? "clip").Where(c => char.IsLetterOrDigit(c) || c == '-').Take(48).ToArray());
+            var clip = new AnimationClip { frameRate = 1000f };
+            var keys = new ObjectReferenceKeyframe[seq.to - seq.from + 2];
+            int ms = 0;
+            for(int i = seq.from; i <= seq.to; i++) {
+                var f = sheet.frames[i];
+                keys[i-seq.from] = new ObjectReferenceKeyframe { time = ms / 1000f, value = sprites[f.name] };
+                ms += f.ms;
+            }
+            keys[keys.Length-1] = new ObjectReferenceKeyframe { time = ms / 1000f, value = keys[keys.Length-2].value };
+            AnimationUtility.SetObjectReferenceCurve(clip, binding, keys);
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            settings.loopTime = seq.loop;
+            AnimationUtility.SetAnimationClipSettings(clip, settings);
+            string dest = AssetDatabase.GenerateUniqueAssetPath(source.Substring(0, source.Length-5) + "-" + slug + ".anim");
+            AssetDatabase.CreateAsset(clip, dest);
+        }
+        AssetDatabase.SaveAssets();
+    }
+}

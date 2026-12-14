@@ -16,9 +16,9 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 const S = (type, description, more = {}) => ({ type, description, ...more });
 
 const DEFS = [
-  { name: 'asset_read', for: 'both', description: 'Read the current document, or one part in full.', inputSchema: obj({ part: S('string', 'part id; omit for the whole document') }) },
+  { name: 'asset_read', for: 'both', description: 'Read the current document, or one part in full.', inputSchema: obj({ part: S('string', 'part id; omit for the whole document'), frame:S('string','2D frame id to inspect posed joints, visible bounds and event data') }) },
   { name: 'apply_ops', for: 'both', description: 'Apply a list of ops to the asset in order, all or nothing. Returns created ids and problems found.', inputSchema: obj({ ops: S('array', 'list of {"op": name, …}', { items: { type: 'object' } }), note: S('string', 'a few words for the user about this step, in their language') }, ['ops']) },
-  { name: 'render_view', for: 'both', description: 'Look at the current state. Returns one labelled picture.', inputSchema: obj({ views: S('array', `3D: names from ${Object.keys(VIEW).join(', ')} or {"az":deg,"el":deg,"zoom":n}. Default: six standard views`, { items: {} }), part: S('string', '3D: frame only this part'), mode: S('string', '3D: "" textured, "clay", or "wire"'), clip: S('string', '3D: clip id, shows frames over time'), size: S('number', 'pixels per view, 192 to 1024'), region: S('object', '2D: {x,y,w,h} zooms into this area') }) },
+  { name: 'render_view', for: 'both', description: 'Look at the current state. Returns one labelled picture.', inputSchema: obj({ views: S('array', `3D: names from ${Object.keys(VIEW).join(', ')} or {"az":deg,"el":deg,"zoom":n}. Default: six standard views`, { items: {} }), part: S('string', '3D: frame only this part'), mode: S('string', '3D: "" textured, "clay", or "wire"'), clip: S('string', '2D action name or 3D clip id, shows frames over time'), size: S('number', 'pixels per view, 192 to 1024'), region: S('object', '2D: {x,y,w,h} zooms into this area') }) },
   { name: 'check_asset', for: 'both', description: 'Run the technical check: broken mods, holes, size, budget, floating pieces, seams, jitter.', inputSchema: obj({}) },
   { name: 'studio_help', for: 'both', description: 'Reference text. Topics: ops, shapes, mods, anim, image.', inputSchema: obj({ topic: S('string', 'topic') }) },
   { name: 'mesh_create', for: 'model', description: 'Store a hand-made mesh when no shape fits. Returns a blob id for src {"kind":"mesh","blob":id}. Prefer shapes and mods: they stay editable.', inputSchema: obj({ verts: S('array', '[[x,y,z],…] metres, at most 20000', { items: { type: 'array', items: { type: 'number' } } }), faces: S('array', '[[i,j,k,…],…] counter-clockwise seen from outside', { items: { type: 'array', items: { type: 'integer' } } }), smooth: S('boolean', 'smooth shading') }, ['verts', 'faces']) },
@@ -53,7 +53,19 @@ class StudioTools {
   doc(run) { return this.svc.docOf(run.id, 'draft'); }
 
   asset_read(a, run) {
-    const doc = this.doc(run), text = P.compact(doc, { max: 40_000, part: doc.kind === 'model' && a.part ? String(a.part) : '' });
+    const d=this.doc(run);
+    if(d.kind==='image'&&a.frame){
+      const f=d.frames.find(f=>f.id===a.frame);
+      if(!f)return {text:'Unknown frame',isError:true};
+      const poses=require('./anim.cjs').cutPose(d,f.id);
+      const joints=d.layers.filter(l=>l.joint).map(l=>{
+        const {cos,sin,x,y,angle}=poses.get(l.id),j=l.joint;
+        return {layer:l.id,parent:j.parent,x:x+cos*j.x-sin*j.y,y:y+sin*j.x+cos*j.y,angle,cel:!!f.cels[l.id]};
+      });
+      const bounds=I.opaqueBox(require('./imagedoc.cjs').flatten(d,f.id,this.svc.io));
+      return {text:JSON.stringify({frame:f.id,ms:f.ms,bounds,hitbox:f.hitbox,event:f.event,joints})};
+    }
+    const doc = d, text = P.compact(doc, { max: 40_000, part: doc.kind === 'model' && a.part ? String(a.part) : '' });
     return text ? { text } : { text: `No part "${a.part}".`, isError: true };
   }
   async apply_ops(a, run) {
@@ -63,6 +75,11 @@ class StudioTools {
     if (!Array.isArray(ops) || !ops.length) return { text: 'ops must be a non-empty list.', isError: true };
     const r = this.svc.applyDraft(run.id, ops, a.note);
     const out = { ok: true, ...(r.created?.length ? { created: r.created } : {}) };
+    if(r.doc.kind==='image'){
+      out.frames=r.doc.frames.length;
+      out.joints=r.doc.layers.filter(l=>l.joint).length;
+      out.actions=r.doc.tags.map(t=>t.name);
+    }
     if (r.doc.kind === 'model' && this.svc.worker.available()) {
       const c = await this.svc.checkDoc(r.doc);
       Object.assign(out, { tris: c.tris, size: (c.size || []).map(x => Number(x.toFixed(3))) });
@@ -75,6 +92,11 @@ class StudioTools {
     const doc = this.doc(run), size = Math.round(num(a.size, 192, 1024, 384));
     run.looked = doc;
     if (doc.kind === 'image') {
+      if(a.clip){
+        const tag=doc.tags.find(t=>t.name===a.clip||t.id===a.clip);
+        if(!tag)return {text:'Unknown action',isError:true};
+        return this._pic(this.svc.imageSheet(doc,{size,from:tag.from,to:tag.to}),tag.name+' · '+(tag.to-tag.from+1)+' frames');
+      }
       if (a.region) { const img = this._flat(doc), b = this._box(doc, a.region); return this._pic(I.encodePng(I.contactSheet([{ img: I.crop(img, b.x, b.y, b.w, b.h), label: `${b.x} ${b.y} ${b.w}x${b.h}` }], { cell: Math.max(size, 512) })), 'Region.'); }
       return this._pic(this.svc.imageSheet(doc, { size }), `${doc.w}x${doc.h}, ${doc.frames.length} frame(s).`);
     }

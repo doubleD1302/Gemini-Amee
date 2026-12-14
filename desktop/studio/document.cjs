@@ -174,6 +174,7 @@ const OPS = {
     for (const k of ['type', 'style']) if (op[k] !== undefined) { if (!ID_RE.test(String(op[k]))) fail(`${k} không hợp lệ.`); doc[k] = String(op[k]); }
     if (op.notes !== undefined) doc.notes = String(op.notes || '').slice(0, 4000);
     if (op.brief !== undefined) doc.brief = String(op.brief || '').slice(0, 8000);
+    if (op.hour !== undefined) doc.hour = Math.round(numIn(op.hour, 0, 23, 'hour'));
     if (op.budget !== undefined) doc.budget = Math.round(numIn(op.budget, 12, 2_000_000, 'budget'));
     return [];
   },
@@ -516,7 +517,7 @@ function mergeDraft(base, current, draft, only = null) {
   out.materials = Object.fromEntries(merge(new Map(Object.entries(base.materials)), new Map(Object.entries(current.materials)), new Map(Object.entries(draft.materials)), 'vật liệu', k => !usedMats || usedMats.has(k)));
   out.params = order(merge(byId(base.params), byId(current.params), byId(draft.params), 'thanh chỉnh', () => !want), current.params, draft.params);
   out.clips = order(merge(byId(base.clips), byId(current.clips), byId(draft.clips), 'động tác', () => !want), current.clips, draft.clips);
-  if (!want) for (const k of ['name', 'type', 'style', 'notes', 'brief', 'budget', 'rig']) if (!eq(base[k], draft[k])) { if (eq(base[k], current[k])) out[k] = clone(draft[k]); else if (!eq(current[k], draft[k])) conflicts.push(k); }
+  if (!want) for (const k of ['name', 'type', 'style', 'notes', 'brief', 'hour', 'budget', 'rig']) if (!eq(base[k], draft[k])) { if (eq(base[k], current[k])) out[k] = clone(draft[k]); else if (!eq(current[k], draft[k])) conflicts.push(k); }
   // Dọn tham chiếu treo có thể sinh ra khi chỉ nhận một phần.
   const bones = new Set((out.rig?.bones || []).map(b => b.id));
   for (const p of out.parts) if (p.bone && !(p.bone === 'auto' ? out.rig : bones.has(p.bone))) delete p.bone;
@@ -549,7 +550,7 @@ function sanitizeModel(raw) {
   if (!isObj(raw) || raw.v !== 1 || raw.kind !== 'model' || !/^[0-9a-f]{16}$/.test(String(raw.id))) throw new Error('Tài liệu model không hợp lệ.');
   let doc = createModel({ id: raw.id, title: raw.name || 'Model' });
   const meta = { op: 'set_meta' };
-  for (const k of ['type', 'style', 'notes', 'brief', 'budget']) if (raw[k] !== undefined) meta[k] = raw[k];
+  for (const k of ['type', 'style', 'notes', 'brief', 'hour', 'budget']) if (raw[k] !== undefined) meta[k] = raw[k];
   const ops = [meta];
   if (raw.rig) ops.push({ op: 'set_rig', rig: raw.rig });
   for (const [id, m] of Object.entries(raw.materials || {})) ops.push({ op: 'set_material', id, ...m });

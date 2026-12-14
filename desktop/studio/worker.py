@@ -548,6 +548,63 @@ def mod_uv(bm, m, ctx):
         drop(ob)
 
 
+def mod_sculpt(bm, m, ctx):
+    bm.normal_update()
+    # A vertex receives the strongest sample once, independent of pointer event rate.
+    from mathutils.kdtree import KDTree
+    tree = KDTree(len(m['path']))
+    for i, point in enumerate(m['path']):
+        tree.insert(Vector(point), i)
+    tree.balance()
+    for vert in bm.verts:
+        d = tree.find(vert.co)[2] / m['radius']
+        if d < 1:
+            vert.co += vert.normal * (m['strength'] * (1 - d*d)**2)
+
+
+def mod_uv_transform(bm, m, ctx):
+    if not bm.loops.layers.uv:
+        mod_uv(bm, {'mode': 'box', 'scale': 1}, ctx)
+    layer = bm.loops.layers.uv.active
+    a = math.radians(m['angle'])
+    c, s = math.cos(a)*m['scale'], math.sin(a)*m['scale']
+    for f in bm.faces:
+        for lp in f.loops:
+            u, v = lp[layer].uv
+            x, y = u-.5, v-.5
+            lp[layer].uv = (.5 + m['u'] + c*x - s*y, .5 + m['v'] + s*x + c*y)
+
+
+def mod_cloth(bm, m, ctx):
+    if not bm.verts or not bm.edges:
+        return
+    if len(bm.edges) * m['steps'] > 6000000:
+        raise Broken('Cloth simulation exceeds 6M edge steps')
+    bm.verts.index_update()
+    pos = np.array([tuple(v.co) for v in bm.verts], dtype=np.float64)
+    prev = pos.copy()
+    a, b = np.array([(e.verts[0].index, e.verts[1].index) for e in bm.edges]).T
+    lengths = np.linalg.norm(pos[b]-pos[a], axis=1)
+    height = np.ptp(pos[:, 2])
+    axis = 2 if height > 1e-8 else 1
+    fixed = pos[:,axis] >= pos[:,axis].max() - m['pin']*np.ptp(pos[:,axis])
+    degree = np.maximum(1, np.bincount(np.concatenate((a,b)), minlength=len(pos)))[:,None]
+    weights = (~fixed).astype(float)
+    inv = 1/np.maximum(1, weights[a]+weights[b])
+    for i in range(m['steps']):
+        acc = np.array([0, m['wind']*(1+.4*math.sin(i*.15)), -m['gravity']])
+        pos, prev = pos + weights[:,None]*((pos-prev)*.985 + acc/3600), pos
+        for _ in range(6):
+            edge = pos[b]-pos[a]
+            corr = edge*((1-lengths/np.maximum(1e-9, np.linalg.norm(edge,axis=1)))*inv)[:,None]
+            delta = np.zeros_like(pos)
+            np.add.at(delta, a, corr)
+            np.add.at(delta, b, -corr)
+            pos += weights[:,None]*delta/degree
+    for v in bm.verts:
+        v.co = pos[v.index].tolist()
+
+
 def mod_move_verts(bm, m, ctx):
     bmesh.ops.translate(bm, vec=Vector(m['d']), verts=pick(bm.verts, m['verts'], 'điểm'))
 
