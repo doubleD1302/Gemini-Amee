@@ -209,6 +209,7 @@ function buildSystemPrompt({ specs, projectName, tree, fileCount, truncated, che
     folders ? '7. Đường dẫn luôn tương đối so với thư mục gốc dự án, dùng dấu `/`; file ở thư mục mở kèm có tiền tố `tên:/` (xem mục DỰ ÁN).'
       : '7. Đường dẫn luôn tương đối so với thư mục gốc dự án, dùng dấu `/`.',
     '8. Với nhiệm vụ nhiều bước, hãy gọi `plan` ĐẦU TIÊN và cập nhật khi tiến triển (mỗi lần gọi thay toàn bộ danh sách). `plan` chỉ để hiển thị cho người dùng, không thực thi gì và không thay thế các tool khác.',
+    '9. Trong câu trả lời và phần thân của `finish`, giữ nguyên URL web đầy đủ gồm cả tham số và #fragment. Đặt đường dẫn tệp, thư mục trong dấu nháy ngược, ví dụ `src/App.tsx:42` hoặc `./Thư mục ảnh/`, để người dùng bấm mở.',
     ...(language ? [language] : []),
     '',
     '## TOOL KHẢ DỤNG',

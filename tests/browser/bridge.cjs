@@ -16,6 +16,17 @@ const fixture = '<div class="input-area"><textarea aria-label="prompt"></textare
       q.textContent = prompt;
       const r = document.createElement('model-response');
       r.textContent = prompt === 'Long reply' ? 'ế'.repeat(180004) : 'Reply to ' + prompt;
+      if (prompt === 'Reply with links') {
+        const content = document.createElement('message-content');
+        const web = document.createElement('a');
+        web.href = 'https://example.org/a(b)?x=1&y=a%2Fb#step';
+        web.textContent = 'Web';
+        const folder = document.createElement('a');
+        folder.setAttribute('href', './My Art (2)/');
+        folder.textContent = 'Art';
+        content.append(web, ' / ', folder);
+        r.replaceChildren(content);
+      }
       document.querySelector('main').append(q, r);
     };
     turns.forEach(render);
@@ -597,6 +608,13 @@ test('repair renamed Gemini composer: diagnose, dry run, apply, send after reloa
   assert.equal(bridge.getJob(job.id).answer, 'Reply to hello');
   assert.deepEqual((await repair('undo')).current, {});
   assert.equal((await repair('inspect')).matched.composer, false);
+});
+
+test('the extension sends both labelled web and local destinations to Amee', { timeout: 30000 }, async t => {
+  const { bridge, conversation } = await openFixture(t);
+  const job = bridge.enqueue('links', 'Reply with links', [], { expectConversation: conversation });
+  await expect.poll(() => bridge.getJob(job.id).status, { timeout: 15000 }).toBe('final');
+  assert.equal(bridge.getJob(job.id).answer, '[Web](<https://example.org/a(b)?x=1&y=a%2Fb#step>) / [Art](<./My Art (2)/>)');
 });
 
 test('long prompts attach their data as a .txt file and keep the question in the chat box', { timeout: 45000 }, async t => {

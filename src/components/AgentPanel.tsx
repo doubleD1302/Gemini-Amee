@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { AgentAttachment, AgentPending, AgentState, AgentStep, CheckpointInfo, DiffHunkView, PreviousSession, WorktreeDiffResult, WorkspaceFolder } from '../types';
 import { LiveAgentProse, ProgressiveMarkdown } from './ProgressiveText';
+import { MarkdownRenderer, ReplySession } from './MarkdownRenderer';
 import { t } from '../i18n';
 import { RulesPanel } from './RulesPanel';
 import { GitPanel } from './GitPanel';
@@ -298,7 +299,7 @@ function FinishMessage({ step, changed, onOpenFile, fresh }: { step: AgentStep; 
   return (
     <div className="agent-step assistant agent-finish" role="status">
       <div className="agent-finish-head"><CircleCheck size={15} /> <strong>Đã hoàn thành</strong></div>
-      <ProgressiveMarkdown animate={fresh} revealFrom="" content={summary && summary !== 'Hoàn thành.' ? summary : 'Agent đã hoàn thành nhiệm vụ.'} onOpenFile={p => onOpenFile?.(p)} />
+      <ProgressiveMarkdown animate={fresh} revealFrom="" content={summary && summary !== 'Hoàn thành.' ? summary : 'Agent đã hoàn thành nhiệm vụ.'} onOpenFile={onOpenFile} />
       {changed.length > 0 && (
         <div className="agent-finish-files">
           <span>Đã thay đổi {changed.length} file:</span>
@@ -313,7 +314,7 @@ function StepRow({ step, onOpenFile, changed, fresh, preview }: { step: AgentSte
   const [open, setOpen] = useState(false);
   if (step.type === 'tool' && step.tool === 'finish' && step.status === 'done') return <FinishMessage step={step} changed={changed || []} onOpenFile={onOpenFile} fresh={fresh} />;
   if (step.type === 'assistant') {
-    return <div className="agent-step assistant"><ProgressiveMarkdown animate={fresh} revealFrom={preview} content={step.text || ''} onOpenFile={p => onOpenFile?.(p)} /></div>;
+    return <div className="agent-step assistant"><ProgressiveMarkdown animate={fresh} revealFrom={preview} content={step.text || ''} onOpenFile={onOpenFile} /></div>;
   }
   if (step.type === 'user') return <div className="agent-step user">{step.text}</div>;
   if (step.type === 'info') return <div className="agent-step info">{step.text}</div>;
@@ -728,6 +729,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         <div className="agent-note"><ShieldCheck size={13} /> Sửa file tự áp dụng.{state.policy.autoExec ? ' Lệnh terminal tự chạy; lệnh nguy hiểm vẫn hỏi bạn.' : ' Lệnh terminal vẫn luôn hỏi bạn.'}</div>
       )}
 
+      <ReplySession.Provider value={sessionId}>
       <div className="agent-scroll">
         {!hasRun && previous && (
           <div className="agent-resume">
@@ -817,7 +819,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
           </div>
         )}
 
-        {status === 'waiting_user' && state.question && <div className="agent-question">{state.question}</div>}
+        {status === 'waiting_user' && state.question && <div className="agent-question"><MarkdownRenderer reply content={state.question} /></div>}
         {status === 'error' && state.error && <div className="agent-step error">{state.error}</div>}
         {error && <div className="agent-step error">{error}</div>}
         {isTranscript && (status === 'error' || awaitingReply || (hasRun && !!onDelegateToCli)) && (
@@ -848,6 +850,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         )}
         <div ref={bottomRef} />
       </div>
+      </ReplySession.Provider>
 
       {!isTranscript && <div className="agent-composer">
         {canStart && (

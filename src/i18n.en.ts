@@ -174,6 +174,7 @@ export const en: Record<string, string> = {
   "Không tìm thấy file phù hợp.": "No matching files.",
   "Mở {path} tại dòng {line}": "Open {path} at line {line}",
   "Mở {path}": "Open {path}",
+  "Không mở được {path}. Hãy kiểm tra đường dẫn và dự án đang mở.": "Could not open {path}. Check the path and the current project.",
   "Bảng dữ liệu": "Data table",
   "Chú thích": "Footnotes",
   "Quay lại nội dung": "Back to reference",

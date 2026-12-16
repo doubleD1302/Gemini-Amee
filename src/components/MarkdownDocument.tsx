@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCheck, Copy, FileCode, Loader2, Terminal, Zap } from 'lucide-react';
+import { Check, CheckCheck, Copy, FileCode, FolderOpen, Loader2, Terminal, Zap } from 'lucide-react';
 import ReactMarkdown, { type Components, type ExtraProps, type Options, type UrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import { remarkTableBreaks } from '../utils/markdown';
+import { remarkReplyLinks, replyPath, webAddress, type ReplyPaths } from '../utils/replyLinks';
 import { getUiLanguage, t } from '../i18n';
 import 'katex/dist/katex.min.css';
 
-const remarkPlugins: Options['remarkPlugins'] = [remarkGfm, remarkMath, remarkTableBreaks];
+const remarkPlugins: NonNullable<Options['remarkPlugins']> = [remarkGfm, remarkMath, remarkTableBreaks];
 const rehypePlugins: Options['rehypePlugins'] = [[rehypeKatex, { trust: false }]];
 
 const NON_APPLY_LANGS = new Set([
@@ -31,7 +32,7 @@ interface CodeBlockProps {
   availableFiles?: { path: string }[];
   allowApply?: boolean;
   onProposeWrite?: (filePath: string, content: string) => Promise<void> | void;
-  onOpenFile?: (filePath: string) => void;
+  onOpenFile?: (filePath: string, line?: number) => void;
 }
 
 function parseFileTarget(language: string, rawCode: string, precedingContext = ''): { targetFile: string; cleanCode: string } {
@@ -276,6 +277,8 @@ function CodeBlock({
 
 type MarkdownOptions = {
   lines: string[];
+  replyPaths?: ReplyPaths;
+  sessionId?: string;
   activeFile?: string;
   availableFiles?: { path: string }[];
   availableSet: ReadonlySet<string>;
@@ -310,11 +313,40 @@ function MarkdownPre({ node, children }: React.ComponentProps<'pre'> & ExtraProp
 }
 
 function MarkdownCode({ children }: React.ComponentProps<'code'>) {
-  const { availableSet, onOpenFile } = React.useContext(OptionsContext);
-  if (typeof children === 'string' && onOpenFile && availableSet.has(children)) {
+  const { availableSet, onOpenFile, replyPaths } = React.useContext(OptionsContext);
+  if (!replyPaths && typeof children === 'string' && onOpenFile && availableSet.has(children)) {
     return <button type="button" className="inline-code clickable-file" onClick={() => onOpenFile(children)} title={t('Mở {path}', { path: children })}>{children}</button>;
   }
   return <code className="inline-code">{children}</code>;
+}
+
+function LocalLink({ path, children }: { path: string; children: React.ReactNode }) {
+  const { replyPaths, sessionId, onOpenFile } = React.useContext(OptionsContext);
+  const [error, setError] = useState('');
+  const open = async () => {
+    if (!replyPaths) return;
+    setError('');
+    try {
+      const result = await window.studio.openReplyPath(path, replyPaths.root, sessionId, !!onOpenFile);
+      if (result.kind === 'preview') onOpenFile?.(result.path, result.line);
+    } catch {
+      setError(t('Không mở được {path}. Hãy kiểm tra đường dẫn và dự án đang mở.', { path }));
+    }
+  };
+  return <>
+    <button type="button" className="md-link md-local" title={t('Mở {path}', { path })} onClick={open}>
+      <FolderOpen size={14} aria-hidden="true" />{children || path}
+    </button>
+    {error && <span role="alert" className="md-link-error">{error}</span>}
+  </>;
+}
+
+function MarkdownLink({ node: _node, href, className, children, ...props }: React.ComponentProps<'a'> & ExtraProps) {
+  if (!href) return <span>{children}</span>;
+  if (!href.startsWith('#') && !/^https?:\/\//i.test(href)) return <LocalLink path={href}>{children}</LocalLink>;
+  return <a {...props} className={className ? 'md-link ' + className : 'md-link'} href={href}
+    title={href.startsWith('#') ? props.title : href} target={href.startsWith('#') ? undefined : '_blank'}
+    rel="noopener noreferrer">{children || href}</a>;
 }
 
 const components: Components = {
@@ -325,25 +357,23 @@ const components: Components = {
       <table className="md-table" {...props} />
     </div>
   ),
-  a: ({ node: _node, href, className, children, ...props }) => href ? (
-    <a {...props} className={className ? 'md-link ' + className : 'md-link'} href={href}
-      target={href.startsWith('#') ? undefined : '_blank'} rel="noopener noreferrer">{children}</a>
-  ) : <span>{children}</span>,
+  a: MarkdownLink,
   // Hình ngoài chỉ được mở khi bấm. Ảnh Gemini tạo ra vẫn đi qua ReceivedFiles.
   img: ({ src, alt }) => {
     const label = alt ? t('Ảnh: {name}', { name: alt }) : t('Mở ảnh');
-    return typeof src === 'string' && src ? <a className="md-link" href={src} target="_blank" rel="noopener noreferrer">{label}</a> : <span>{label}</span>;
+    return <MarkdownLink href={typeof src === 'string' ? src : undefined}>{label}</MarkdownLink>;
   },
 };
 
-const urlTransform: UrlTransform = (url, key) => {
-  if (/^https?:\/\//i.test(url)) return url;
+const urlTransform = (paths?: ReplyPaths): UrlTransform => (url, key) => {
   if (key === 'href' && /^#[\w.:-]+$/.test(url)) return url;
-  return '';
+  return webAddress(url) || (paths && (key === 'href' || key === 'src') ? replyPath(url, paths) : '');
 };
 
 export interface MarkdownRendererProps {
   content: string;
+  replyPaths?: ReplyPaths;
+  sessionId?: string;
   activeFile?: string;
   availableFiles?: { path: string }[];
   allowApply?: boolean;
@@ -353,6 +383,8 @@ export interface MarkdownRendererProps {
 
 export default function MarkdownDocument({
   content,
+  replyPaths,
+  sessionId,
   activeFile,
   availableFiles,
   allowApply = false,
@@ -366,20 +398,20 @@ export default function MarkdownDocument({
   // Incoming snapshots also re-render the transcript. Only parse the document whose text changed.
   const document = React.useMemo(() => (
     <ReactMarkdown
-      remarkPlugins={remarkPlugins}
+      remarkPlugins={replyPaths ? [...remarkPlugins, [remarkReplyLinks, replyPaths]] : remarkPlugins}
       rehypePlugins={rehypePlugins}
       remarkRehypeOptions={{ clobberPrefix: 'amee-' + noteId + '-', footnoteLabel: t('Chú thích'), footnoteBackLabel: t('Quay lại nội dung') }}
       components={components}
-      urlTransform={urlTransform}
+      urlTransform={urlTransform(replyPaths)}
       skipHtml
     >
       {content}
     </ReactMarkdown>
-  ), [content, noteId, language]);
+  ), [content, noteId, language, replyPaths]);
   if (!content) return null;
 
   return (
-    <OptionsContext.Provider value={{ lines, activeFile, availableFiles, availableSet, allowApply, onProposeWrite, onOpenFile }}>
+    <OptionsContext.Provider value={{ lines, activeFile, availableFiles, availableSet, allowApply, onProposeWrite, onOpenFile, replyPaths, sessionId }}>
       <div className="markdown-content">
         {document}
       </div>

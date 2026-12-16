@@ -17,6 +17,7 @@ const { CheckpointStore } = require('./checkpoints.cjs');
 const { AgentRunner } = require('./agent.cjs');
 const { SessionStore } = require('./sessions.cjs');
 const { openInEditor } = require('./editor.cjs');
+const { webUrl, openReplyPath } = require('./reply-links.cjs');
 const { RulesStore } = require('./project-rules.cjs');
 const { ProjectStore, resolveFolder, sameFolder } = require('./projects.cjs');
 const git = require('./git.cjs');
@@ -398,7 +399,8 @@ function createWindow() {
   // Quay lại cửa sổ: số liệu hạn mức cũ hơn 30 giây được đọc lại ngay.
   for (const ev of ['focus', 'restore', 'show']) mainWindow.on(ev, () => { if (cliWatch) cliWatch.refreshAll(30_000); });
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    const target = webUrl(url);
+    if (target) void shell.openExternal(target);
     return { action:'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -748,6 +750,11 @@ app.whenReady().then(async () => {
     return activateWorkspace(index);
   });
   ipcMain.handle('studio:read-file', (_event, relative) => workspace.readProjectFile(requireWorkspace(), relative));
+  ipcMain.handle('studio:open-reply-path', (_event, value, expectedRoot, sid, preview) => {
+    if (expectedRoot !== currentRoot) throw new Error('Dự án đang mở đã thay đổi.');
+    const root = sid ? R(sid).getRoot() : currentRoot;
+    return openReplyPath(shell, root, value, preview === true && root === currentRoot);
+  });
   ipcMain.handle('studio:write-file', (_event, relative, content) => {
     const root = requireWorkspace();
     const res = workspace.writeProjectFile(root, relative, content);

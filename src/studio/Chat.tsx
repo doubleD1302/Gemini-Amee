@@ -93,7 +93,7 @@ function Message({ m }: { m: ChatMsg }) {
   return (
     <div className={`st-msg agent ${m.status || ''}`}>
       <header>{m.meta || 'AI'}{run && <span><Loader2 size={11} className="spin" />{m.step ? t(m.step) : t('Đang làm')}</span>}</header>
-      {m.text && <div className="st-md"><MarkdownRenderer content={m.text} /></div>}
+      {m.text && <div className="st-md"><MarkdownRenderer reply content={m.text} /></div>}
       {!run && m.score != null && <div className={`st-score ${m.pass ? 'ok' : 'warn'}`}>{m.pass ? <CircleCheck size={13} /> : <CircleAlert size={13} />}<b>{m.pass ? t('Đạt {s}/10', { s: m.score }) : t('Chưa đạt, {s}/10', { s: m.score })}</b><span>{t('sau {n} vòng', { n: m.rounds || 1 })}</span></div>}
       {!run && m.left && m.left.length > 0 && <div className="st-left-over"><b>{t('Còn chưa ổn')}</b><ul>{m.left.map((x, i) => <li key={i}>{diagnostic(x)}</li>)}</ul></div>}
       {m.judgeError && <p className="st-hint">{t('Không chấm được bằng AI: {e}', { e: diagnostic(m.judgeError) })}</p>}

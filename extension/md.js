@@ -184,9 +184,16 @@
       case 'DEL': case 'S': case 'STRIKE': { const s = inline(node, ctx).trim(); return s ? `~~${s}~~` : ''; }
       case 'CODE': return inlineCode(node.textContent || '');
       case 'A': {
-        const href = attr(node, 'href');
+        const href = attr(node, 'href').trim();
         const text = inline(node, ctx).trim();
-        return /^https?:\/\//i.test(href) && text ? `[${text}](${href})` : text;
+        if (!href || /[\x00-\x1f<>]/.test(href) || /^[\\/]{2}/.test(href)) return text;
+        const web = /^https?:\/\//i.test(href);
+        if (!web && /^[\w+.-]+:/.test(href) && !/^file:\/\/(?:localhost)?\/(?!\/)|^[\w.-]+:[\\/](?![\\/])/i.test(href)) return text;
+        const target = web ? href : href.replaceAll('\\', '/');
+        const label = (text || href).replace(/[[\]]/g, '\\$&');
+        // Angle delimiters preserve spaces and unmatched parentheses in Markdown destinations.
+        const destination = /[\s()]/.test(target) ? '<' + target + '>' : target;
+        return `[${label}](${destination})`;
       }
       case 'DIV': case 'SECTION': case 'ARTICLE': case 'MESSAGE-CONTENT': case 'LI':
         return inline(node, ctx) + '\n';

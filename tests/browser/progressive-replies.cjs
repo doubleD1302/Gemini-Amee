@@ -23,8 +23,61 @@ async function openStudio(t) {
     BrowserWindow.getAllWindows()[0].webContents.send(event, data);
   }, [channel, value]);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  return { app, page, emit };
+  return { app, page, emit, project };
 }
+
+test('Agent and CLI links open the exact browser, folder and file targets only on click', { timeout: 60000 }, async t => {
+  const { app, page, emit, project } = await openStudio(t);
+  const folder = path.join(project, 'Đồ họa (2)');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'mẫu.ts'), 'line one\nline two\n');
+  const url = 'https://example.org/a_(b)?q=A%20B&next=x%2Fy#part-2';
+  await app.evaluate(({ shell }) => {
+    globalThis.linkCalls = [];
+    shell.openExternal = async value => { globalThis.linkCalls.push(['browser', value]); };
+    shell.openPath = async value => { globalThis.linkCalls.push(['folder', value]); return ''; };
+    shell.showItemInFolder = value => { globalThis.linkCalls.push(['file', value]); };
+  });
+  const calls = () => app.evaluate(() => globalThis.linkCalls);
+  const change = async mode => {
+    await page.evaluate(mode => {
+      localStorage.setItem('gps.agentMode', mode === 'agent' ? '1' : '0');
+      localStorage.setItem('gps.cliMode', mode === 'cli' ? '1' : '0');
+    }, mode);
+    await page.reload();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  };
+  await change('agent');
+  await expect(page.locator('.agent-intro')).toBeVisible();
+  const agent = await page.evaluate(() => window.studio.agentFor('main').state());
+  const steps = [
+    { id: 'a', type: 'assistant', at: Date.now(), text: '[Tài liệu](' + url + ')' },
+    { id: 'b', type: 'tool', tool: 'finish', status: 'done', at: Date.now(),
+      text: '[Thư mục](<./Đồ họa (2)/>) và \x60Đồ họa (2)/mẫu.ts:2\x60. [Bị thiếu](./missing/)' }
+  ];
+  await emit('studio:agent', { ...agent, sessionId: 'main', id: 'links', status: 'done', steps });
+  const web = page.locator('.agent-step a.md-link');
+  const finish = page.locator('.agent-finish');
+  await expect(web).toHaveAttribute('href', url);
+  assert.deepEqual(await calls(), []);
+  await web.click();
+  await expect.poll(calls).toEqual([['browser', url]]);
+  await finish.getByRole('button', { name: 'Thư mục' }).press('Enter');
+  await expect.poll(calls).toEqual([['browser', url], ['folder', folder]]);
+  await finish.getByRole('button', { name: /mẫu\.ts:2/ }).click();
+  await expect(page.locator('.code-line.highlighted')).toContainText('line two');
+  await finish.getByRole('button', { name: 'Bị thiếu' }).click();
+  await expect(finish.getByRole('alert')).toContainText('missing');
+  await change('cli');
+  await expect(page.locator('.cli-transcript')).toBeVisible();
+  const cli = await page.evaluate(() => window.studio.cli.state('cli1'));
+  const item = { id: 'links', role: 'assistant', at: Date.now(), status: 'done', text: '\x60' + folder + '\x60 và \x60' + url + '\x60' };
+  await emit('studio:cli', { ...cli, status: 'done', items: [item] });
+  await page.locator('.cli-item.assistant .md-local').click();
+  await page.locator('.cli-item.assistant a.md-link').click();
+  await expect.poll(calls).toEqual([['browser', url], ['folder', folder], ['folder', folder], ['browser', url]]);
+  assert.equal(app.windows().length, 1);
+});
 
 test('live replies reveal between snapshots, keep the reading position and persist the final Markdown', { timeout: 60000 }, async t => {
   const { app, page, emit } = await openStudio(t);
@@ -107,7 +160,7 @@ test('Agent and CLI update live prose and finish with the complete formatted rep
   await emit('studio:agent', agent);
   const live = page.locator('.agent-live-prose');
   await expect(live).toHaveText(prose);
-  await expect(page.locator('.agent-live-tool-chip')).toContainText('read_file');
+  await expect(page.getByRole('listitem', { name: 'read_file: demo.ts' })).toContainText('read_file');
   const steps = [{ id: 'reply', type: 'assistant', text: prose + ' **Đã đọc.**', at: Date.now() }];
   await page.evaluate(() => {
     window.committed = new Promise(resolve => {

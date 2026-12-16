@@ -989,7 +989,7 @@
     }
     if (active === turn) {
       active = null;
-      setBadge('Amee đã huỷ yêu cầu này', 'ready');
+      setBadge('Amee đã huỷ yêu cầu này', 'done');
     }
   }
 
@@ -1422,7 +1422,8 @@
       const curModel = currentModelOnPage();
       const curThinking = currentThinkingOnPage();
       lastPassiveModel = curModel ? `${curModel}|${curThinking}` : lastPassiveModel;
-      if (lastPollOk) setBadge(`Sẵn sàng${curModel ? ` · ${curModel}${curThinking ? ' ' + curThinking : ''}` : ''}`, 'ready');
+      // The next long poll starts immediately. Keep the previous result visible until it returns.
+      if (lastPollOk && hudText?.dataset.status !== 'done') setBadge(`Sẵn sàng${curModel ? ` · ${curModel}${curThinking ? ' ' + curThinking : ''}` : ''}`, 'ready');
       const result = await api({ type: 'GPS_POLL', currentModel: curModel, currentThinking: curThinking, clientId: CLIENT_ID, wait: T.longPoll });
       lastPollOk = !result?.error;
       if (result?.error) outcome = 'error';

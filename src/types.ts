@@ -441,6 +441,7 @@ export interface StudioApi {
   chatHistory?: { load(): { data?: unknown; error?: string }; save(ids: string[], changed: ChatSession[]): { ok?: boolean; error?: string } };
   init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;activity?:WorkspaceActivity;restoreWarning?:string}>;
   chooseFolder():Promise<WorkspaceInfo|null>;
+  openReplyPath(value: string, root: string | null, sessionId: string | undefined, preview: boolean): Promise<{ kind: 'preview'; path: string; line?: number } | { kind: 'folder' | 'reveal' }>;
   readFile(path:string):Promise<{path:string;content:string;size:number}>;
   writeFile(path:string,content:string):Promise<{path:string;size:number;backup?:string|null;checkpoint?:string}>;
   search(query:string):Promise<SearchMatch[]>;

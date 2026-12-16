@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('studio', {
   },
   init: () => invoke('studio:init'),
   chooseFolder: () => invoke('studio:choose-folder'),
+  openReplyPath: (value, root, sid, preview) => invoke('studio:open-reply-path', value, root, sid, preview),
   projects: {
     history: () => invoke('projects:history'),
     openHistory: (project, root, id) => invoke('projects:open-history', project, root, id),

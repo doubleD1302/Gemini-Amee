@@ -992,7 +992,25 @@ button:disabled {
   color: var(--accent-cyan);
   text-decoration: underline;
   text-underline-offset: 3px;
+  overflow-wrap: anywhere;
 }
+.md-link .inline-code { color: inherit; white-space: normal; }
+.md-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.md-link.md-local {
+  display: inline;
+  max-width: 100%;
+  padding: 1px 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  text-align: inherit;
+  white-space: normal;
+  cursor: pointer;
+}
+.md-local > svg { margin-right: 4px; vertical-align: -2px; }
+.md-link:hover { background: rgba(56, 189, 248, 0.14); }
+.md-link-error { display: block; color: #fca5a5; font-size: .9em; overflow-wrap: anywhere; }
 
 .code-block-wrapper {
   margin: 10px 0;

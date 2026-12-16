@@ -17,7 +17,8 @@ import type {
   GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
 import type { AssistantSuggestion, AssistantWelcome, LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
-import { MarkdownRenderer } from './components/MarkdownRenderer';
+import { MarkdownRenderer, ReplyProject } from './components/MarkdownRenderer';
+import { indexReplyPaths } from './utils/replyLinks';
 import { ProgressiveMarkdown } from './components/ProgressiveText';
 import { useFollowOutput } from './components/useFollowOutput';
 import { OnboardingModal, type ModelOption, type ModeOption, type TabType } from './components/OnboardingModal';
@@ -2085,7 +2086,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     ? modelState.current
     : friendlyModelLabel(selectedModel);
 
+  const replyPaths = useMemo(() => indexReplyPaths(workspace), [workspace]);
+  const replyProject = useMemo(() => ({ paths: replyPaths, preview: studioOpen ? undefined : openFileAtLine }), [replyPaths, studioOpen, openFileAtLine]);
+
   return (
+    <ReplyProject.Provider value={replyProject}>
     <div className={studioOpen ? 'app-shell studio-on' : 'app-shell'}>
       {/* Unified Command Topbar */}
       <header className={window.studio.integratedTitlebar ? 'topbar integrated-titlebar' : 'topbar'}>
@@ -2821,7 +2826,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                               availableFiles={files}
                               allowApply={!isInFlightStatus(msg.status)}
                               onProposeWrite={handleProposeWriteFromChat}
-                              onOpenFile={p => void openFileAtLine(p)}
+                              onOpenFile={openFileAtLine}
                             />
                             <ReceivedFiles files={msg.files} fileErrors={msg.fileErrors} onNotice={inform} />
                             {msg.status === 'final' && msg.suggestions && msg.suggestions.items.length > 0 && msg.id === messages[messages.length - 1]?.id && (
@@ -3693,6 +3698,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       />
       <ShortcutDialog open={shortcutsOpen} shortcuts={shortcuts} onClose={() => setShortcutsOpen(false)} />
     </div>
+    </ReplyProject.Provider>
   );
 }
 

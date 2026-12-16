@@ -80,7 +80,7 @@ export function ProgressiveMarkdown({ animate, revealFrom, ...props }: MarkdownR
   animate: boolean; revealFrom?: string;
 }) {
   const visible = useProgressiveText(props.content, animate, revealFrom);
-  return <MarkdownRenderer {...props} content={visible} allowApply={props.allowApply && visible === props.content} />;
+  return <MarkdownRenderer reply {...props} content={visible} allowApply={props.allowApply && visible === props.content} />;
 }
 
 export function LiveAgentProse({ content, revealFrom, onVisible }: { content: string; revealFrom: string; onVisible: (text: string) => void }) {
