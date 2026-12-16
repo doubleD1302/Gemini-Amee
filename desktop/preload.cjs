@@ -67,6 +67,11 @@ contextBridge.exposeInMainWorld('studio', {
     reorder: (id, direction) => invoke('projects:reorder', id, direction),
     removeFolder: (id, root) => invoke('projects:remove-folder', id, root),
     setTogether: (id, root, on) => invoke('projects:together', id, root, on),
+    onActivity: callback => {
+      const listener = (_event, activity) => callback(activity);
+      ipcRenderer.on('studio:activity', listener);
+      return () => ipcRenderer.removeListener('studio:activity', listener);
+    },
     onWorkspace: callback => {
       const listener = (_event, index) => callback(index);
       ipcRenderer.on('studio:workspace', listener);

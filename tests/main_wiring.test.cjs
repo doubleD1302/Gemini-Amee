@@ -329,7 +329,10 @@ test('project IPC organizes folders, searches both sources and isolates jobs whe
     const pending = await invoke('studio:send', 'Chat work in the original folder', '', false);
     const opened = await invoke('projects:open', projectId);
     assert.equal(opened.workspace.root, secondary);
-    assert.equal(jobUpdates(pending.id).at(-1).status, 'cancelled');
+    assert.equal((await http('/v1/next')).job.id, pending.id);
+    await assert.rejects(async () => invoke('projects:remove', projectId), /phiên chạy/);
+    await http('/v1/result', 'POST', { id: pending.id, status: 'final', text: 'Background answer' });
+    assert.equal(jobUpdates(pending.id).at(-1).answer, 'Background answer');
     assert.match((await invoke('studio:read-file', 'secondary.txt')).content, /secondary project needle/);
     assert.equal(new ProjectStore(path.join(userData, 'projects.json')).restore(), secondary);
     assert.equal((await invoke('studio:init')).projects.projects.find(p => p.id === projectId).name, 'Dự án thử');
@@ -414,7 +417,7 @@ test('a late reply in an earlier chat cannot change the active conversation for 
   await invoke('studio:cancel', job.id);
 });
 
-test('terminal over IPC: user-started background process, log reads, input, stop; switching project stops everything', async () => {
+test('terminal over IPC: user-started background process, log reads, input, stop; switching folders keeps the original process isolated', async () => {
   const echo = `node -e "console.log('ready');process.stdin.on('data',d=>console.log('echo:'+String(d).trim()))"`;
   const p = await invoke('term:start', echo, 'demo');
   assert.equal(p.status, 'running');
@@ -429,14 +432,27 @@ test('terminal over IPC: user-started background process, log reads, input, stop
   assert(sent.some(s => s.ch === 'studio:terminal'), 'renderer receives live terminal updates');
   await assert.rejects(async () => invoke('term:read', 'p9999'), /Không có tiến trình/);
   await assert.rejects(async () => invoke('term:start', '   '), /Thiếu lệnh/);
-  // đổi project → mọi tiến trình nền bị dừng
-  await invoke('studio:choose-folder');
+  const { projects: { active } } = await invoke('studio:init');
+  const other = path.join(userData, 'other-terminal');
+  fs.mkdirSync(other);
+  chosenFolders = [other];
+  try {
+    await invoke('studio:choose-folder');
+    assert.deepEqual(await invoke('term:list'), []);
+    await invoke('term:stop-all');
+    await invoke('projects:open', active.projectId, active.root);
+    assert.equal((await invoke('term:list')).find(x => x.id === p.id).status, 'running');
+    await invoke('term:send', p.id, 'back');
+    for (let i = 0; i < 60 && !(await invoke('term:read', p.id)).text.includes('echo:back'); i++) await sleep(30);
+    assert.match((await invoke('term:read', p.id)).text, /echo:back/);
+    await invoke('term:stop', p.id);
+  } finally { chosenFolders = [project]; }
   for (let i = 0; i < 200 && (await invoke('term:list')).some(x => x.status === 'running'); i++) await sleep(50);
   assert.equal((await invoke('term:list')).some(x => x.status === 'running'), false);
   await sleep(1500);   // Windows: để taskkill nhả thư mục làm việc trước khi test dọn dẹp
 });
 
-test('parallel sessions over IPC: separate runners, sessionId on every state event, at most 3, main cannot be closed, project switch drops the extras', async () => {
+test('parallel sessions over IPC: separate runners, sessionId on every state event, at most 3, main cannot be closed, reopening the same folder preserves its sessions', async () => {
   assert.deepEqual((await invoke('agent:sessions')).map(s => s.id), ['main']);
   const s2 = await invoke('agent:new-session');
   assert.equal(s2, 's2');
@@ -457,9 +473,10 @@ test('parallel sessions over IPC: separate runners, sessionId on every state eve
   const left = await invoke('agent:close-session', 's3');
   assert.deepEqual(left.map(s => s.id), ['main', 's2']);
   await assert.rejects(async () => invoke('agent:state', 's3'), /Phiên không tồn tại/);
-  // đổi project → phiên song song thuộc project cũ bị bỏ
   await invoke('studio:choose-folder');
-  assert.deepEqual((await invoke('agent:sessions')).map(s => s.id), ['main']);
+  assert.deepEqual((await invoke('agent:sessions')).map(s => s.id), ['main', 's2']);
+  assert.equal((await invoke('agent:state', 's2')).attachments.length, 1);
+  await invoke('agent:close-session', 's2');
 });
 
 test('web preview over IPC: invalid or non-local URLs are refused before any window exists; capture needs an open page', async () => {
@@ -560,7 +577,7 @@ test('reply language reaches Chat and Agent, including a changed setting on resu
   await invoke('agent:reset');
 });
 
-test('v0.3.0 IPC upgrades: studio:cancel, cross-session chat isolation + priorMessages, agent:propose-write, agent:reset, and workspace switch scrub', async () => {
+test('v0.3.0 IPC upgrades: studio:cancel, cross-session chat isolation + priorMessages, agent:propose-write, agent:reset, and workspace isolation', async () => {
   for (const ch of ['studio:cancel', 'studio:reset-chat', 'agent:reset', 'agent:propose-write']) {
     assert(handlers.has(ch), 'missing handler: ' + ch);
   }
@@ -594,9 +611,13 @@ test('v0.3.0 IPC upgrades: studio:cancel, cross-session chat isolation + priorMe
   assert.equal((await invoke('agent:state')).pending.some(p => p.id === prop.id && p.source === 'vibe'), true);
   assert(sent.slice(beforeLen).some(s => s.ch === 'studio:attention' && s.payload.kind === 'proposal'));
 
-  // 4) Switching workspace scrubs pending proposals and resets chatActive
+  // 4) Pending proposals are visible only in the workspace that owns them.
+  chosenFolders = [path.join(userData, 'other-terminal')];
   await invoke('studio:choose-folder');
-  assert.equal((await invoke('agent:state')).pending.length, 0, 'workspace change must clear pending proposals from previous folder');
+  assert.equal((await invoke('agent:state')).pending.length, 0);
+  chosenFolders = [project];
+  await invoke('studio:choose-folder');
+  assert.ok((await invoke('agent:state')).pending.some(p => p.id === prop.id));
   await invoke('agent:reset', 'main');
   assert.equal((await invoke('agent:state')).status, 'idle');
 
@@ -679,9 +700,81 @@ test('switching projects restores a worktree with unpublished edits and its own 
   chosenFolders = [fixture];
   await invoke('studio:choose-folder');
   assert.equal((await invoke('agent:state', slot)).worktree.path, state.worktree.path);
-  assert.equal((await invoke('agent:previous', slot)).queued, 1);
+  assert.equal((await invoke('agent:state', slot)).queue.length, 1);
   const changes = await invoke('agent:worktree-diff', slot);
   assert.deepEqual(changes.files.map(f => f.path), ['one.txt']);
   assert.equal(fs.readFileSync(path.join(fixture, 'one.txt'), 'utf8'), 'initial');
   chosenFolders = [project];
+});
+
+test('two live main agents and a chat retry keep their own roots and events', async () => {
+  const choose = async name => {
+    const dir = path.join(userData, name);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, name + '.ts'), 'export const value = 1;');
+    chosenFolders = [dir];
+    await invoke('studio:choose-folder');
+    return (await invoke('studio:init')).projects.active;
+  };
+  const a = await choose('rootAlpha');
+  const options = { sessionId: 'chat-alpha', workspaceRoot: a.root };
+  const chat = await invoke('studio:send', 'Chat A', '', false, options);
+  assert.equal((await http('/v1/next')).job.id, chat.id);
+  await invoke('agent:start', 'Agent A');
+  const agentA = (await http('/v1/next')).job;
+  const b = await choose('rootBeta');
+  assert.equal((await invoke('agent:state')).status, 'idle');
+  await invoke('agent:start', 'Agent B');
+  const agentB = (await http('/v1/next')).job;
+  assert.notEqual(agentA.sessionId, agentB.sessionId);
+  assert.deepEqual(new Set((await invoke('studio:init')).activity.roots), new Set([a.root, b.root]));
+  await http('/v1/result', 'POST', { id: chat.id, status: 'error', code: 'conversation_mismatch', text: 'retry' });
+  const retry = (await http('/v1/next')).job;
+  assert.equal(retry.id, chat.id);
+  assert.match(retry.prompt, /rootAlpha\.ts/);
+  assert.doesNotMatch(retry.prompt, /rootBeta\.ts/);
+  await http('/v1/result', 'POST', { id: chat.id, status: 'final', text: 'ok', conversationUrl: 'https://gemini.google.com/app/alpha' });
+  await assert.rejects(async () => invoke('studio:prepare', 'wrong chat', '', true, { ...options, sessionId: 'b' }));
+  const queued = await invoke('studio:send', 'queued A', '', true, options);
+  const queuedJob = (await http('/v1/next')).job;
+  assert.equal(queuedJob.id, queued.id);
+  assert.equal(queuedJob.expectConversation, 'https://gemini.google.com/app/alpha');
+  await http('/v1/result', 'POST', { id: queued.id, status: 'final', text: 'queue completed' });
+  assert.equal((await invoke('studio:init')).workspace.root, b.root);
+  const start = sent.length;
+  const fence = String.fromCharCode(96).repeat(3);
+  await http('/v1/result', 'POST', { id: agentA.id, status: 'final', text: fence + 'gps-tool\ntool: finish\n---\nDone A\n' + fence });
+  for (let i = 0; i < 80 && (await invoke('studio:init')).activity.roots.includes(a.root); i++) await sleep(20);
+  assert.equal(sent.slice(start).some(ev => ev.ch === 'studio:agent' && ev.payload.goal === 'Agent A'), false);
+  assert.equal((await invoke('agent:state')).status, 'running');
+  await invoke('agent:cancel');
+  await invoke('projects:open', a.projectId);
+  assert.equal((await invoke('agent:state')).status, 'done');
+  assert.equal((await invoke('agent:state')).goal, 'Agent A');
+  const follow = await invoke('studio:send', 'follow up A', '', true);
+  assert.equal((await http('/v1/next')).job.expectConversation, 'https://gemini.google.com/app/alpha');
+  await invoke('studio:cancel', follow.id);
+  await invoke('projects:open', b.projectId);
+  assert.equal((await invoke('agent:state')).status, 'cancelled');
+  chosenFolders = [project];
+});
+
+test('an asset task finishes in its own library after switching folders', async () => {
+  const a = (await invoke('studio:init')).projects.active;
+  const asset = await invoke('asset:create', { name: 'Alpha art', kind: 'image' });
+  await http('/v1/next');
+  await invoke('asset:chat', asset.id, { text: 'Check art', brain: { kind: 'gemini' } });
+  let job;
+  for (let i = 0; !job && i < 40; i++) {
+    job = (await http('/v1/next')).job;
+    if (!job) await sleep(20);
+  }
+  assert.ok(job);
+  await invoke('studio:choose-folder');
+  assert.ok(!(await invoke('asset:list')).some(item => item.id === asset.id));
+  const fence = String.fromCharCode(96).repeat(3);
+  await http('/v1/result', 'POST', { id: job.id, status: 'final', text: fence + 'gps-tool\ntool: finish\n---\n{"note":"Studio finished"}\n' + fence });
+  for (let i = 0; i < 100 && (await invoke('studio:init')).activity.roots.includes(a.root); i++) await sleep(20);
+  await invoke('projects:open', a.projectId, a.root);
+  assert.equal((await invoke('asset:open', asset.id)).chat.at(-1).text, 'Studio finished');
 });

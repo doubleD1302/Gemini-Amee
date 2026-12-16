@@ -1,6 +1,7 @@
 export interface ProjectFile { path:string; name:string; size:number; }
 /** Thư mục mở kèm thư mục chính; file trong đó có đường dẫn `alias:/…`. */
 export interface WorkspaceFolder { alias: string; name: string; root: string; fileCount: number; readOnly: boolean; missing: boolean; }
+export interface WorkspaceActivity { roots: string[]; profiles: string[]; }
 export interface WorkspaceInfo { name:string; root:string; files:ProjectFile[]; skipped:number; truncated:boolean; folders?: WorkspaceFolder[]; }
 export interface ProjectAction { name: string; command: string; }
 export interface LocalProject {
@@ -31,6 +32,7 @@ export interface ProjectsApi {
   reorder(id: string, direction: -1 | 1): Promise<ProjectLibrary>;
   removeFolder(id: string, root: string): Promise<ProjectLibrary>;
   setTogether?(id: string, root: string, on: boolean): Promise<ProjectLibrary>;
+  onActivity?(callback: (activity: WorkspaceActivity) => void): () => void;
   onWorkspace?(callback: (index: WorkspaceInfo | null) => void): () => void;
   remove(id: string): Promise<ProjectLibrary>;
   reveal(id: string, root?: string): Promise<boolean>;
@@ -313,6 +315,7 @@ export interface RulesApi {
   revoke(): Promise<ProjectRules>;
 }
 export interface ChatSendOptions {
+  workspaceRoot?: string;
   sessionId?: string;
   attachments?: { name: string; base64: string }[];
   priorMessages?: Array<{ role: MessageRole; text: string }>;
@@ -436,7 +439,7 @@ export interface StudioApi {
   assistant?: AssistantApi;
   installLanguage?: () => string;
   chatHistory?: { load(): { data?: unknown; error?: string }; save(ids: string[], changed: ChatSession[]): { ok?: boolean; error?: string } };
-  init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;restoreWarning?:string}>;
+  init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;activity?:WorkspaceActivity;restoreWarning?:string}>;
   chooseFolder():Promise<WorkspaceInfo|null>;
   readFile(path:string):Promise<{path:string;content:string;size:number}>;
   writeFile(path:string,content:string):Promise<{path:string;size:number;backup?:string|null;checkpoint?:string}>;

@@ -26,15 +26,15 @@ import './CliWorkspace.css';
 // profileId = mặc định cho phiên mới; bySession = profile riêng của từng phiên (phiên này đổi CLI không kéo phiên khác theo).
 interface Prefs { profileId: string; bySession: Record<string, string>; switchSeen?: Record<string, number>; model: Record<string, string>; effort: Record<string, string>; speed: Record<string, boolean>; }
 const PREFS_KEY = 'gps.cliPrefs';
-function readPrefs(): Prefs {
+function readPrefs(key: string): Prefs {
   try {
-    const v = JSON.parse(window.localStorage.getItem(PREFS_KEY) || '{}');
+    const v = JSON.parse(window.localStorage.getItem(key) || window.localStorage.getItem(PREFS_KEY) || '{}');
     const bySession: Record<string, string> = {};
     if (v.bySession && typeof v.bySession === 'object') for (const [k, id] of Object.entries(v.bySession)) if (typeof id === 'string') bySession[k] = id;
     return { profileId: typeof v.profileId === 'string' ? v.profileId : '', bySession, switchSeen: v.switchSeen && typeof v.switchSeen === 'object' ? v.switchSeen : {}, model: v.model && typeof v.model === 'object' ? v.model : {}, effort: v.effort && typeof v.effort === 'object' ? v.effort : {}, speed: v.speed && typeof v.speed === 'object' ? v.speed : {} };
   } catch { return { profileId: '', bySession: {}, model: {}, effort: {}, speed: {} }; }
 }
-function writePrefs(p: Prefs) { try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* bỏ qua */ } }
+function writePrefs(key: string, p: Prefs) { try { window.localStorage.setItem(key, JSON.stringify(p)); } catch { /* bỏ qua */ } }
 
 const EFFORT_LABEL: Record<string, string> = { low: 'Thấp', medium: 'Vừa', high: 'Cao', xhigh: 'Rất cao', max: 'Tối đa', ultra: 'Ultra', minimal: 'Tối thiểu', none: 'Không' };
 const KIND_NAME: Record<CliKind, string> = { codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' };
@@ -153,7 +153,8 @@ function WorkingLine({ kind, startedAt, activeAt, pending }: { kind: string; sta
   );
 }
 
-export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, onConsumeHandoff, onToast, onFilesChanged, preferKind, onConsumePreferKind, onUseGemini, onNewSession, runningProfileIds = [] }: {
+export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspaceOpen, handoffPrompt, onConsumeHandoff, onToast, onFilesChanged, preferKind, onConsumePreferKind, onUseGemini, onNewSession, runningProfileIds = [] }: {
+  prefsKey?: string;
   sessionId: string;
   state: CliSessionState | undefined;
   workspaceOpen: boolean;
@@ -172,7 +173,7 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
   runningProfileIds?: string[];
 }) {
   const [profiles, setProfiles] = useState<CliProfile[]>([]);
-  const [prefs, setPrefs] = useState<Prefs>(readPrefs);
+  const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(prefsKey));
   const [models, setModels] = useState<Record<string, CliModels | { error: string }>>({});
   const quotas = useCliQuotas();
   const now = useNow();
@@ -192,14 +193,14 @@ export function CliWorkspace({ sessionId, state, workspaceOpen, handoffPrompt, o
 
   const profileId = sessionProfileId(prefs, sessionId, state?.profileId, profiles);
   const profile = profiles.find(p => p.id === profileId) || null;
-  const updatePrefs = useCallback((patch: (p: Prefs) => Prefs) => setPrefs(prev => { const next = patch(prev); writePrefs(next); return next; }), []);
+  const updatePrefs = useCallback((patch: (p: Prefs) => Prefs) => setPrefs(prev => { const next = patch(prev); writePrefs(prefsKey, next); return next; }), [prefsKey]);
 
   // Amee vừa tự chuyển profile vì hết hạn mức: ô Profile đi theo, để tin nhắn sau nối tiếp đúng hội thoại ở tài khoản mới.
   const switched = state?.switched, usedModel = state?.model || '', usedEffort = state?.effort || '', usedSpeed = !!state?.speed;
   useEffect(() => {
     if (!switched) return;
-    setPrefs(prev => { const next = followSwitch(prev, sessionId, switched, { model: usedModel, effort: usedEffort, speed: usedSpeed }); if (next !== prev) writePrefs(next); return next; });
-  }, [switched, sessionId, usedModel, usedEffort, usedSpeed]);
+    setPrefs(prev => { const next = followSwitch(prev, sessionId, switched, { model: usedModel, effort: usedEffort, speed: usedSpeed }); if (next !== prev) writePrefs(prefsKey, next); return next; });
+  }, [switched, sessionId, prefsKey, usedModel, usedEffort, usedSpeed]);
 
   const loadModels = useCallback((id: string, refresh = false) => {
     window.studio.cli.models(id, refresh)

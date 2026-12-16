@@ -60,6 +60,7 @@ class AgentRunner extends EventEmitter {
     this.setReplyLanguage(deps.replyLanguage);
     this.detectChecks = deps.detectChecks || null; // tuỳ chọn, để test ghi đè
     this.slot = deps.slot || '';                   // '' = phiên chính; 's2','s3'... = phiên song song (lưu bền riêng)
+    this.bridgeSession = deps.bridgeSession || this.slot || 'main';
     this.isMulti = deps.isMulti || (() => false);
     // Cách gửi prompt dài (Cài đặt): { mode: 'auto'|'inline'|'file', threshold }. Xem desktop/delivery.cjs.
     this.deliveryPolicy = typeof deps.deliveryPolicy === 'function' ? deps.deliveryPolicy : () => ({ mode: 'auto', threshold: DEFAULT_DELIVERY_THRESHOLD });  // true khi có >1 phiên: extension được phép tự chuyển sang đúng cuộc trò chuyện
@@ -218,7 +219,7 @@ class AgentRunner extends EventEmitter {
     if (fileDelivery) this.pushStep({ type: 'info', text: `Prompt dài → gửi phần dữ liệu thành tệp đính kèm ${plan.file.name} (${plan.movedChars.toLocaleString('vi-VN')} ký tự).` });
     const job = this.bridge.enqueue(this.run.goal.slice(0, 120), prompt, [], {
       kind: 'agent', newChat, expectConversation: newChat ? null : this.run.conversationUrl, attachments, fileDelivery,
-      session: this.slot || 'main', navigate: !!this.isMulti()
+      session: this.bridgeSession, navigate: !!this.isMulti()
     });
     this._sentRequirements = requirements;
     this.run.jobId = job.id;

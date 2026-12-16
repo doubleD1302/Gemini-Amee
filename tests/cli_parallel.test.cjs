@@ -154,3 +154,44 @@ test('UI: picking another CLI in a busy session opens a new session; profile cho
   const choose = app.slice(app.indexOf('const chooseAgentBackend'), app.indexOf('const chooseAgentBackend') + 700);
   assert.match(choose, /openCliForTask\(b,/);
 });
+
+test('cli1 runs in two folders and a queued task keeps its original cwd and history', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-par-'));
+  cleanup.push(home);
+  const a = path.join(home, 'a'), b = path.join(home, 'b');
+  for (const dir of [a, b, path.join(home, '.codex-main')]) fs.mkdirSync(dir);
+  const profiles = new CliProfileStore(path.join(home, 'ud', 'cli.json'), { home });
+  const sp = manualSpawn(), saved = [];
+  let root = a;
+  const svc = new cliLib.CliService({
+    profiles, getRoot: () => root, getFolders: dir => [{ alias: 'extra', root: dir + '-extra' }],
+    sessionDir: path.join(home, 'sessions'), onSave: (dir, slot, data) => saved.push({ dir, slot, data }),
+    env: { PATH: '', GPS_CODEX_EXE: process.execPath }, spawnImpl: sp.impl
+  });
+  const opts = { profileId: 'codex:main' };
+  const first = svc.session('cli1');
+  first.send('A one', opts);
+  first.enqueue('A two', opts);
+  root = b;
+  const second = svc.session('cli1');
+  assert.notEqual(first, second);
+  second.send('B one', opts);
+  assert.equal([...svc.allSessions()].length, 2);
+  const finish = i => sp.children[i].child.finish([{ type: 'turn.completed', usage: {} }]);
+  finish(0);
+  for (let i = 0; i < 50 && sp.children.length < 3; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(sp.children.map(c => c.opts.cwd), [a, b, a]);
+  assert.ok(sp.children[2].args.includes(a + '-extra'));
+  assert.equal(second.snapshot().status, 'running');
+  finish(1);
+  assert.equal(first.snapshot().status, 'running');
+  finish(2);
+  assert.ok(saved.some(row => row.dir === a && row.data.items.some(item => item.text === 'A two')));
+  assert.ok(saved.filter(row => row.dir === b).every(row => !row.data.items.some(item => item.text === 'A two')));
+  svc.closeSession('cli1');
+  root = a;
+  assert.equal(svc.session('cli1'), first);
+  assert.equal(first.snapshot().status, 'done');
+  svc.disposeAll();
+  assert.equal([...svc.allSessions()].length, 0);
+});

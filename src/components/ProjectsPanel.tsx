@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Bot, ExternalLink, Folder, FolderOpen, FolderPlus, Folders, MessageSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings2, TerminalSquare, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Bot, ExternalLink, Folder, FolderOpen, FolderPlus, Folders, LoaderCircle, MessageSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings2, TerminalSquare, X } from 'lucide-react';
 import type { ChatSession, LocalProject, ProjectAction, ProjectHistoryRow, ProjectLibrary, ProjectsApi, ProjectSearchResult } from '../types';
 import { t } from '../i18n';
 import { folderName, projectContains, sameProjectFolder } from '../utils/projects';
@@ -27,6 +27,7 @@ interface ListProps {
   library: ProjectLibrary;
   chats: ChatSession[];
   history: ProjectHistoryRow[];
+  runningRoots?: string[];
   activeId?: string | null;
   onChat: (id: string) => void;
   onHistory: (project: LocalProject, row: ProjectHistoryRow) => void;
@@ -44,7 +45,7 @@ interface ListProps {
 
 export type ProjectRowTarget = { kind: 'chat'; id: string; project: LocalProject } | { kind: 'work'; id: string; project: LocalProject; row: ProjectHistoryRow };
 
-export function ProjectSidebar({ library, chats, history, activeId, onChat, onHistory, onNew, onAdd, onOpen, onDetails, onRowMenu, menuKey, renameField }: ListProps) {
+export function ProjectSidebar({ library, chats, history, runningRoots = [], activeId, onChat, onHistory, onNew, onAdd, onOpen, onDetails, onRowMenu, menuKey, renameField }: ListProps) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const list = matchingProjects(library.projects, query);
@@ -62,6 +63,7 @@ export function ProjectSidebar({ library, chats, history, activeId, onChat, onHi
         <section className="project-list-section" key={group.id} aria-label={group.title || t('Dự án')}>
           {group.title && <h3>{group.title}</h3>}
           {group.items.map(project => {
+            const running = runningRoots.some(root => projectContains(project, root));
             const selectedProject = library.active?.projectId === project.id;
             const rows = [
               ...chats.filter(chat => !chat.archived && projectContains(project, chat.workspaceRoot) && chat.messages.length > 0)
@@ -78,7 +80,7 @@ export function ProjectSidebar({ library, chats, history, activeId, onChat, onHi
             return <div className="project-branch" key={project.id}>
             <div className={'project-sidebar-row' + (selectedProject ? ' active' : '')}>
               <button type="button" className="project-pick" onClick={() => onOpen(project.id)} title={project.folders[0]}>
-                {library.active?.projectId === project.id ? <FolderOpen size={16} /> : <Folder size={16} />}
+                {running ? <LoaderCircle size={16} className="spin" aria-label={t('Đang chạy')} /> : selectedProject ? <FolderOpen size={16} /> : <Folder size={16} />}
                 <span>{project.name}</span>
               </button>
               <div className="project-row-tools"><button type="button" className="project-icon" onClick={() => onNew(project)} title={t('Cuộc trò chuyện mới')} aria-label={t('Cuộc trò chuyện mới') + ' · ' + project.name}><Plus size={14} /></button>
@@ -121,6 +123,7 @@ interface ManagerProps {
   library: ProjectLibrary;
   sessions: ChatSession[];
   history: ProjectHistoryRow[];
+  runningRoots?: string[];
   onOpenWork: (project: LocalProject, row: ProjectHistoryRow) => Promise<boolean>;
   activeSessionId: string | null;
   api: ProjectsApi;

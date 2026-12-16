@@ -13,7 +13,7 @@ import {
 import type {
   AgentState,
   CliSessionState,
-  BridgeConnection, WorkspaceFolder, FolderStats, ChatMessage, ChatSession, GeminiModelState,
+  BridgeConnection, WorkspaceActivity, WorkspaceFolder, FolderStats, ChatMessage, ChatSession, GeminiModelState,
   GeminiTool, Job, Prepared, ProjectFile, SearchMatch, SessionInfo, UploadSource, WorkspaceInfo
 } from './types';
 import type { AssistantSuggestion, AssistantWelcome, LocalProject, ProjectHistoryRow, ProjectLibrary } from './types';
@@ -47,7 +47,7 @@ import { GeminiToolsMenu, GeminiToolChip, MEDIA_TOOLS, GEMINI_TOOLS } from './co
 import { ReceivedFiles } from './components/ReceivedFiles';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ProjectManager, ProjectSidebar, type ProjectRowTarget } from './components/ProjectsPanel';
-import { preferredProjectChat, projectContains, rememberProjectChat, sameProjectFolder, sessionForFolder } from './utils/projects';
+import { preferredProjectChat, projectContains, projectFolderKey, rememberProjectChat, sameProjectFolder, sessionForFolder } from './utils/projects';
 import { ShortcutDialog } from './components/ShortcutSettings';
 import { getUiLanguage, setUiLanguage, t, type UiLanguage } from './i18n';
 import { comboFromEvent, combosFor, findShortcut, formatCombo, loadShortcuts, matchCombo, saveShortcuts, type ShortcutId, type ShortcutOverrides } from './utils/shortcuts';
@@ -66,6 +66,18 @@ import { applyMention, mentionChoices, extractMentions, findMentionAt, rankMenti
 
 /** Studio (3D/2D) nạp khi mở lần đầu để không làm nặng lần mở app. */
 const Studio = lazy(() => import('./studio/Studio'));
+
+function folderCliIds(root?: string): string[] {
+  try {
+    const raw = localStorage.getItem('gps.cliSessions:' + projectFolderKey(root)) ?? localStorage.getItem('gps.cliSessions');
+    const ids = JSON.parse(raw || '[]');
+    if (Array.isArray(ids)) {
+      const valid = ids.filter(id => typeof id === 'string' && /^cli\d{1,3}$/.test(id)).slice(0, 8);
+      if (valid.length) return valid;
+    }
+  } catch { /* dùng phiên mặc định */ }
+  return ['cli1'];
+}
 
 const NO_FOLDERS: WorkspaceFolder[] = [];
 type Message = ChatMessage;
@@ -221,6 +233,8 @@ function MainApp() {
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [projectLibrary, setProjectLibrary] = useState<ProjectLibrary>({ projects: [], active: null });
+  const [activity, setActivity] = useState<WorkspaceActivity>({ roots: [], profiles: [] });
+  useEffect(() => window.studio.projects?.onActivity?.(setActivity), []);
   const [workHistory, setWorkHistory] = useState<ProjectHistoryRow[]>([]);
   const [historyPreview, setHistoryPreview] = useState<{ title: string; text: string } | null>(null);
   useEffect(() => {
@@ -310,9 +324,9 @@ function MainApp() {
   const [chatCarryId, setChatCarryId] = useState<string | null>(null);
   // Phiên CLI (Codex / Antigravity / OpenCode) chạy thẳng trong thư mục project; danh sách id phiên nhớ trong localStorage.
   const [cliMode, setCliModeState] = useState<boolean>(() => readBoolPref('gps.cliMode', false));
-  const [cliIds, setCliIds] = useState<string[]>(() => {
-    try { const v = JSON.parse(window.localStorage.getItem('gps.cliSessions') || '[]'); return Array.isArray(v) && v.length ? v.filter((x: unknown) => typeof x === 'string' && /^cli\d{1,3}$/.test(x)).slice(0, 8) : ['cli1']; } catch { return ['cli1']; }
-  });
+  const [cliIds, setCliIds] = useState<string[]>(['cli1']);
+  const cliPrefsKey = 'gps.cliPrefs:' + projectFolderKey(workspace?.root);
+  const folderViews = useRef(new Map<string, { agent: boolean; cli: boolean; agentId: string; cliId: string }>());
   const [activeCliId, setActiveCliId] = useState<string>('cli1');
   const [cliStates, setCliStates] = useState<Record<string, CliSessionState>>({});
   const cliLive = useRef<Record<string, CliSessionState>>({});   // bản mới nhất đã nhận, để ghép cập nhật từng phần
@@ -389,17 +403,26 @@ function MainApp() {
     setCliMode(false);
     try { window.localStorage.setItem('gps.agentMode', on ? '1' : '0'); } catch {}
   }, [setCliMode]);
-  useEffect(() => { try { window.localStorage.setItem('gps.cliSessions', JSON.stringify(cliIds)); } catch { /* bỏ qua */ } }, [cliIds]);
+  useEffect(() => {
+    if (!workspace?.root) return;
+    const key = projectFolderKey(workspace.root);
+    folderViews.current.set(key, { agent: agentMode, cli: cliMode, agentId: activeAgentId, cliId: activeCliId });
+    try { localStorage.setItem('gps.cliSessions:' + key, JSON.stringify(cliIds)); } catch { /* bỏ qua */ }
+  }, [workspace?.root, cliIds, activeCliId, activeAgentId, agentMode, cliMode]);
   useEffect(() => {
     if (!cliIds.includes(activeCliId)) setActiveCliId(cliIds[0] || 'cli1');
   }, [cliIds, activeCliId]);
   useEffect(() => {
-    if (!window.studio?.cli) return undefined;
+    if (!window.studio?.cli || !workspace?.root) return undefined;
     let alive = true;
-    const put = (id: string, st: CliSessionState) => { cliLive.current[id] = st; setCliStates(prev => ({ ...prev, [id]: st })); };
+    const put = (id: string, st: CliSessionState) => {
+      if (!alive || !sameProjectFolder(workspace.root, workspaceRootRef.current)) return;
+      cliLive.current[id] = st;
+      setCliStates(prev => ({ ...prev, [id]: st }));
+    };
     for (const id of cliIds) window.studio.cli.state(id).then(st => { if (alive) put(id, st); }).catch(() => undefined);
     const off = window.studio.cli.onState(st => {
-      if (!alive) return;
+      if (!alive || !sameProjectFolder(workspace.root, workspaceRootRef.current)) return;
       const merged = applyCliUpdate(cliLive.current[st.id], st);
       if (merged) put(st.id, merged);
       else window.studio.cli.state(st.id).then(full => { if (alive) put(st.id, full); }).catch(() => undefined);
@@ -420,10 +443,11 @@ function MainApp() {
   const closeCliSession = useCallback((id: string) => {
     void window.studio.cli.close(id).catch(() => undefined);
     // Bỏ lựa chọn profile riêng của phiên đã đóng (id có thể được dùng lại cho phiên mới).
-    try { const raw = JSON.parse(window.localStorage.getItem('gps.cliPrefs') || '{}'); window.localStorage.setItem('gps.cliPrefs', JSON.stringify(forgetSession(raw, id))); } catch { /* bỏ qua */ }
+    try { const raw = JSON.parse(window.localStorage.getItem(cliPrefsKey) || window.localStorage.getItem('gps.cliPrefs') || '{}'); window.localStorage.setItem(cliPrefsKey, JSON.stringify(forgetSession(raw, id))); } catch { /* bỏ qua */ }
+    delete cliLive.current[id];
     setCliStates(prev => { const next = { ...prev }; delete next[id]; return next; });
     setCliIds(prev => { const next = prev.filter(x => x !== id); return next.length ? next : ['cli1']; });
-  }, []);
+  }, [cliPrefsKey]);
 
   // Đồng bộ Model 2 chiều với Bridge <-> Gemini Web
   const lastModelSyncErrorRef = useRef('');
@@ -506,7 +530,7 @@ function MainApp() {
     window.studio.agent.state().then(s => { if (alive) { setAgentAuto(s.policy.autoEdits); setAgentFullAuto(s.policy.autoExec === true); } }).catch(() => undefined);
     const offState = window.studio.agent.onState(s => { if (alive) { setAgentAuto(s.policy.autoEdits); setAgentFullAuto(s.policy.autoExec === true); } });
     window.studio.sessions.list().then(l => { if (alive) setAgentSessions(l); }).catch(() => undefined);
-    const offSessions = window.studio.sessions.onChange(l => { if (alive) setAgentSessions(l); });
+    const offSessions = window.studio.sessions.onChange(l => { if (alive && !projectTransition.current) setAgentSessions(l); });
     const offAttention = window.studio.onAttention?.(info => {
       if (!alive) return;
       openInspectorTab('agent');
@@ -518,7 +542,7 @@ function MainApp() {
       offSessions();
       offAttention?.();
     };
-  }, [inform, openInspectorTab]);
+  }, [inform, openInspectorTab, workspace?.root]);
   // Ngữ cảnh của phiên Agent đang chọn (vòng % trong khung nhập).
   useEffect(() => {
     if (!window.studio?.agentFor) return undefined;
@@ -535,7 +559,7 @@ function MainApp() {
     api.state().then(take).catch(() => undefined);
     const off = api.onState(take);
     return () => { alive = false; off(); };
-  }, [activeAgentId, openInspectorTab]);
+  }, [activeAgentId, openInspectorTab, workspace?.root]);
 
   const agentPendingCount = useMemo(
     () => agentSessions.reduce((sum, s) => sum + (s.pending || 0), 0),
@@ -657,11 +681,12 @@ function MainApp() {
     return () => { alive = false; window.clearTimeout(timer); };
   }, [welcomeVisible, workspace?.root, workspace?.files.length, recentQuestionsKey, uiLangTick]);
 
-  const updateActiveSessionMessages = useCallback((updater: (prev: Message[]) => Message[]) => {
+  const updateActiveSessionMessages = useCallback((updater: (prev: Message[]) => Message[], targetSession?: ChatSession) => {
     setSessions(prevSessions => {
-      let currentId = sessionForFolder(prevSessions, workspace?.root, activeSessionId)?.id;
+      let currentId = targetSession?.id ?? sessionForFolder(prevSessions, workspace?.root, activeSessionId)?.id;
       const next = [...prevSessions];
       let idx = next.findIndex(s => s.id === currentId);
+      if (targetSession && idx < 0) return prevSessions;
 
       if (idx === -1) {
         const newSess = createNewSession(workspace?.root, workspace?.name, selectedModel, analysisMode);
@@ -688,8 +713,8 @@ function MainApp() {
         title,
         messages: updatedMessages,
         updatedAt: Date.now(),
-        workspaceRoot: workspace?.root || target.workspaceRoot,
-        workspaceName: workspace?.name || target.workspaceName
+        workspaceRoot: targetSession?.workspaceRoot || workspace?.root || target.workspaceRoot,
+        workspaceName: targetSession?.workspaceName || workspace?.name || target.workspaceName
       };
 
       saveChatSessions(next);
@@ -758,6 +783,8 @@ function MainApp() {
       if (active) {
         workspaceRootRef.current = data.workspace?.root;
         setWorkspace(data.workspace);
+        setCliIds(folderCliIds(data.workspace?.root));
+        if (data.activity) setActivity(data.activity);
         if (data.projects) setProjectLibrary(data.projects);
         setConnection(data.connection);
         setWorkspaceReady(true);
@@ -940,13 +967,13 @@ function MainApp() {
     return confirm('Bỏ thay đổi', t('Các thay đổi chưa lưu trong “{file}” sẽ bị mất.', { file: activeFile }), true);
   }, [confirm, hasUnsavedChanges, activeFile]);
 
-  const adoptWorkspace = useCallback((next: WorkspaceInfo | null, reset = false) => {
+  const adoptWorkspace = useCallback((next: WorkspaceInfo | null) => {
     const changed = !sameProjectFolder(workspaceRootRef.current, next?.root);
     workspaceRootRef.current = next?.root;
     setWorkspace(next);
     setWorkspaceReady(true);
     setError('');
-    if (!changed && !reset) return;
+    if (!changed) return;
     setActiveFile('');
     setFileContent('');
     setEditorContent('');
@@ -964,13 +991,23 @@ function MainApp() {
     revokeAll(composerFilesRef.current);
     setComposerFiles([]);
     setGeminiTool('');
-    setActiveAgentId('main');
+    const view = folderViews.current.get(projectFolderKey(next?.root));
+    setChatCarryId(null);
+    setCliHandoff(null);
+    setCliKindRequest(null);
+    setSessionMenu(null);
+    setAgentSessions([]);
+    setActiveAgentId(view?.agentId ?? 'main');
+    cliLive.current = {};
     setCliStates({});
-    setAgentMode(false);
+    setCliIds(folderCliIds(next?.root));
+    setActiveCliId(view?.cliId ?? 'cli1');
+    setAgentMode(view?.agent ?? false);
+    if (view?.cli) setCliMode(true);
     setProjectDock(null);
     planAutoOpenedRef.current = '';
     setExpandedDirs(new Set(next?.files.flatMap(file => file.path.includes('/') ? [file.path.split('/')[0]] : []) ?? []));
-  }, [setAgentMode]);
+  }, [setAgentMode, setCliMode]);
 
   const runProjectTransition = useCallback(async (action: () => Promise<boolean>, changing: boolean) => {
     if (projectTransition.current || busy || isSavingFile) {
@@ -980,15 +1017,9 @@ function MainApp() {
     projectTransition.current = true;
     try {
       if (changing && !await confirmDiscardUnsaved()) return false;
-      if (changing) {
-        const running = inFlightChatMsg || agentSessions.some(item => item.status === 'running' || item.status === 'waiting_approval')
-          || Object.values(cliStates).some(item => item.status === 'running')
-          || (await window.studio.terminal.list()).some(process => process.status === 'running');
-        if (running && !await confirm('Chuyển thư mục', t('Chuyển thư mục sẽ dừng các phiên đang chạy. Tiếp tục?'))) return false;
-      }
       return await action();
     } finally { projectTransition.current = false; }
-  }, [confirm, busy, isSavingFile, inFlightChatMsg, agentSessions, cliStates, confirmDiscardUnsaved, inform]);
+  }, [busy, isSavingFile, confirmDiscardUnsaved, inform]);
 
   const addProjectFolder = useCallback(async () => {
     const api = window.studio.projects;
@@ -1002,7 +1033,7 @@ function MainApp() {
       await runProjectTransition(async () => {
         const result = await window.studio.chooseFolder();
         if (!result) return false;
-        adoptWorkspace(result, true);
+        adoptWorkspace(result);
         if (window.studio.projects) setProjectLibrary(await window.studio.projects.list());
         setProjectManager(null);
         inform(t('Đã mở thư mục {name}', { name: result.name }));
@@ -1153,17 +1184,19 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   }, []);
 
   const handleFileWritten = useCallback(async (filePath: string) => {
+    const root = workspaceRootRef.current;
     inform(`Đã cập nhật ${filePath}`);
     if (activeFile === filePath) {
       try {
         const res = await window.studio.readFile(filePath);
+        if (!sameProjectFolder(root, workspaceRootRef.current)) return;
         setFileContent(res.content);
         setEditorContent(res.content);
       } catch {}
     }
     try {
       const updated = await window.studio.init();
-      if (updated.workspace) setWorkspace(updated.workspace);
+      if (updated.workspace && sameProjectFolder(root, updated.workspace.root) && sameProjectFolder(root, workspaceRootRef.current)) setWorkspace(updated.workspace);
     } catch {}
   }, [activeFile, inform]);
 
@@ -1261,10 +1294,12 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   };
 
   // opts.queued: mục lấy ra từ hàng đợi Chat (không đụng tới chữ đang gõ). Trả về true khi đã gửi.
-  const sendMessage = useCallback(async (customPrompt?: string, opts?: { replaceFromId?: string | null; mode?: SendMode; queued?: ChatQueueItem }): Promise<boolean> => {
+  const sendMessage = useCallback(async (customPrompt?: string, opts?: { replaceFromId?: string | null; mode?: SendMode; queued?: ChatQueueItem; background?: ChatSession }): Promise<boolean> => {
     const mode = opts?.mode ?? sendMode;
     const queued = opts?.queued;
-    if (projectTransition.current || !sameProjectFolder(workspace?.root, workspaceRootRef.current)) return false;
+    const background = opts?.background;
+    const chatTarget = background ?? activeSession;
+    if (!background && (projectTransition.current || !sameProjectFolder(workspace?.root, workspaceRootRef.current))) return false;
     // Tệp đính kèm chỉ đi cùng tin nhắn gõ tay (không áp dụng cho Tạo lại / câu hỏi mẫu).
     const files = customPrompt ? [] : composerFilesRef.current;
     const rawText = (customPrompt || question).trim() || (files.length ? 'Hãy xem các tệp đính kèm.' : '');
@@ -1272,7 +1307,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     // Sửa & gửi lại / Tạo lại: thay các tin nhắn kể từ replaceFromId bằng cặp hỏi-đáp mới.
     const replaceFromId = opts?.replaceFromId !== undefined ? opts.replaceFromId : (!customPrompt ? editingFromId : null);
     const cutIndex = replaceFromId ? messages.findIndex(m => m.id === replaceFromId) : -1;
-    const baseMessages = cutIndex >= 0 ? messages.slice(0, cutIndex) : messages;
+    const baseMessages = background?.messages ?? (cutIndex >= 0 ? messages.slice(0, cutIndex) : messages);
     const keepBefore = (prev: Message[]) => {
       if (!replaceFromId) return prev;
       const i = prev.findIndex(m => m.id === replaceFromId);
@@ -1327,7 +1362,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
     }
 
     // Gemini đang trả lời: xếp hàng, hoặc ngắt câu đó rồi gửi ngay.
-    const inFlight = connection.connected ? inFlightChatMsg : null;
+    const inFlight = !background && connection.connected ? inFlightChatMsg : null;
     if (inFlight?.jobId && activeSession && mode === 'queue' && !customPrompt && !replaceFromId) {
       if (files.length) { setError(t('Hàng đợi chỉ nhận chữ. Chọn Gửi ngay để gửi kèm tệp.')); return false; }
       if (chatQueue.length >= MAX_CHAT_QUEUE) { setError(t('Hàng đợi tối đa {n} tin nhắn.', { n: MAX_CHAT_QUEUE })); return false; }
@@ -1355,14 +1390,15 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
       const priorMessages = buildPriorChatContext(baseMessages);
       const isFollowUp = priorMessages.length > 0;
       if (!connection.connected && files.some(f => f.kind === 'image')) throw new Error('Ảnh chỉ gửi được khi extension đã kết nối với Gemini Web. Bỏ ảnh để chép prompt thủ công (tệp văn bản vẫn được chép kèm).');
-      const sendOpts = { sessionId: activeSession?.id, priorMessages, attachments: files.length ? toPayload(files) : undefined, tool, ...(personalIntel === undefined ? {} : { personal: personalIntel }) };
-      const context = await window.studio.prepare(text, activeFile, isFollowUp, sendOpts);
-      setPrepared(context);
+      const file = background ? '' : activeFile;
+      const sendOpts = { workspaceRoot: chatTarget?.workspaceRoot ?? workspace.root, sessionId: chatTarget?.id, priorMessages, attachments: files.length ? toPayload(files) : undefined, tool, ...(personalIntel === undefined ? {} : { personal: personalIntel }) };
+      const context = await window.studio.prepare(text, file, isFollowUp, sendOpts);
+      if (!background && workspaceRootRef.current === workspace.root) setPrepared(context);
       const userMessage: Message = { id: uid, role: 'user', text: rawText, timestamp: Date.now(), ...(tool ? { tool } : {}), ...(files.length ? { attachments: files.map(f => ({ name: f.name, kind: f.kind, size: f.size })) } : {}) };
 
       if (connection.connected) {
         if (inFlight?.jobId) await window.studio.cancelJob(inFlight.jobId);
-        const job = await window.studio.send(text, activeFile, isFollowUp, sendOpts);
+        const job = await window.studio.send(text, file, isFollowUp, sendOpts);
         // Không để cả giao diện sập (màn hình "Không thể hiển thị ứng dụng") nếu bridge trả về rỗng.
         if (!job || !job.id) throw new Error('Không tạo được yêu cầu gửi sang Gemini Web. Thử lại hoặc dùng chế độ copy/paste thủ công.');
         updateActiveSessionMessages(prev => [
@@ -1378,9 +1414,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             preparedPrompt: context.prompt,
             timestamp: Date.now()
           }
-        ]);
+        ], chatTarget);
         // Các mục còn lại trong hàng đợi chờ câu vừa gửi.
-        if (activeSession) editChatQueue(activeSession.id, list => list.map(q => ({ ...q, afterJobId: job.id })));
+        if (chatTarget) editChatQueue(chatTarget.id, list => list.map(q => ({ ...q, afterJobId: job.id })));
       } else {
         await window.studio.copy(context.prompt);
         updateActiveSessionMessages(prev => [
@@ -1411,21 +1447,28 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   }, [sendMode, inFlightChatMsg, chatQueue.length, editChatQueue, question, workspace, busy, activeFile, analysisMode, selectedModel, agentMode, getPromptWithMode, connection.connected, updateActiveSessionMessages, inform, buildPriorChatContext, geminiTool, personalIntel, activeSession?.id, openInspectorTab, messages, editingFromId, activeAgentId, clearComposerFiles, carryHistory]);
 
   // Gửi một mục trong hàng đợi Chat: lấy ra trước để không gửi hai lần; lỗi thì trả về đầu hàng, chờ người dùng bấm.
-  const sendingQueuedRef = useRef('');
-  const sendChatQueued = useCallback(async (item: ChatQueueItem) => {
-    if (!activeSession || sendingQueuedRef.current) return;
-    sendingQueuedRef.current = item.id;
-    const sessionId = activeSession.id;
+  const sendingQueuedRef = useRef(new Set<string>());
+  const sendChatQueued = useCallback(async (item: ChatQueueItem, background?: ChatSession) => {
+    const sessionId = (background ?? activeSession)?.id;
+    if (!sessionId || sendingQueuedRef.current.has(sessionId)) return;
+    sendingQueuedRef.current.add(sessionId);
     editChatQueue(sessionId, list => list.filter(q => q.id !== item.id));
-    const sent = await sendMessage(item.text, { replaceFromId: null, mode: 'now', queued: item });
-    sendingQueuedRef.current = '';
+    const sent = await sendMessage(item.text, { replaceFromId: null, mode: 'now', queued: item, background });
+    sendingQueuedRef.current.delete(sessionId);
     if (!sent) editChatQueue(sessionId, list => [{ ...item, afterJobId: '' }, ...list]);
   }, [activeSession, editChatQueue, sendMessage]);
   useEffect(() => {
-    if (busy || !workspace || !connection.connected || !activeSession) return;
-    const item = nextChatItem(chatQueues[activeSession.id], messages, !!inFlightChatMsg);
-    if (item) void sendChatQueued(item);
-  }, [busy, workspace, connection.connected, activeSession, chatQueues, messages, inFlightChatMsg, sendChatQueued]);
+    if (busy || !workspace || !connection.connected || projectTransition.current) return;
+    for (const session of sessions) {
+      const queue = chatQueues[session.id];
+      if (!queue?.length || session.archived || !session.workspaceRoot) continue;
+      const background = !sameProjectFolder(workspace.root, session.workspaceRoot);
+      if (!background && session.id !== activeSession?.id) continue;
+      const running = session.messages.some(m => m.jobId && isInFlightStatus(m.status));
+      const item = nextChatItem(queue, session.messages, running);
+      if (item) void sendChatQueued(item, background ? session : undefined);
+    }
+  }, [busy, workspace, connection.connected, sessions, activeSession, chatQueues, sendChatQueued]);
 
   const handleCancelChatJob = useCallback(async (jobId?: string) => {
     const id = jobId || inFlightChatMsg?.jobId;
@@ -1737,14 +1780,14 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
   // "Khởi động lại để cập nhật": chỉ chạy khi người dùng bấm; còn phiên đang chạy thì hỏi trước.
   const installUpdate = useCallback(async () => {
-    const busy = agentSessions.some(a => a.status === 'running' || a.status === 'waiting_approval')
+    const busy = activity.roots.length > 0 || agentSessions.some(a => a.status === 'running' || a.status === 'waiting_approval')
       || Object.values(cliStates).some(c => c?.status === 'running')
       || sessions.some(chat => chat.messages.some(m => m.jobId && isInFlightStatus(m.status)));
     if (busy && !await confirm('Khởi động lại để cập nhật', t('Đang có phiên Agent/CLI hoặc câu hỏi Gemini chưa xong. Khởi động lại sẽ dừng chúng. Vẫn cập nhật?'))) return;
     window.studio.updates?.install()
       .then(r => { if (!r.ok && r.message) setError(r.message); })
       .catch(err => setError(normalizedError(err)));
-  }, [confirm, agentSessions, cliStates, sessions]);
+  }, [confirm, activity, agentSessions, cliStates, sessions]);
 
   const closeAgentSession = useCallback(async (id: string, busy: boolean) => {
     if (busy && !await confirm('Đóng phiên', t('Phiên này đang làm việc. Đóng phiên sẽ dừng agent. Tiếp tục?'), true)) return;
@@ -2190,6 +2233,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 library={projectLibrary}
                 chats={sessions}
                 history={workHistory}
+                runningRoots={activity.roots}
                 activeId={cliMode ? cliStates[activeCliId]?.historyId : agentMode ? activeAgent?.runId : activeSession?.id}
                 onChat={id => void handleSelectSession(id)}
                 onHistory={(project, row) => void openRegisteredProject(project.id, row.root, false, undefined, undefined, row).catch(err => setError(normalizedError(err)))}
@@ -2483,7 +2527,8 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         <main className="chat-panel">
           {cliMode ? (
             <CliWorkspace
-              key={`cli-${activeCliId}`}
+              key={[cliPrefsKey, activeCliId].join("/")}
+              prefsKey={cliPrefsKey}
               sessionId={activeCliId}
               state={cliStates[activeCliId]}
               workspaceOpen={!!workspace}
@@ -2495,7 +2540,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
               onConsumePreferKind={() => setCliKindRequest(null)}
               onUseGemini={() => setAgentMode(true)}
               onNewSession={kind => { openCliForTask(kind); }}
-              runningProfileIds={Object.values(cliStates).filter(s => s.status === 'running').map(s => s.profileId)}
+              runningProfileIds={activity.profiles}
             />
           ) : (<>
           <div className="chat-header">

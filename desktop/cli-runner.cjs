@@ -998,7 +998,7 @@ class CliSession extends EventEmitter {
     }
     this._emit(true);
     if (this._tracker) this._tracker.stop();
-    this._tracker = this.progress ? new ChangeTracker({ roots: [root, ...this._folders.map(f => f.root)], cache: this.progress.cache, edits: this.progress.edits, owner: this.id }) : null;
+    this._tracker = this.progress ? new ChangeTracker({ roots: [root, ...this._folders.map(f => f.root)], cache: this.progress.cache, edits: this.progress.edits, owner: JSON.stringify([root, this.id]) }) : null;
 
     let child;
     try {
@@ -1369,21 +1369,32 @@ class CliService {
     this.env = env;
     this.spawnImpl = spawnImpl || spawn;
     this.runCapture = runCaptureImpl || runCapture;
-    this.sessions = new Map();
+    this.sessionsByRoot = new Map();
     this._modelCache = new Map();
     this._quotaCache = new Map();
     this._lastQuota = new Map();   // số đọc gần nhất, giữ cả khi bộ nhớ đệm ở trên bị bỏ
     this.switcher = new ProfileSwitcher({
       profiles, enabled: autoSwitch, quotaOf: id => this._lastQuota.get(id),
-      busy: () => new Set([...this.sessions.values()].filter(s => s.isRunning()).map(s => s.state.profileId))
+      busy: () => new Set([...this.allSessions()].filter(s => s.isRunning()).map(s => s.state.profileId))
     });
+  }
+  // Id như cli1 chỉ có ý nghĩa bên trong thư mục. Profile và hạn mức vẫn dùng chung.
+  get sessions() {
+    const root = this.getRoot();
+    if (!this.sessionsByRoot.has(root)) this.sessionsByRoot.set(root, new Map());
+    return this.sessionsByRoot.get(root);
+  }
+  *allSessions() {
+    for (const group of this.sessionsByRoot.values()) yield* group.values();
   }
   session(id) {
     const sid = /^[a-z0-9_-]{1,40}$/i.test(String(id || '')) ? String(id) : 'cli1';
     let s = this.sessions.get(sid);
     if (!s) {
       if (this.sessions.size >= 8) throw new Error('Tối đa 8 phiên CLI.');
-      s = new CliSession({ id: sid, profiles: this.profiles, getRoot: this.getRoot, getFolders: this.getFolders, spawnImpl: this.spawnImpl, env: this.env, attachDir: this.attachDir, sessionDir: this.sessionDir, onSave: this.onSave, progress: this.progress, switcher: this.switcher, windowOf: (pid, model) => this._contextWindow(pid, model) });
+      // Ghim cả các lượt tự chạy tiếp, thử lại và lưu lịch sử vào thư mục ban đầu.
+      const root = this.getRoot();
+      s = new CliSession({ id: sid, profiles: this.profiles, getRoot: () => root, getFolders: () => this.getFolders?.(root) || [], spawnImpl: this.spawnImpl, env: this.env, attachDir: this.attachDir, sessionDir: this.sessionDir, onSave: this.onSave, progress: this.progress, switcher: this.switcher, windowOf: (pid, model) => this._contextWindow(pid, model) });
       this.sessions.set(sid, s);
       this.emitNew && this.emitNew(s);
     }
@@ -1403,7 +1414,13 @@ class CliService {
     return { ok: true };
   }
   resetAll() { for (const s of this.sessions.values()) s.reset(); if (this.progress) { this.progress.cache.clear(); this.progress.edits.clear(); } }
-  disposeAll() { for (const s of this.sessions.values()) s.dispose(); this.sessions.clear(); }
+  disposeRoot(root) {
+    const group = this.sessionsByRoot.get(root);
+    if (!group) return;
+    for (const s of group.values()) s.dispose();
+    this.sessionsByRoot.delete(root);
+  }
+  disposeAll() { for (const root of this.sessionsByRoot.keys()) this.disposeRoot(root); }
 
   async models(profileId, { refresh = false } = {}) {
     const p = this.profiles.get(profileId);

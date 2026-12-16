@@ -32,7 +32,7 @@ function blenderVersion(exe) {
 
 /** deps: { ipcMain, dialog, shell, nativeImage, getWindow, send, dir, getRoot, writeTarget, downloads, profiles, bridge, received, lang, delivery, onFinished, version } */
 function registerStudio(deps) {
-  const { ipcMain, dialog, shell, getWindow, send, dir, getRoot, writeTarget } = deps;
+  const { ipcMain, dir, getRoot } = deps;
   const configFile = path.join(dir, 'config.json');
   let config = {};
   try { const c = JSON.parse(fs.readFileSync(configFile, 'utf8')); if (c && typeof c === 'object') config = c; } catch { /* lần đầu */ }
@@ -45,17 +45,60 @@ function registerStudio(deps) {
     if (!img || img.isEmpty()) throw new Error('Không đọc được ảnh này. Hãy đổi sang PNG hoặc JPEG.');
     return img.toPNG();
   };
+  // Đăng ký IPC một lần. Các tác vụ giữ nguyên thư viện gốc khi người dùng đổi dự án.
+  const folders = new Map();
+  const shared = { worker, toPng, getExe, config: () => config, saveConfig, setExe: value => { exe = value; } };
+  const current = () => {
+    const root = getRoot();
+    if (!folders.has(root)) folders.set(root, createStudio(deps, shared, root));
+    return folders.get(root);
+  };
+  for (const name of current().handlers.keys()) {
+    ipcMain.handle('asset:' + name, (_event, ...args) => current().handlers.get(name)(...args));
+  }
+  const sweep = setTimeout(() => { try { current().service.sweep(); } catch { /* lần mở sau */ } }, 30_000);
+  sweep.unref?.();
+  const disposeRoot = root => { folders.get(root)?.dispose(); folders.delete(root); };
+  return {
+    busyProfiles: () => [...folders.values()].flatMap(folder => folder.busyProfiles()),
+    running: root => folders.get(root)?.running() || false,
+    refresh: () => current().refresh(),
+    disposeRoot,
+    dispose() {
+      clearTimeout(sweep);
+      for (const root of folders.keys()) disposeRoot(root);
+      worker.kill();
+    }
+  };
+}
+
+function createStudio(deps, shared, root) {
+  const { dialog, shell, getWindow, dir, writeTarget } = deps;
+  const { worker, toPng, getExe, saveConfig } = shared;
+  const getRoot = () => root;
+  const send = (channel, event) => {
+    if (deps.getRoot() === root) deps.send(channel, event);
+    deps.onActivity?.();
+  };
   const svc = new StudioService({ dir, worker, getRoot, writeTarget, toPng, emit: (type, payload) => send('studio:asset', { type, payload }) });
+  // Kho tệp tạm, style và cấu hình phần mềm là tài nguyên chung.
+  svc._busyTmp = shared.busyTmp ??= svc._busyTmp;
+  svc.customStyles = shared.styles ??= svc.customStyles;
   const agent = deps.profiles ? new StudioAgent({ svc, dir: path.join(dir, 'agent'), profiles: deps.profiles, bridge: deps.bridge, received: deps.received, lang: deps.lang, delivery: deps.delivery, onFinished: deps.onFinished, onCliEnd: deps.onCliEnd, version: deps.version, env: deps.env, spawnImpl: deps.spawnImpl }) : null;
   let godot = null;
   const getGodot = () => { if (godot === null || (godot && !fs.existsSync(godot))) godot = findGodot(deps.env || process.env); return godot; };
-  const batch = agent ? new StudioBatch({ svc, agent, file: path.join(dir, 'bo.json'), emit: (type, payload) => send('studio:asset', { type, payload }), check: id => svc.engineCheck(id, getGodot()), onFinished: deps.onFinished }) : null;
-  const image3d = new Image3D({ svc, dir: path.join(dir, 'image3d'), getHome: () => (typeof config.image3d === 'string' ? config.image3d : ''), emit: s => send('studio:asset', { type: 'image3d', payload: s }) });
-  const sweep = setTimeout(() => { try { svc.sweep(); } catch { /* lần mở sau */ } }, 30_000);
-  sweep.unref?.();
-
-  const on = (name, fn) => ipcMain.handle(`asset:${name}`, (_event, ...args) => fn(...args));
-  on('catalog', () => { exe = getExe() || null; return svc.catalog(); });
+  const batchFile = path.join(dir, 'bo-' + svc.lib() + '.json');
+  const legacy = path.join(dir, 'bo.json');
+  if (!fs.existsSync(batchFile) && fs.existsSync(legacy)) {
+    try {
+      if ((JSON.parse(fs.readFileSync(legacy, 'utf8')).root || null) === root) fs.renameSync(legacy, batchFile);
+    } catch { /* bỏ qua tệp cũ bị hỏng */ }
+  }
+  const batch = agent ? new StudioBatch({ svc, agent, file: batchFile, emit: (type, payload) => send('studio:asset', { type, payload }), check: id => svc.engineCheck(id, getGodot()), onFinished: deps.onFinished }) : null;
+  const image3d = new Image3D({ svc, dir: path.join(dir, 'image3d'), getHome: () => (typeof shared.config().image3d === 'string' ? shared.config().image3d : ''), emit: s => send('studio:asset', { type: 'image3d', payload: s }) });
+  const handlers = new Map();
+  const on = (name, fn) => handlers.set(name, fn);
+  on('catalog', () => { getExe(); return svc.catalog(); });
   on('list', () => svc.list());
   on('game-scan', (id,dir) => svc.games.inspect(id,dir));
   on('game-save', (ticket,settings,id,link) => svc.games.save(ticket,settings,id,link));
@@ -190,17 +233,16 @@ function registerStudio(deps) {
     if (await blenderVersion(p) < MIN_VERSION) throw new Error('Studio cần Blender 4.2 trở lên.');
     saveConfig({ blender: p });
     worker.kill();
-    exe = p;
+    shared.setExe(p);
     return svc.catalog();
   });
 
   return {
-    service: svc, agent, batch, worker, config: () => config, saveConfig, on,
+    service: svc, handlers,
     busyProfiles: () => agent?.busyProfiles() || [],
-    /** Đổi dự án: lưu và đóng mọi asset, giao diện nạp thư viện của dự án mới. */
-    closeAll() { image3d.stop(); batch?.close(); agent?.closeAll(); svc.closeAll(); },
+    running: () => !!(agent?.runs.size || agent?.asking.size || batch?.get()?.status === 'running' || image3d.job),
     refresh() { send('studio:asset', { type: 'project', payload: svc.list() }); send('studio:asset', { type: 'batch', payload: batch?.get() || null }); },
-    dispose() { clearTimeout(sweep); image3d.stop(); batch?.close(); agent?.closeAll(); agent?.mcp.stop(); svc.closeAll(); worker.kill(); }
+    dispose() { image3d.stop(); batch?.close(); agent?.closeAll(); agent?.mcp.stop(); svc.closeAll(); }
   };
 }
 

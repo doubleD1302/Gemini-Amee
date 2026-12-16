@@ -46,7 +46,7 @@ class CliWatcher {
 
   _busyIds() {
     const ids = new Set(this.busy());   // Studio chạy phiên CLI riêng, không nằm trong service
-    for (const s of this.service.sessions.values()) if (s.isRunning() && s.state.profileId) ids.add(s.state.profileId);
+    for (const s of this.service.allSessions?.() ?? this.service.sessions.values()) if (s.isRunning() && s.state.profileId) ids.add(s.state.profileId);
     return ids;
   }
   tick() {

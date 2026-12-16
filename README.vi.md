@@ -33,7 +33,9 @@ Vào **Cài đặt → Lối tắt** để gán lại phím hoặc bấm **Ctrl+
 
 Mở mục **Dự án** ở thanh bên để gom các thư mục và chat, chọn thư mục chính, tìm file trong nhiều thư mục, ghim hoặc lưu trữ chat. Bạn có thể ghim dự án, xếp vào nhóm có tên và đổi thứ tự trong nhóm. Lệnh lưu sẵn chạy ở thư mục chính khi bấm **Chạy**. Amee tự mở lại thư mục dùng gần nhất ở lần khởi động sau.
 
-**Làm việc với nhiều thư mục cùng lúc.** Trong **Dự án → Thư mục**, bấm **Thêm thư mục** và tích các thư mục cần dùng (tối đa 8, gồm cả thư mục chính). Chat, Agent và CLI đọc, tìm và sửa được file trong mọi thư mục đang bật. File ở thư mục mở kèm có dạng `api:/src/server.ts`, ghim bằng `@api:/src/server.ts`. Bảng Git và Terminal có ô chọn thư mục. Phiên Agent chạy trong worktree riêng chỉ đọc được các thư mục mở kèm.
+**Chuyển dự án khi công việc đang chạy.** Bắt đầu một tác vụ rồi mở dự án khác ở thanh bên. Khi Amee vẫn mở, các tác vụ Chat, Agent, CLI, Terminal và Studio tiếp tục chạy trong thư mục ban đầu. Vòng xoay cạnh tên dự án cho biết dự án đang có việc. Chọn lại dự án để xem tiến độ. Hãy dừng các tác vụ trước khi gỡ thư mục.
+
+**Dùng nhiều thư mục trong cùng một dự án.** Trong **Dự án → Thư mục**, bấm **Thêm thư mục** và tích các thư mục cần dùng (tối đa 8, gồm cả thư mục chính). Chat, Agent và CLI đọc, tìm và sửa được file trong mọi thư mục đang bật. File ở thư mục mở kèm có dạng `api:/src/server.ts`, ghim bằng `@api:/src/server.ts`. Bảng Git và Terminal có ô chọn thư mục. Phiên Agent chạy trong worktree riêng chỉ đọc được các thư mục mở kèm.
 
 Trong **Agent → Lịch sử lỗi build**, mỗi lần kiểm tra hiện lệnh đã chạy, file Agent vừa sửa và lỗi còn lặp. Amee lấy mã lỗi, đường dẫn và dòng khi trình biên dịch cung cấp. Bấm **Xem điểm hoàn tác** để xem lại các bản sửa.
 
