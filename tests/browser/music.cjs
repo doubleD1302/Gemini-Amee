@@ -59,6 +59,12 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
 
   // Generate test tones directly into a MediaStream. Nothing reaches the speakers.
   await page.evaluate(() => {
+    const sample = AnalyserNode.prototype.getFloatFrequencyData;
+    window.samples = 0;
+    AnalyserNode.prototype.getFloatFrequencyData = function (array) {
+      window.samples++;
+      return sample.call(this, array);
+    };
     navigator.mediaDevices.getDisplayMedia = async () => {
       const ctx = new AudioContext();
       const output = ctx.createMediaStreamDestination();
@@ -125,6 +131,49 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
     return n;
   });
   t.diagnostic('Max, 1360×850, frames in one second: ' + frames);
+  // Exercise the same compositor with a real background job and a fast prompt.
+  await page.locator('.work-trigger').click();
+  await page.locator('.work-panel').getByRole('button', { name: 'Rực rỡ' }).click();
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.studio.terminal.start('node -e "setTimeout(()=>{},10000)"', 'Music check'));
+  await expect(page.locator('.work-trigger')).toHaveAttribute('data-phase', 'running');
+  const prompt = page.locator('.composer > textarea');
+  await prompt.focus();
+  const [stats] = await Promise.all([
+    page.evaluate(async () => {
+      const start = performance.now(), before = window.samples;
+      const gaps = [];
+      let last = start;
+      while (performance.now() - start < 2000) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        const now = performance.now();
+        gaps.push(now - last);
+        last = now;
+      }
+      gaps.sort((a, b) => a - b);
+      return { fps: Math.round(gaps.length * 1000 / (last - start)),
+        p95ms: Math.round(gaps[Math.floor(gaps.length * .95)] * 10) / 10,
+        samples: window.samples - before };
+    }),
+    page.keyboard.type('Amee Studio - evening light, misty lake, pine trees', { delay: 36 }),
+  ]);
+  t.diagnostic('Max + vivid + terminal + typing (2s): ' + JSON.stringify(stats));
+  await expect(prompt).toHaveValue('Amee Studio - evening light, misty lake, pine trees');
+  await capture('music-work');
+  await page.evaluate(() => window.studio.terminal.stopAll());
+  await expect(page.locator('.work-trigger')).toHaveAttribute('data-phase', 'idle');
+  await prompt.fill('');
+  const win = await app.browserWindow(page);
+  await win.evaluate(w => w.minimize());
+  await expect.poll(() => win.evaluate(w => w.isMinimized())).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.dataset.workEffects)).toBe('off');
+  const paused = await page.evaluate(() => window.samples);
+  await page.waitForTimeout(350);
+  assert.equal(await page.evaluate(() => window.samples), paused);
+  await win.evaluate(w => { w.restore(); w.focus(); });
+  await expect.poll(() => win.evaluate(w => w.isVisible() && !w.isMinimized())).toBe(true);
+  await expect(page.locator('html')).toHaveAttribute('data-work-effects', 'vivid');
+  await expect.poll(() => page.evaluate(() => window.samples)).toBeGreaterThan(paused);
   await trigger.click();
   await panel.locator('input').press('Home');
   await expect.poll(level).toBeLessThan(.25);
@@ -134,6 +183,14 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect(field).toHaveCount(0);
   assert.equal(await level(), 0);
   assert.equal(await stripVisible(), false);
+  // Measure in the renderer. Delays in the test runner must not extend the sample window.
+  const silent = await page.evaluate(async () => {
+    const start = performance.now(), before = window.samples;
+    await new Promise(resolve => setTimeout(resolve, 650));
+    return { checks: window.samples - before, ms: performance.now() - start };
+  });
+  t.diagnostic('Audio checks during silence: ' + JSON.stringify(silent) + ', minimized: 0');
+  assert.ok(silent.checks > 0 && silent.checks <= Math.ceil(silent.ms / 120));
   await volume(.08);
   await state('playing');
   await trigger.click();

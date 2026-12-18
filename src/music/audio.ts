@@ -59,11 +59,15 @@ export async function listen(
     stopTracks();
     return status('no-audio');
   }
-  let raf = 0;
+  let raf = 0, timer = 0;
+  const pause = () => {
+    cancelAnimationFrame(raf);
+    window.clearTimeout(timer);
+  };
   let context: AudioContext | undefined;
   const ended = () => status('off');
   signal.addEventListener('abort', () => {
-    cancelAnimationFrame(raf);
+    pause();
     track.removeEventListener('ended', ended);
     stopTracks();
     void context?.close().catch(() => {});
@@ -81,21 +85,39 @@ export async function listen(
   const sample = createSpectrum(context.sampleRate, analyser.fftSize);
   const db = new Float32Array(analyser.frequencyBinCount);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let previous = 0, playing = false;
+  let previous = 0, playing = false, paintCost = 0, minimized = false;
   status('waiting');
   const tick = (now: number) => {
-    raf = requestAnimationFrame(tick);
+    if (signal.aborted || document.hidden || minimized) return;
     const dt = now - previous;
-    if (dt < (reduced.matches ? 125 : 1000 / 35)) return;
+    // Back off if drawing has been consuming a large part of the frame budget.
+    if (dt < (paintCost > 8 ? 49 : 32)) {
+      raf = requestAnimationFrame(tick);
+      return;
+    }
     previous = now;
     analyser.getFloatFrequencyData(db);
     const frame = sample(db, Math.min(dt, 150), intensity() * (reduced.matches ? .45 : 1), reduced.matches);
     const active = !!(frame.bass || frame.mid || frame.high);
-    if (active || playing) paint(frame);
+    if (active || playing) {
+      const start = performance.now();
+      paint(frame);
+      paintCost = paintCost * .85 + (performance.now() - start) * .15;
+    }
     if (playing !== active) {
       playing = active;
       status(active ? 'playing' : 'waiting');
     }
+    // Silence needs only occasional checks to notice playback starting again.
+    if (active && !reduced.matches) raf = requestAnimationFrame(tick);
+    else timer = window.setTimeout(resume, 120);
   };
-  raf = requestAnimationFrame(tick);
+  const resume = () => {
+    pause();
+    if (!document.hidden && !minimized && !signal.aborted) raf = requestAnimationFrame(tick);
+  };
+  document.addEventListener('visibilitychange', resume, { signal });
+  const unsub = window.studio.onWindowHidden?.(value => { minimized = value; resume(); });
+  if (unsub) signal.addEventListener('abort', () => unsub(), { once: true });
+  else resume();
 }

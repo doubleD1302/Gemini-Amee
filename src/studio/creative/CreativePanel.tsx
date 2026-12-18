@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { getUiLanguage, t } from '../../i18n';
+import { TypingEdge } from '../../effects/WorkEffects';
 import { BrainContext } from '../context';
 import { useConcepts } from '../Concepts';
 import { CliPanel, useUsage } from './CliPanel';
@@ -257,6 +258,7 @@ export function CreativePanel(p: CreativeProps) {
               ))}
             </div>
             <div className="co-composer">
+              <TypingEdge />
               {sel && (
                 <button type="button" className="co-selection" onClick={p.clear} title={t('Bỏ vùng chọn')}>
                   <ScanLine size={13} />

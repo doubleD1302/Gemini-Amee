@@ -330,16 +330,30 @@ function disposeWorkspace(ctx) {
 }
 function activity() {
   const roots = new Set(), profiles = new Set();
+  let running = false, approval = false;
   for (const ctx of workspaces.values()) {
-    if (studio?.running(ctx.root) || ctx.creatingSessions.size || [...ctx.runners.values()].some(r => r.run.status === 'running' || r.run.status === 'waiting_approval')
-        || ctx.terminal.list().some(p => p.status === 'running')) roots.add(ctx.root);
+    const runners = [...ctx.runners.values()];
+    if (studio?.running(ctx.root) || ctx.creatingSessions.size || runners.some(r => r.run.status === 'running')
+        || ctx.terminal.list().some(p => p.status === 'running')) {
+      running = true;
+      roots.add(ctx.root);
+    }
+    if (runners.some(r => r.run.status === 'waiting_approval')) {
+      approval = true;
+      roots.add(ctx.root);
+    }
   }
   for (const s of cli.allSessions()) if (s.state.status === 'running') {
+    running = true;
     roots.add(s.getRoot());
     profiles.add(s.state.profileId);
   }
-  for (const meta of chatJobs.values()) if (!meta.finished) roots.add(meta.ctx.root);
-  return { roots: [...roots].filter(Boolean), profiles: [...profiles] };
+  for (const meta of chatJobs.values()) if (!meta.finished) {
+    running = true;
+    roots.add(meta.ctx.root);
+  }
+  // Studio can work without a project. An approval keeps its folder busy but is not processing.
+  return { roots: [...roots].filter(Boolean), profiles: [...profiles], phase: running ? 'running' : approval ? 'approval' : 'idle' };
 }
 let lastActivity = '';
 function publishActivity() {
@@ -410,6 +424,9 @@ function createWindow() {
   }
   // Start maximized and keep the Windows taskbar accessible.
   mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
+  // A captured renderer can report itself visible even while Windows has minimized it.
+  for (const event of ['minimize', 'hide']) mainWindow.on(event, () => send('studio:window-hidden', true));
+  for (const event of ['restore', 'show']) mainWindow.on(event, () => send('studio:window-hidden', false));
   // Quay lại cửa sổ: số liệu hạn mức cũ hơn 30 giây được đọc lại ngay.
   for (const ev of ['focus', 'restore', 'show']) mainWindow.on(ev, () => { if (cliWatch) cliWatch.refreshAll(30_000); });
   mainWindow.webContents.setWindowOpenHandler(({url}) => {

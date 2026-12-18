@@ -1,5 +1,6 @@
 import { useConfirm } from './ConfirmDialog';
 import { MusicArt } from '../music/MusicArt';
+import { TypingEdge } from '../effects/WorkEffects';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { agentHandoffText } from '../utils/sessionMenu';
 import type { ReactNode } from 'react';
@@ -854,6 +855,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
       </ReplySession.Provider>
 
       {!isTranscript && <div className="agent-composer">
+        <TypingEdge />
         {canStart && (
           <>
             <textarea

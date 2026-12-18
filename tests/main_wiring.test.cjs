@@ -208,6 +208,7 @@ test('agent over IPC: events stream to the renderer; approval gate; Gemini-page 
   let snap;
   for (let i = 0; i < 100; i++) { snap = await invoke('agent:state'); if (snap.status === 'waiting_approval') break; await sleep(20); }
   assert.equal(snap.status, 'waiting_approval');
+  assert.equal((await invoke('studio:init')).activity.phase, 'approval');
   assert.equal(fs.readFileSync(path.join(project, 'src', 'app.ts'), 'utf8'), 'export const answer = 42;\n');
   assert(sent.some(s => s.ch === 'studio:agent' && s.payload.pending.length === 1), 'renderer got the approval request');
   await invoke('agent:approve', snap.pending[0].id, 'approve', '');
@@ -728,6 +729,7 @@ test('two live main agents and a chat retry keep their own roots and events', as
   const agentB = (await http('/v1/next')).job;
   assert.notEqual(agentA.sessionId, agentB.sessionId);
   assert.deepEqual(new Set((await invoke('studio:init')).activity.roots), new Set([a.root, b.root]));
+  assert.equal((await invoke('studio:init')).activity.phase, 'running');
   await http('/v1/result', 'POST', { id: chat.id, status: 'error', code: 'conversation_mismatch', text: 'retry' });
   const retry = (await http('/v1/next')).job;
   assert.equal(retry.id, chat.id);
@@ -746,8 +748,10 @@ test('two live main agents and a chat retry keep their own roots and events', as
   await http('/v1/result', 'POST', { id: agentA.id, status: 'final', text: fence + 'gps-tool\ntool: finish\n---\nDone A\n' + fence });
   for (let i = 0; i < 80 && (await invoke('studio:init')).activity.roots.includes(a.root); i++) await sleep(20);
   assert.equal(sent.slice(start).some(ev => ev.ch === 'studio:agent' && ev.payload.goal === 'Agent A'), false);
+  assert.equal((await invoke('studio:init')).activity.phase, 'running');
   assert.equal((await invoke('agent:state')).status, 'running');
   await invoke('agent:cancel');
+  assert.equal((await invoke('studio:init')).activity.phase, 'idle');
   await invoke('projects:open', a.projectId);
   assert.equal((await invoke('agent:state')).status, 'done');
   assert.equal((await invoke('agent:state')).goal, 'Agent A');

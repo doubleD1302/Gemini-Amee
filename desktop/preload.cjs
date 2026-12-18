@@ -44,9 +44,18 @@ function agentApi(sid) {
   };
 }
 
+let windowHidden = false;
+ipcRenderer.on('studio:window-hidden', (_event, hidden) => { windowHidden = hidden; });
+
 contextBridge.exposeInMainWorld('studio', {
   integratedTitlebar: process.platform === 'win32',
   systemAudio: process.platform === 'win32',
+  onWindowHidden: callback => {
+    const notify = () => callback(windowHidden);
+    ipcRenderer.on('studio:window-hidden', notify);
+    notify();
+    return () => ipcRenderer.removeListener('studio:window-hidden', notify);
+  },
   chatHistory: {
     load: () => ipcRenderer.sendSync('history:chats'),
     save: (ids, changed) => ipcRenderer.sendSync('history:save-chats', ids, changed)

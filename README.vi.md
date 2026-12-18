@@ -47,6 +47,8 @@ Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, 
 
 **Nhịp nhạc → Bật hiệu ứng** trên thanh trên cùng giúp giao diện chuyển động theo âm thanh đang phát trên Windows, kể cả YouTube và các ứng dụng khác. Chọn **Thấp**, **Cao** hoặc **Max** và chỉnh cường độ. Amee ghi nhớ lựa chọn, phân tích âm thanh trên máy, không dùng mic hay lưu bản ghi.
 
+**Hiệu ứng** (biểu tượng lấp lánh cạnh **Nhịp nhạc**) cho phép thử và bật riêng phản hồi khi gõ, khi bấm nút và khi có tác vụ. Amee mặc định dùng mức **Nhẹ**. Chọn **Rực rỡ** để thêm màu và hạt sáng hoặc **Tắt** để tắt cả ba. Dải sáng dưới thanh trên cùng chạy khi có việc đang xử lý ở bất kỳ dự án nào, chuyển vàng khi chỉ còn việc chờ duyệt và mờ đi khi không còn việc. Các hiệu ứng này hoạt động cả khi không phát nhạc. Nếu Windows bật giảm chuyển động, Amee chỉ hiện dải màu tĩnh cho tác vụ.
+
 ### Vẽ cùng Amee
 
 Chọn **Studio → Vẽ cùng Amee** để phác thảo, nhận gợi ý nét, khoanh vùng nhờ AI sửa và tạo chuyển động. **Chuyên sâu** mở cùng bản vẽ với đầy đủ công cụ. Chọn profile CLI, model, ngữ cảnh và giới hạn lượt rồi bấm **Giao máy**. Muốn vẽ bằng điện thoại Android, bật Gỡ lỗi USB và mở **Bàn vẽ → Tìm thiết bị USB** trên máy có ADB. Tác vụ AI của Studio chỉ chạy qua CLI đã chọn. Xem [hướng dẫn từng bước](docs/STUDIO-1.0.md#vẽ-cùng-amee).

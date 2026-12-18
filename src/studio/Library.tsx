@@ -7,6 +7,7 @@ import { getUiLanguage, t } from '../i18n';
 import { BrainPicker, type Brain } from './Brain';
 import { useConcepts } from './Concepts';
 import { MusicArt, MusicRim } from '../music/MusicArt';
+import { TypingEdge } from '../effects/WorkEffects';
 import { BlobImg, Menu, type Notify } from './EditorFrame';
 import { readImageFile } from './Inspector';
 import { BatchPanel } from './Batch';
@@ -186,6 +187,7 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
         <MusicArt />
         <form className="st-composer big" onSubmit={e => { e.preventDefault(); if (!blocked) void submit(); }}>
           <MusicRim />
+          <TypingEdge />
           {refs.length > 0 && <div className="st-chips">{refs.map(b => <span key={b} className="st-chip img"><BlobImg id={b} alt={t('Ảnh mẫu')} /><button type="button" aria-label={t('Bỏ ảnh')} onClick={() => setRefs(x => x.filter(y => y !== b))}>×</button></span>)}</div>}
           <textarea aria-label={t('Mô tả asset')} value={text} rows={3} maxLength={12000} placeholder={whole ? t('Mô tả bộ asset') : t('Mô tả asset')} onChange={e => setText(e.target.value)}
             onPaste={e => { const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); void addRefs(f); } }}

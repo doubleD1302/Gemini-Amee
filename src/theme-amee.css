@@ -297,14 +297,9 @@ body, .agent-composer { background: var(--bg-app); }
 .composer:focus-within::before, .cli-composer:focus-within::before, .composer:focus-within::after, .cli-composer:focus-within::after { opacity: 1; }
 .composer textarea:focus-visible, .cli-composer textarea:focus-visible { box-shadow: none; }
 
-/* CLI đang chạy: một vệt sáng đi chậm quanh viền. */
-@property --frame-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-.cli-composer.is-running::before {
-  opacity: 1; animation: frame-orbit 5s linear infinite;
-  background: conic-gradient(from var(--frame-angle), rgba(255, 255, 255, .1) 0 52%, rgba(200, 241, 105, .2) 66%, rgba(200, 241, 105, .95) 82%, rgba(200, 241, 105, .2) 94%, rgba(255, 255, 255, .1));
-}
-.cli-composer.is-running { border-color: transparent; }
-@keyframes frame-orbit { to { --frame-angle: 360deg; } }
+/* The title bar carries motion. Keep the CLI rim static during long runs. */
+:root[data-work-tasks] .cli-composer.is-running::before { opacity: 1; }
+:root[data-work-tasks] .cli-composer.is-running { border-color: transparent; }
 @media (prefers-reduced-motion: reduce) {
   .composer, .cli-composer, .composer::before, .cli-composer::before, .composer::after, .cli-composer::after { transition: none !important; animation: none !important; }
 }

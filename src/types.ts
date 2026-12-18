@@ -1,7 +1,7 @@
 export interface ProjectFile { path:string; name:string; size:number; }
 /** Thư mục mở kèm thư mục chính; file trong đó có đường dẫn `alias:/…`. */
 export interface WorkspaceFolder { alias: string; name: string; root: string; fileCount: number; readOnly: boolean; missing: boolean; }
-export interface WorkspaceActivity { roots: string[]; profiles: string[]; }
+export interface WorkspaceActivity { roots: string[]; profiles: string[]; phase?: 'running' | 'approval' | 'idle'; }
 export interface WorkspaceInfo { name:string; root:string; files:ProjectFile[]; skipped:number; truncated:boolean; folders?: WorkspaceFolder[]; }
 export interface ProjectAction { name: string; command: string; }
 export interface LocalProject {
@@ -431,6 +431,7 @@ export interface RemoteApi { info(): Promise<RemoteInfo>; rotate(): Promise<Remo
 export interface StudioApi {
   integratedTitlebar?: boolean;
   systemAudio?: boolean;
+  onWindowHidden?(callback: (hidden: boolean) => void): () => void;
   cli: CliApi;
   asset?: import('./studio/types').StudioApi;
   remote: RemoteApi;

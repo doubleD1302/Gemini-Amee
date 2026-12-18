@@ -4,6 +4,7 @@ import { ArrowUp, ChevronRight, ChevronsDownUp, FileText, Image as ImageIcon, Li
 import type { CliItem, CliKind, CliModels, CliProfile, CliSessionState } from '../types';
 import { QuotaBars } from './CliQuota';
 import { MusicArt, MusicRim } from '../music/MusicArt';
+import { TypingEdge } from '../effects/WorkEffects';
 import { CliContext } from './CliContext';
 import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
 import { ProgressiveMarkdown } from './ProgressiveText';
@@ -406,6 +407,7 @@ export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspace
 
       <div className={`cli-composer ${drag ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} {...dropProps}>
         <MusicRim />
+        <TypingEdge />
         <DropOverlay show={drag} />
         <QueueList
           items={(state?.queue || []).map(q => (q.files ? { ...q, text: `${q.text} · ${t('{n} tệp', { n: q.files })}` } : q))}

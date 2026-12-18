@@ -43,6 +43,8 @@ Open **Project** in the sidebar to group local folders and chats, choose a prima
 
 Choose **Music → Turn on** in the top bar to make the interface respond to Windows playback, including YouTube and other apps. Choose **Low**, **High** or **Max** and adjust the intensity. Amee remembers these settings and processes audio locally without using the microphone or saving a recording.
 
+Open **Effects** (the sparkle icon next to **Music**) to preview and toggle typing, button and task feedback individually. **Gentle** is the default. Choose **Vivid** for more color and sparks or **Off** to disable all three. A light beneath the top bar moves while any project has work running, turns amber when only approvals remain and fades when idle. These effects work independently of music. With reduced motion enabled in Windows, only a static task indicator appears.
+
 ### Draw with Amee
 
 Open **Studio → Draw with Amee** to sketch, accept stroke suggestions, ask AI to edit a selection, and preview motion. Switch to **Advanced** to work on the same drawing with the full toolset. Choose a CLI profile, model, context mode and turn limit, then select **Hand over** for a simplified drawing screen. For Android, connect a data cable, enable USB debugging and choose **Tablet → Find USB devices** on a computer with ADB installed. Studio routes AI tasks through the chosen CLI only.

@@ -2,6 +2,7 @@ import { diagnostic } from './diagnostic';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Camera, CircleAlert, CircleCheck, ImagePlus, Layers3, Loader2, Settings2, Square, Trash2, X } from 'lucide-react';
 import { t } from '../i18n';
+import { TypingEdge } from '../effects/WorkEffects';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { useConfirm } from '../components/ConfirmDialog';
 import { BrainContext } from './context';
@@ -65,6 +66,7 @@ export function Chat({ snap, call, onError, selection, faces = null, region = nu
         {snap.chat.map(m => <Message key={m.id} m={m} />)}
       </div>
       <form className="st-composer" onSubmit={e => { e.preventDefault(); void send(text); }}>
+        <TypingEdge />
         {(selection.length > 0 || region || images.length > 0) && <div className="st-chips">
           {!fresh && (selection.length > 0 || region) && <span className="st-chip on"><Layers3 size={11} />{faces ? t('Chỉ sửa {n} mặt của {name}', { n: faces.faces.length, name: selection[0]?.name || faces.part }) : region ? t('Chỉ sửa vùng {w} × {h}', { w: region.w, h: region.h }) : t('Chỉ sửa: {names}', { names: selection.slice(0, 3).map(s => s.name).join(', ') + (selection.length > 3 ? ` +${selection.length - 3}` : '') })}<button type="button" aria-label={t('Bỏ giới hạn')} title={t('Bỏ giới hạn')} onClick={onClearSelection}><X size={11} /></button></span>}
           {images.map(b => <span key={b} className="st-chip img"><BlobImg id={b} alt={t('Ảnh mẫu')} /><button type="button" aria-label={t('Bỏ ảnh')} onClick={() => setImages(x => x.filter(y => y !== b))}><X size={11} /></button></span>)}
