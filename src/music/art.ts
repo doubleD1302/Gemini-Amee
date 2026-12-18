@@ -7,6 +7,20 @@ export const themes = {
   sunset: { name: 'Hoàng hôn', colors: ['#ff7961', '#ffb46c', '#ffe7a5', '#eb607b'] },
   blossom: { name: 'Hoa đào', colors: ['#eb79a4', '#ffb1ca', '#fff0d6', '#d292d9'] },
   neon: { name: 'Phố neon', colors: ['#24e7fc', '#89befc', '#dd8aff', '#ff4a8c'] },
+  forest: { name: 'Đom đóm', colors: ['#1ccba6', '#bafb72', '#fff7a7', '#41efa6'] },
+  snow: { name: 'Tuyết rơi', colors: ['#889eff', '#bde6ff', '#fff5cf', '#d9c5ff'] },
+  reef: { name: 'Biển sâu', colors: ['#5f9bff', '#7affef', '#f2ceff', '#cd7bff'] },
+  desert: { name: 'Sa mạc', colors: ['#e26b47', '#ffd188', '#fff0c5', '#f09379'] },
+  dawn: { name: 'Bình minh', colors: ['#ff81a4', '#ffd39b', '#fff5ce', '#75dafe'] },
+  circuit: { name: 'Mạch điện', colors: ['#32e8a1', '#54ffdf', '#dbff80', '#04c1ff'] },
+  lantern: { name: 'Đèn trời', colors: ['#ff606c', '#ffc06b', '#fff2aa', '#f76c96'] },
+  bamboo: { name: 'Trăng tre', colors: ['#43dbb4', '#9effd9', '#e1ffdd', '#6cc4ce'] },
+  meteor: { name: 'Sao băng', colors: ['#587dfa', '#86ceff', '#f9f5ff', '#ff99de'] },
+  crystal: { name: 'Pha lê', colors: ['#8b7aff', '#deb0ff', '#fcf5ff', '#4df4ff'] },
+  mill: { name: 'Cối xay', colors: ['#63deef', '#fff09a', '#fffce2', '#ff8a72'] },
+  racer: { name: 'Đường đua', colors: ['#ff419d', '#ff96de', '#fff4bc', '#50e8ff'] },
+  mushroom: { name: 'Rừng nấm', colors: ['#18d9cf', '#7cffe5', '#fff6cb', '#ff76bc'] },
+  fireworks: { name: 'Pháo hoa', colors: ['#ff5f99', '#ffc3a0', '#fff5c1', '#91beff'] },
 } as const;
 export type Theme = keyof typeof themes;
 export const themeIds = Object.keys(themes) as Theme[];

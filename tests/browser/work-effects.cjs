@@ -87,7 +87,9 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
       animation.playState === 'running' && getComputedStyle(edge).opacity === '1';
   }, glide), true);
   await glide.dispose();
-  for (const theme of ['Ngân hà','Thủy triều','Hoàng hôn','Hoa đào','Phố neon','Cực quang']) {
+  for (const theme of ['Ngân hà','Thủy triều','Hoàng hôn','Hoa đào','Phố neon',
+    'Đom đóm','Tuyết rơi','Biển sâu','Sa mạc','Bình minh','Mạch điện',
+    'Đèn trời','Trăng tre','Sao băng','Pha lê','Cối xay','Đường đua','Rừng nấm','Pháo hoa','Cực quang']) {
     await page.locator('.music-themes').getByRole('button', { name: theme }).click();
     await sample.fill(theme);
     await expect.poll(impulse, { intervals: [30, 60, 90] }).toBe(true);

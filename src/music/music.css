@@ -9,7 +9,10 @@
   pointer-events: none;
 }
 .music-wave, .music-strip { display: block; position: absolute; width: 100%; height: 100%; inset: 0; pointer-events: none; }
-.music-strip { height: 10px; top: auto; z-index: 1; opacity: .68; mask-image: linear-gradient(90deg,transparent,#000 9% 91%,transparent); }
+.music-strip {
+  height: 10px; top: auto; z-index: 1; opacity: var(--signal, 0);
+  mask-image: linear-gradient(90deg,transparent,#000 7% 93%,transparent);
+}
 .music-rim {
   position: absolute;
   inset: -1px;
@@ -51,7 +54,7 @@
 .music-panel {
   position: fixed;
   inset: 49px max(12px, calc(100vw - env(titlebar-area-width, 100vw) + 12px)) auto auto;
-  width: min(402px, calc(100vw - 24px));
+  width: min(472px, calc(100vw - 24px));
   max-height: calc(100vh - 60px);
   margin: 0;
   border: 1px solid var(--border-medium);
@@ -120,10 +123,50 @@
 :root[data-music] .wp-prompts button { border-color: #ffffff25; }
 :root[data-music] .wp-greeting { color: white; text-shadow: 0 2px 16px #020312; }
 :root[data-music] .chat-header { backdrop-filter: none; }
-:root[data-music] .composer-area { padding-bottom: 34px; }
-:root[data-music] .cli-composer { margin-bottom: 34px; }
+/* Use the same full-window landscape behind all four Inspector tabs.
+   Keep the text on darker surfaces, with an open view behind empty states. */
+:root[data-music] .inspector {
+  background: rgb(8 10 19 / 60%);
+  --text-muted: #cdd1dc;
+  --text-dim: #bfc4d4;
+  border-left-color: color-mix(in srgb,var(--music-1) 20%,transparent);
+}
+:root[data-music] .inspector:has(.preview-empty) {
+  background: linear-gradient(180deg,#080b16ad,#080b1661 30%,#080b1680 70%,#080b16be);
+}
+:root[data-music] .inspector :is(.inspector-top,.inspector-info,.inspector-footer) {
+  background: rgb(7 10 19 / 34%);
+}
+:root[data-music] .inspector-tabs button.selected {
+  color: var(--music-1);
+  background: color-mix(in srgb,var(--music-1) 14%,#0c1120);
+}
+:root[data-music] .inspector .preview-empty { text-shadow: 0 1px 4px #02040c; }
+:root[data-music] .inspector .preview-empty-graphic { color: var(--music-1); background: #080c198c; }
+:root[data-music] .inspector :is(.settings-panel,.connection-card,.bridge-warning,.ms-bridge-card,.preview-code,.preview-markdown-container) {
+  background: rgb(9 13 25 / 44%);
+}
+:root[data-music] .inspector .selector-repair { display: grid; gap: 7px; }
+:root[data-music] .inspector .selector-repair textarea {
+  background: rgb(9 13 25 / 65%); color: var(--text-main); padding: 8px;
+  border: 1px solid var(--border-medium); border-radius: 8px;
+}
+:root[data-music] .inspector .preview-editor-container { background: rgb(7 11 21 / 65%); }
+:root[data-music] .inspector .preview-editor-textarea { background: transparent; }
+.inspector > .music-strip { display: none; }
+:root[data-music-mode=audio] .inspector > .music-strip {
+  display: block; position: relative; flex: none; height: round(down,clamp(30px,4.6vh,46px),1px);
+  /* Account for fractional pane widths during the Inspector transition. */
+  width: calc(100% - 4px); margin: 0 2px 1px;
+}
+:root[data-music-mode=audio] { --music-height: round(down,clamp(40px,6vh,68px),1px); }
+:root[data-music-mode=audio] .composer-area { padding-bottom: calc(var(--music-height) + 5px); }
+:root[data-music-mode=audio] .cli-composer { margin-bottom: calc(var(--music-height) + 5px); }
 :root[data-music] .chat-panel > .music-strip {
-  width: min(92%, 760px); height: 30px; left: 50%; transform: translateX(-50%); opacity: 1;
+  width: min(94%, 820px); height: var(--music-height,40px); left: 50%; transform: translateX(-50%);
+}
+:root[data-music-mode=audio] :is(.chat-panel,.inspector) > .music-strip {
+  background: linear-gradient(transparent,#05081c96 42%,#060917bf);
 }
 .st-new, .st-new .st-composer.big { position: relative; }
 .music-art:not(.music-preview .music-art) .music-wave { border-radius: 16px; }
@@ -134,13 +177,19 @@
   background: #090b14; overflow: hidden; border: 1px solid #ffffff12;
 }
 .music-preview .music-art { height: clamp(94px, 17vh, 154px); }
-.music-preview .music-strip { height: clamp(18px, 3.2vh, 36px); opacity: .94; }
+.music-preview .music-strip {
+  height: clamp(32px, 5.4vh, 50px);
+  background: linear-gradient(transparent,#060820a8 35%,#03061bec);
+}
+.music-panel[data-expanded=true] { --wave-height: clamp(64px,12vh,152px); }
+.music-panel[data-expanded=true] .music-strip { height: var(--wave-height); }
+.music-panel[data-expanded=true] .music-strip ~ .music-navigation { bottom: calc(var(--wave-height) + 8px); }
 .music-preview small {
   position: absolute; bottom: 6px; left: 8px; padding: 2px 6px; border-radius: 5px;
   background: #0b0b13b8; color: #ffffffce; font-size: 10.5px;
 }
 .music-themes {
-  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px;
+  display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px;
 }
 .music-themes button {
   position: relative; display: grid; background: #101017; overflow: hidden; isolation: isolate;
@@ -148,9 +197,9 @@
   transition: border-color .2s, background-color .2s;
 }
 .music-themes button:hover { border-color: #ffffff66; }
-.music-themes canvas { width: 100%; height: clamp(34px, 6.2vh, 49px); display: block; }
+.music-themes canvas { width: 100%; height: clamp(24px, 4vh, 42px); display: block; }
 .music-themes span {
-  background: #ffffff08; font-size: 12px; line-height: 24px; font-weight: 520;
+  background: #ffffff08; font-size: 11.5px; line-height: 21px; font-weight: 520;
 }
 .music-themes button[aria-pressed=true] {
   border-color: var(--music-1); color: var(--music-1);
@@ -192,7 +241,11 @@
   .music-preview { margin-block: 7px; }
   .music-modes { margin-top: 10px; }
 }
-@media (max-width: 400px) {
+@media (max-width: 460px) {
+  .music-themes { grid-template-columns: repeat(4,minmax(0,1fr)); }
+}
+@media (max-width: 370px) {
+  .music-themes { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .music-head { flex-wrap: wrap; }
   .music-head .music-status { display: none; }
   .music-actions { flex-wrap: wrap; }
@@ -240,12 +293,16 @@
 .music-pages button:hover { color: var(--text-main); }
 .music-pages button[aria-pressed=true] { color: var(--music-1); box-shadow: inset 0 -2px var(--music-1); }
 .music-panel { overscroll-behavior: contain; }
-@media (max-height: 700px) {
+@media (max-height: 740px) {
   .music-pages { margin: 3px 0 7px; }
   .music-pages button { padding: 6px 0; }
   .music-settings :is(.music-modes,.music-levels,.music-strength,.music-actions) { margin-top: 7px; }
-  .music-themes { gap: 5px; }
-  .music-panel .work-option { padding-block: 4px; }
+  .music-themes { gap: 4px; }
+  .music-themes span { line-height: 18px; font-size: 11px; }
+  .music-themes canvas { height: 23px; }
+  .music-panel:has(.work-panel) .music-themes canvas { height: 18px; object-fit: cover; }
+  .music-preview .music-art { height: 14vh; }
+  .music-panel .work-option { padding-block: 4px; line-height: 1.28; }
   .music-panel .work-sample input { font-size: 11.5px; }
   .music-panel .work-option small { margin-top: 0; }
   .music-panel .work-panel p { margin-top: 0; padding-top: 6px; }

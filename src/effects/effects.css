@@ -105,6 +105,24 @@
   width: 3px; height: 8px; border-radius: 0;
   box-shadow: -6px 2px var(--work-mid), 6px 2px var(--work-end), -12px 5px var(--work-start), 12px 5px var(--music-2);
 }
+:root[data-music-theme=forest] .work-trail i::before {
+  width: 5px; height: 5px; border-radius: 50%; box-shadow: 0 0 8px 2px var(--work-mid), 16px -2px var(--music-2), -13px 1px var(--work-mid);
+}
+:root[data-music-theme=snow] .work-trail i::before {
+  width: 8px; height: 8px; clip-path: polygon(0 40%,40% 40%,50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%);
+}
+:root[data-music-theme=reef] .work-trail i::before {
+  width: 14px; height: 7px; border-radius: 50%; border: 1px solid var(--work-mid); background: transparent;
+}
+:root[data-music-theme=desert] .work-trail i::before {
+  width: 22px; height: 7px; background: var(--work-mid); clip-path: polygon(0 100%,64% 0,100% 100%);
+}
+:root[data-music-theme=dawn] .work-trail i::before {
+  width: 7px; height: 8px; background: linear-gradient(90deg,var(--work-start),white,var(--work-mid));
+}
+:root[data-music-theme=circuit] .work-trail i::before {
+  width: 9px; height: 5px; border-radius: 0; box-shadow: 12px -3px var(--work-mid), -12px 0 var(--work-end);
+}
 .work-levels button:hover { color: var(--text-main); background: var(--bg-elev-3); }
 .work-preview {
   background: var(--bg-surface); margin: 9px 0; border: 1px solid var(--border-medium); border-radius: 12px;
@@ -173,6 +191,29 @@
 .work-gesture .work-speck.tide { background: transparent; border: 1px solid currentColor; }
 .work-gesture .work-speck.neon { width: 9px; height: 2px; border-radius: 0; box-shadow: 0 0 5px currentColor, 0 3px 0 currentColor; }
 .work-gesture .work-speck.blossom { width: 9px; height: 5px; border-radius: 90% 0 90% 0; }
+.work-gesture .work-speck.forest { box-shadow: 0 0 8px 2px currentColor; }
+.work-gesture .work-speck.snow { border-radius: 0; transform: rotate(45deg); }
+.work-gesture .work-speck.reef { border: 1px solid currentColor; background: transparent; }
+.work-gesture .work-speck.desert { width: 10px; height: 1px; }
+.work-gesture .work-speck.dawn { height: 8px; border-radius: 50% 50% 65% 65%; }
+.work-gesture .work-speck.circuit { width: 7px; height: 3px; border-radius: 0; }
+:root[data-music-theme=lantern] .work-trail i::before,
+.work-gesture .work-speck.lantern { width: 6px; height: 8px; border-radius: 2px 2px 4px 4px; }
+:root[data-music-theme=bamboo] .work-trail i::before,
+.work-gesture .work-speck.bamboo { width: 12px; height: 4px; border-radius: 100% 0; }
+:root[data-music-theme=meteor] .work-trail i::before,
+.work-gesture .work-speck.meteor { width: 20px; height: 2px; background: linear-gradient(90deg, transparent, currentColor); }
+:root[data-music-theme=crystal] .work-trail i::before,
+.work-gesture .work-speck.crystal { width: 7px; height: 9px; clip-path: polygon(50% 0,100% 45%,50% 100%,0 45%); }
+:root[data-music-theme=mill] .work-trail i::before,
+.work-gesture .work-speck.mill { width: 9px; height: 9px; clip-path: polygon(0 0,50% 37%,100% 0,63% 50%,100% 100%,50% 63%,0 100%,37% 50%); }
+:root[data-music-theme=racer] .work-trail i::before,
+.work-gesture .work-speck.racer { width: 15px; height: 2px; box-shadow: 0 4px currentColor; }
+:root[data-music-theme=mushroom] .work-trail i::before,
+.work-gesture .work-speck.mushroom { width: 9px; height: 6px; border-radius: 9px 9px 0 0; box-shadow: 0 4px 0 -2px currentColor; }
+:root[data-music-theme=fireworks] .work-trail i::before,
+.work-gesture .work-speck.fireworks { width: 8px; height: 2px; box-shadow: 5px 0 3px currentColor; }
+:root[data-music-theme] .work-trail i::before { color: var(--work-mid); }
 .work-gesture .work-tip { width: 12px; height: 3px; background: white; box-shadow: 0 0 10px 3px currentColor; }
 @media (prefers-reduced-motion: reduce) {
   .work-gesture { display: none; }

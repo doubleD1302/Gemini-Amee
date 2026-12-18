@@ -7,7 +7,7 @@ const path = require('node:path');
 const { _electron, expect } = require('@playwright/test');
 const { ProjectStore } = require('../../desktop/projects.cjs');
 
-test('music graphics respond to audio, settle on pause, and release capture', { timeout: 75000 }, async t => {
+test('music graphics respond to audio, settle on pause, and release capture', { timeout: 180000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-music-'));
   const profile = path.join(dir, 'profile'), project = path.join(dir, 'Aurora');
   fs.mkdirSync(project);
@@ -52,6 +52,8 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await page.setViewportSize({ width: 960, height: 640 });
   await trigger.click();
   await expect(panel).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator('.music-themes button')).toHaveCount(20);
+  await expect(toggle).toBeInViewport({ ratio: 1 });
   assert.equal(await panel.evaluate(el => el.scrollWidth - el.clientWidth), 0);
   await expect(page.locator('.brand')).toBeInViewport({ ratio: 1 });
   await expect(panel.locator('a')).toHaveAttribute('href', 'https://www.youtube.com/');
@@ -65,7 +67,7 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await page.keyboard.press('Tab');
   await expect(panel.locator('.music-expand')).toBeFocused();
   await page.keyboard.press('ArrowLeft');
-  await expect(panel.locator('.music-navigation')).toContainText('Phố neon');
+  await expect(panel.locator('.music-navigation')).toContainText('Pháo hoa');
   await page.keyboard.press('ArrowRight');
   await expect(panel.locator('.music-navigation')).toContainText('Cực quang');
   await page.waitForTimeout(500);
@@ -95,7 +97,12 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await state('playing');
   const fieldHandle = await scene.elementHandle();
   const scenes = [['aurora','Cực quang'], ['galaxy','Ngân hà'], ['tide','Thủy triều'],
-    ['sunset','Hoàng hôn'], ['neon','Phố neon'], ['blossom','Hoa đào']];
+    ['sunset','Hoàng hôn'], ['neon','Phố neon'], ['forest','Đom đóm'],
+    ['snow','Tuyết rơi'], ['reef','Biển sâu'], ['desert','Sa mạc'],
+    ['dawn','Bình minh'], ['circuit','Mạch điện'],
+    ['lantern','Đèn trời'], ['bamboo','Trăng tre'], ['meteor','Sao băng'], ['crystal','Pha lê'],
+    ['mill','Cối xay'], ['racer','Đường đua'], ['mushroom','Rừng nấm'], ['fireworks','Pháo hoa'],
+    ['blossom','Hoa đào']];
   for (const [id, name] of scenes) {
     await select(name);
     await expect(scene).toHaveAttribute('data-theme', id);
@@ -225,6 +232,46 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await state('playing');
   await expect.poll(level).toBeGreaterThan(.4);
   await expect.poll(stripVisible).toBe(true);
+  const sideToggle = page.locator('.pane-toggle-btn[aria-label*="Inspector"]');
+  await sideToggle.click();
+  const inspector = page.locator('.inspector');
+  const sideStrip = inspector.locator('.music-strip');
+  const sidePlaying = () => sideStrip.evaluate(c =>
+    window.readScene(c,0,0,c.width,c.height).some(v => v !== 0));
+  await expect(sideStrip).toHaveCSS('pointer-events', 'none');
+  const chatStrip = page.locator('.chat-panel > .music-strip');
+  const promptBounds = await page.locator('.composer > textarea').boundingBox();
+  assert.ok(promptBounds.y + promptBounds.height <= (await chatStrip.boundingBox()).y);
+  for (const tab of await inspector.locator('.inspector-tabs button').all()) {
+    await tab.click();
+    await expect(sideStrip).toBeInViewport({ ratio: 1 });
+    await expect.poll(sidePlaying).toBe(true);
+  }
+  await trigger.click();
+  for (const [id, name] of scenes) {
+    await select(name);
+    await expect(scene).toHaveAttribute('data-theme', id);
+    await page.waitForTimeout(500);
+    assert.ok(await sidePlaying(), id);
+    assert.ok(await stripVisible(), id);
+    const animated = await chatStrip.evaluate(async c => {
+      const pixels = () => window.readScene(c,0,0,c.width,c.height);
+      const initial = pixels();
+      await new Promise(resolve => setTimeout(resolve,100));
+      const current = pixels();
+      let changed=0, bright=0;
+      for (let i=3;i<initial.length;i+=4) {
+        if (Math.abs(initial[i]-current[i])>10) changed++;
+        if (current[i]>150) bright++;
+      }
+      return changed>c.width*.1 && bright>c.width*.25;
+    });
+    assert.ok(animated, id + ' should have a visible moving waveform');
+    await state('playing');
+  }
+  await select('Cực quang');
+  await page.keyboard.press('Escape');
+  await sideToggle.click();
   // Three short drum strokes above a quiet, held chord. The audio graph
   // has no path to the speakers. Sample the visible response, not a timer.
   const strokes = await page.evaluate(async () => {
@@ -278,6 +325,9 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await select('Ngân hà');
   await expect(field).toHaveAttribute('data-theme', 'galaxy');
   await panel.locator('.music-expand').click();
+  const nav = await panel.locator('.music-navigation').boundingBox();
+  const spectrum = await panel.locator('.music-strip').boundingBox();
+  assert.ok(nav.y+nav.height <= spectrum.y, 'navigation should clear the enlarged waveform');
   await panel.locator('.music-navigation button').first().click();
   await page.keyboard.press('Escape');
   await expect(panel.locator('.music-expand')).toBeFocused();

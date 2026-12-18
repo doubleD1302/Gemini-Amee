@@ -7,6 +7,8 @@ import { beacon, rocks, surf } from './coast';
 import { street } from './street';
 import { nebula } from './atmosphere';
 import { goldenHour, lanterns } from './beat';
+import { circuit, dawn, desert, forest, reef, snow } from './landscapes';
+import { lantern, bamboo, meteor, crystal, mill, racer, mushroom, fireworks } from './panoramas';
 
 function petals({ c, w, h, unit, s, low, max }: Scene) {
   const wind = s.phase*.044;
@@ -31,6 +33,22 @@ function petals({ c, w, h, unit, s, low, max }: Scene) {
 
 function panorama(sc: Scene) {
   const { theme, c, s, w, h, unit, horizon } = sc;
+  switch (theme) {
+    case 'forest': return forest(sc);
+    case 'snow': return snow(sc);
+    case 'reef': return reef(sc);
+    case 'desert': return desert(sc);
+    case 'dawn': return dawn(sc);
+    case 'circuit': return circuit(sc);
+    case 'lantern': return lantern(sc);
+    case 'bamboo': return bamboo(sc);
+    case 'meteor': return meteor(sc);
+    case 'crystal': return crystal(sc);
+    case 'mill': return mill(sc);
+    case 'racer': return racer(sc);
+    case 'mushroom': return mushroom(sc);
+    case 'fireworks': return fireworks(sc);
+  }
   if (theme === 'neon') return street(sc);
   if (theme === 'galaxy') {
     layer(sc,'night',nebula);

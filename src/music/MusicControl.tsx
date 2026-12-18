@@ -57,14 +57,18 @@ export function MusicControl({ phase }: { phase: Phase }) {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.musicTheme = theme;
-    if (state === 'playing') root.dataset.music = level;
+    if (state === 'playing') {
+      root.dataset.music = level;
+      root.dataset.musicMode = mode;
+    }
     themes[theme].colors.forEach((color, i) => root.style.setProperty('--music-' + i, color));
     return () => {
       delete root.dataset.music;
+      delete root.dataset.musicMode;
       delete root.dataset.musicTheme;
       themes[theme].colors.forEach((_, i) => root.style.removeProperty('--music-' + i));
     };
-  }, [level, theme, state]);
+  }, [level, theme, state, mode]);
   useLayoutEffect(() => configureMusic(theme, level, strength / 100, expanded), [theme, level, strength, expanded]);
 
   function selectTheme(id: Theme) {

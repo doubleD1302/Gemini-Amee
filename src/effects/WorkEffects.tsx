@@ -28,6 +28,20 @@ const motions: Record<Theme, string> = {
   sunset: 'Mặt trời tỏa tia nắng',
   blossom: 'Cánh hoa bung theo phím gõ',
   neon: 'Cột đèn bật lên theo phím gõ',
+  forest: 'Đốm sáng bay lên từ mép ô nhập',
+  snow: 'Bông tuyết xoay theo phím gõ',
+  reef: 'Xúc tu sứa trôi theo dòng nước',
+  desert: 'Đường cát uốn thành đồi',
+  dawn: 'Khinh khí cầu bay lên',
+  circuit: 'Xung sáng chạy dọc đường mạch',
+  lantern: 'Đèn giấy bay lên theo phím gõ',
+  bamboo: 'Lá tre xoay trong gió',
+  meteor: 'Vệt sao rơi chéo qua ô nhập',
+  crystal: 'Tinh thể mọc lên theo phím gõ',
+  mill: 'Cánh quạt xoay theo phím gõ',
+  racer: 'Đèn hậu để lại vệt tốc độ',
+  mushroom: 'Nấm nhỏ nhô lên từ mép ô nhập',
+  fireworks: 'Pháo hoa nở theo phím gõ',
 };
 
 const storageKey = 'gps.workEffects';

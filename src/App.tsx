@@ -3609,6 +3609,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   : <span>Lệnh hệ thống: <strong>luôn cần bạn duyệt</strong> trước khi chạy</span>)
                 : <span>Chế độ Chat: <strong>chỉ đọc</strong> · Mọi đề xuất ghi đều qua Diff</span>}
             </div>
+            <MusicCanvas kind="strip" />
           </aside>
         )}
       </div>

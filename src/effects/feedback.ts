@@ -3,6 +3,11 @@ import type { Theme } from '../music/art';
 const motion = {
   aurora: [0, 0, 0], galaxy: [0, 0, -2.3], tide: [0, 2, 0],
   sunset: [0, -1.6, 0], blossom: [-.9, -.7, 1.8], neon: [1.8, 0, 0],
+  forest: [.7,-1.2,-.8], snow: [-.4,1.2,1], reef: [1.2,.6,-1.1],
+  desert: [-1.6,.2,0], dawn: [0,-2.2,.6], circuit: [1.2,1.2,0],
+  lantern: [.4,-1.9,-.7], bamboo: [-1,.5,-1.6], meteor: [-1.6,1.3,.3],
+  crystal: [0,-1.7,0], mill: [.2,-.2,2.6], racer: [2.3,-.3,0],
+  mushroom: [.3,1.8,-.6], fireworks: [0,-2.3,-.9],
 } as const;
 
 // Repeated clicks share the current press instead of snapping the button back.
@@ -65,6 +70,89 @@ export function listenForTyping(vivid: boolean, theme: Theme) {
         const x = wave.origin + ((sign > 0 ? width : 0)-wave.origin)*radius;
         ctx.globalAlpha = .86*(1-t);
         switch (theme) {
+          case 'lantern':
+            ctx.beginPath(); ctx.roundRect(x-3,13-amplitude,6,8,2); ctx.fill();
+            ctx.fillRect(x-.6,21-amplitude,1.2,3);
+            break;
+          case 'bamboo':
+            for (let i=0;i<3;i++) {
+              ctx.beginPath();
+              ctx.ellipse(x-sign*9*i,19-amplitude+3*Math.sin(i+7*t),5,1.24,sign*(t*5-i),0,Math.PI*2);
+              ctx.fill();
+            }
+            break;
+          case 'meteor':
+            ctx.beginPath(); ctx.moveTo(x-sign*25,4); ctx.lineTo(x,22-amplitude*.4); ctx.stroke();
+            ctx.beginPath(); ctx.arc(x,22-amplitude*.4,2.2,0,Math.PI*2); ctx.fill();
+            break;
+          case 'crystal':
+            for (let i=-1;i<=1;i++) {
+              const px=x+i*6;
+              ctx.beginPath(); ctx.moveTo(px-3,23); ctx.lineTo(px,18-amplitude*(i ? .48 : 1));
+              ctx.lineTo(px+3,23); ctx.fill();
+            }
+            break;
+          case 'mill':
+            ctx.save(); ctx.translate(x,18-amplitude*.6); ctx.rotate(sign*6*t);
+            for (let i=0;i<4;i++) { ctx.rotate(Math.PI/2); ctx.fillRect(-.5,-6,2,6); }
+            ctx.restore();
+            break;
+          case 'racer':
+            ctx.fillRect(x,17-amplitude,-sign*span*.7,2);
+            ctx.fillRect(x,21-amplitude,-sign*span*.44,1);
+            break;
+          case 'mushroom':
+            ctx.fillRect(x-1,19-amplitude,2,amplitude+4);
+            ctx.beginPath(); ctx.arc(x,19-amplitude,4.7,Math.PI,2*Math.PI); ctx.fill();
+            break;
+          case 'fireworks':
+            ctx.beginPath();
+            for (let i=0;i<9;i++) {
+              const a=i*Math.PI*2/9, r=3+t*11;
+              ctx.moveTo(x+r*.48*Math.cos(a),16-amplitude*.55+r*.48*Math.sin(a));
+              ctx.lineTo(x+r*Math.cos(a),16-amplitude*.55+r*Math.sin(a));
+            }
+            ctx.stroke();
+            break;
+          case 'forest':
+            for (let i=0;i<5;i++) {
+              ctx.beginPath();
+              ctx.arc(x-sign*i*7,21-amplitude*(.64+.35*Math.cos(7*t+i)),i%2 ? 1 : 1.9,0,Math.PI*2);
+              ctx.fill();
+            }
+            break;
+          case 'snow':
+            ctx.beginPath();
+            for (let i=0;i<6;i++) {
+              const a=i*Math.PI/3+3*t;
+              ctx.moveTo(x,20-amplitude);
+              ctx.lineTo(x+5*Math.cos(a),20-amplitude+5*Math.sin(a));
+            }
+            ctx.stroke();
+            break;
+          case 'reef':
+            ctx.beginPath();
+            for (let i=-2;i<=2;i++) {
+              const dx=x+4*i, sway=6*Math.sin(t*8+i);
+              ctx.moveTo(dx,22);
+              ctx.bezierCurveTo(dx+sway,20,dx-sway,20-amplitude,dx,19-amplitude);
+            }
+            ctx.stroke();
+            break;
+          case 'desert':
+            ctx.beginPath(); ctx.moveTo(x-span,22);
+            ctx.quadraticCurveTo(x,21-amplitude*1.8,x+span,22);
+            ctx.stroke(); ctx.globalAlpha*=.3; ctx.fill();
+            break;
+          case 'dawn':
+            ctx.beginPath(); ctx.arc(x,18-amplitude,3.6,0,Math.PI*2); ctx.fill();
+            ctx.fillRect(x-1.4,22-amplitude,2.8,2);
+            break;
+          case 'circuit':
+            ctx.beginPath(); ctx.moveTo(x-sign*27,22);
+            ctx.lineTo(x-sign*15,22-amplitude); ctx.lineTo(x,22-amplitude);
+            ctx.stroke(); ctx.fillRect(x-2,20-amplitude,4,4);
+            break;
           case 'aurora': {
             ctx.beginPath();
             ctx.moveTo(x-span,22);

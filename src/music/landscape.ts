@@ -12,7 +12,8 @@ const skies = {
 
 export function sky(scene: Scene) {
   const { c, w, h, unit, theme, horizon, tile } = scene;
-  c.fillStyle = vertical(c, 0, horizon, ...skies[theme]);
+  if (!(theme in skies)) return;
+  c.fillStyle = vertical(c, 0, horizon, ...skies[theme as keyof typeof skies]);
   c.fillRect(0, 0, w, h);
   const warm = theme === 'sunset' || theme === 'blossom';
   if (!warm) {
@@ -87,12 +88,13 @@ const hills = {
 
 export function mountains(scene: Scene) {
   const { c, w, unit, horizon, theme, tile } = scene;
-  if (theme === 'neon') return;
+  if (!(theme in hills)) return;
+  const terrain = theme as keyof typeof hills;
   const snowy = theme === 'aurora';
   const count = Math.ceil(Math.min(1150,w*1.3));
   for (let i = 0; i < 4; i++) {
-    const col = hills[theme][i];
-    const seed = { aurora: 374, galaxy: 818, sunset: 39, blossom: 647, tide: 852 }[theme] + i*120;
+    const col = hills[terrain][i];
+    const seed = { aurora: 374, galaxy: 818, sunset: 39, blossom: 647, tide: 852 }[terrain] + i*120;
     const points: number[] = [];
     c.beginPath();
     c.moveTo(-w*.05,horizon);
@@ -106,7 +108,7 @@ export function mountains(scene: Scene) {
       c.lineTo(t*w,y);
     }
     c.lineTo(w*1.05,horizon);
-    c.fillStyle = vertical(c, horizon-unit*.4,horizon,col,col,hills[theme][Math.max(0,i-1)]);
+    c.fillStyle = vertical(c, horizon-unit*.4,horizon,col,col,hills[terrain][Math.max(0,i-1)]);
     c.fill();
     // Lit rock faces along the ridgeline and an uneven tree line in front.
     if (theme === 'aurora' && i < 2) {

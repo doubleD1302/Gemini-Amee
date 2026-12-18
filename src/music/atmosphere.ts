@@ -16,14 +16,14 @@ export function haze(x: number, y: number) {
 // to pick out the fine rim of silver or gold along the underside.
 export function clouds({ c,w,horizon,theme,tile }: Scene) {
   if (tile) return;
-  const sea = theme === 'tide', pink = theme === 'blossom';
+  const sea = theme === 'tide', pink = theme === 'blossom', daylight = theme === 'mill';
   const width = Math.ceil(Math.min(w,790)), height = Math.ceil(Math.min(horizon,320));
   const surface = makeCanvas(width,height);
   const g = context2d(surface)!;
   const pixels = g.createImageData(width,height);
   const {data} = pixels;
-  const base = sea ? [17,39,82] : pink ? [121,60,103] : [99,34,78];
-  const rim = sea ? [163,217,242] : [255,185,125];
+  const base = daylight ? [154,203,234] : sea ? [17,39,82] : pink ? [121,60,103] : [99,34,78];
+  const rim = daylight ? [255,255,241] : sea ? [163,217,242] : [255,185,125];
   const previous = new Float32Array(width);
   for (let row=height-1;row>=0;row--) {
     const y = row/height;
