@@ -1,11 +1,12 @@
 export function quietSpectrum() {
-  return { bass: 0, mid: 0, high: 0, phase: 0, bands: new Float32Array(48) };
+  return { bass: 0, mid: 0, high: 0, phase: 0, pulse: 0, reduced: false, bands: new Float32Array(48) };
 }
 export type Spectrum = ReturnType<typeof quietSpectrum>;
 
 // Peak levels in logarithmic bands, with a fast attack and gentler release.
 export function createSpectrum(sampleRate: number, fftSize: number) {
   const frame = quietSpectrum();
+  let floor = 0, cooldown = 0;
   const { bands } = frame;
   const edges = Array.from({ length: bands.length + 1 }, (_, i) =>
     Math.max(1, Math.round(40 * 350 ** (i / bands.length) * fftSize / sampleRate)));
@@ -23,6 +24,17 @@ export function createSpectrum(sampleRate: number, fftSize: number) {
       else if (i < 32) frame.mid = Math.max(frame.mid, bands[i]);
       else frame.high = Math.max(frame.high, bands[i]);
     }
+    frame.reduced = reduce;
+    const level = .7 * frame.bass + .3 * frame.mid;
+    cooldown -= dt;
+    // Detect attacks against the recent energy of this track. Sustained notes
+    // must not trigger a continuous succession of beats.
+    if (reduce || !(frame.bass || frame.mid || frame.high)) frame.pulse = 0;
+    else if (cooldown <= 0 && level > floor * 1.22 + .09) {
+      frame.pulse = Math.min(1, (level - floor) * 2);
+      cooldown = 260;
+    } else frame.pulse *= Math.exp(-dt / 185);
+    floor += (level - floor) * (1 - Math.exp(-dt / 410));
     if (!reduce) frame.phase += dt * (.003 * frame.bass + .0016 * frame.mid + .001 * frame.high);
     return frame;
   };

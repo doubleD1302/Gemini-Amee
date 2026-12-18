@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { AmeeLogo } from '../components/AmeeLogo';
 import { quietSpectrum, type Spectrum } from './audio';
+import { createField, type MusicLevel } from './field';
 import './music.css';
 
 // One frame per window. Audio updates repaint only the visible canvases, never the chat tree.
@@ -27,9 +28,16 @@ function ink(ctx: Ctx, w: number) {
 
 function drawWave(ctx: Ctx, w: number, h: number, s: Spectrum) {
   const { bass, mid, high, phase, bands } = s;
+  const max = document.documentElement.dataset.music === 'max' && !s.reduced && !!(bass || mid || high);
   const r = Math.min(h * .236, w * .092);
-  const amp = h * (.16 + bass * .08);
+  const amp = h * (.16 + bass * .08 + (max ? .065 * s.pulse : 0));
   const color = ink(ctx, w);
+  if (max) {
+    color.addColorStop(.1, '#b8fe7566');
+    color.addColorStop(.66, '#72e9fe');
+    color.addColorStop(.82, '#979efe');
+    color.addColorStop(.92, '#cd8afd80');
+  }
   const halo = ctx.createRadialGradient(0, 0, r, 0, 0, h * .84);
   halo.addColorStop(0, '#bafa7a');
   halo.addColorStop(1, '#5cfbb300');
@@ -89,6 +97,29 @@ function drawWave(ctx: Ctx, w: number, h: number, s: Spectrum) {
     ctx.lineTo(x * scale, y * scale);
   }
   ctx.stroke();
+  if (max) {
+    // Tilted ellipses share the logo's centre. Vary angular speed with the
+    // spectrum and trail each satellite along its actual orbit.
+    for (let j = 0; j < 3; j++) {
+      ctx.save();
+      ctx.rotate(Math.sin(phase * .24 + j * 2) * .4);
+      const rx = r * (1.72 + j * .42 + s.pulse * .26), ry = r * (1.08 + j * .18);
+      const a = phase * (.52 + j * .13) + j * 2;
+      ctx.strokeStyle = ctx.fillStyle = ['#cdff80', '#6dfbed', '#bcabff'][j];
+      ctx.globalAlpha = .23;
+      ctx.lineWidth = .8;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, tau);
+      ctx.stroke();
+      for (let i = 0; i < 16; i++) {
+        ctx.globalAlpha = (1 - i / 16) ** 2;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a - i * .036) * rx, Math.sin(a - i * .036) * ry, i ? 1 : 1.9 + high * 1.6, 0, tau);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
   const disc = ctx.createLinearGradient(-r, -r, r, r);
   disc.addColorStop(0, '#38422a');
   disc.addColorStop(.55, '#141a16');
@@ -131,6 +162,31 @@ function drawMeter(ctx: Ctx, w: number, h: number, { bands, bass, mid, high }: S
 }
 
 const painters = { wave: drawWave, strip: drawStrip, meter: drawMeter };
+export function MusicField({ level }: { level: MusicLevel }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current!;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    let draw: ReturnType<typeof createField> | undefined;
+    const paint = () => { if (!document.hidden) draw?.(sound); };
+    const size = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+      if (!width || !height) return;
+      const pixels = level === 'low' ? 780000 : 2100000;
+      const scale = Math.min(devicePixelRatio, 1.5, Math.sqrt(pixels / (width * height)));
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+      draw = createField(ctx, width, height, level);
+      paint();
+    });
+    size.observe(canvas);
+    paints.add(paint);
+    return () => { size.disconnect(); paints.delete(paint); };
+  }, [level]);
+  return <canvas aria-hidden="true" className="music-field" data-level={level} ref={ref} />;
+}
+
 export function MusicCanvas({ kind }: { kind: keyof typeof painters }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {

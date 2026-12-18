@@ -43,11 +43,11 @@ class StudioBatch {
   _save() { try { if (this.state) writeAtomic(this.file, JSON.stringify(this.state)); else fs.rmSync(this.file, { force: true }); } catch { /* vẫn chạy tiếp, chỉ mất khả năng tiếp tục sau khi đóng app */ } this.emit('batch', this.get()); }
 
   /** Nhờ AI chia một câu thành danh sách asset. Không tạo gì cả: người dùng xem và sửa trước. */
-  async plan({ text, kind, style, brain, concept }) {
+  async plan({ text, kind, style, brain, concept }, signal, onText) {
     text = str(text, 4000);
     if (!text) throw new Error('Hãy viết bạn muốn bộ gì.');
     if (concept) text += '\nFollow the approved set design in the attached picture. ' + concept.detail;
-    const ask = again => this.agent.ask(brain, P.planSet({ text, kind: kind === 'image' ? 'image' : 'model', style, styles: this.svc.customStyles }) + (again ? '\n\nReturn only the JSON object.' : ''), concept ? [this.svc.store.getBlob(concept.blob)] : []);
+    const ask = again => this.agent.ask(brain, P.planSet({ text, kind: kind === 'image' ? 'image' : 'model', style, styles: this.svc.customStyles }) + (again ? '\n\nReturn only the JSON object.' : ''), concept ? [this.svc.store.getBlob(concept.blob)] : [], signal, onText);
     const r = P.parseSet(await ask(false), kind) || P.parseSet(await ask(true), kind);
     if (!r) throw new Error('AI không trả về danh sách đọc được. Hãy thử lại hoặc viết cụ thể hơn.');
     return r;

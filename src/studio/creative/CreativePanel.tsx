@@ -123,10 +123,9 @@ export function CreativePanel(p: CreativeProps) {
       if (second !== undefined) images.push(await p.snapshot(second));
       const options = { ...q, images, brain: brainChoice, variants: tab === 'art' ? variants : 1, mode: 'edit' as const, auto: false };
       const preview = needsPreview(action);
-      const pick = preview ? await concepts({ target: 'chat', id: snap.id, options }) : null;
-      if (preview && !pick) return;
-      const s = await p.call(id => api().chat(id, pick ? { pick } : options));
-      if (s && tab === 'art') setDetail('');
+      if (preview) await concepts({ target: 'chat', id: snap.id, options });
+      else if (!await p.call(id => api().chat(id, options))) return;
+      if (tab === 'art') setDetail('');
     });
   };
   const coach = () =>

@@ -43,9 +43,9 @@ Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, 
 
 **Amee Studio** mở bằng nút **Làm việc / Studio** ở thanh trên cùng. Phần 3D cần cài [Blender](https://www.blender.org/download/), phần 2D thì không. Studio hỗ trợ hoàn tác, chỉ đưa file vào dự án khi bạn bấm Xuất và có thể kiểm tra file xuất bằng Godot nếu máy có cài. FBX cho Unity và Unreal mới được kiểm tra bằng cách đọc lại trong Blender, chưa mở trong hai engine đó. Để dựng mô hình từ bản vẽ, vào **Vẽ cùng Amee → 3D**. Chức năng chuyển ảnh bằng TripoSG hiện không khả dụng.
 
-**Studio → Tạo bằng AI** cho xem ba ảnh mẫu trước khi tạo asset. Chọn một ảnh, mô tả điều cần sửa rồi bấm **Chỉnh mẫu**. Bạn có thể so lại với bản cũ, sửa tiếp hoặc bấm **Chốt mẫu và tạo asset**. Hủy ở bước chọn mẫu sẽ giữ nguyên thư viện. Mỗi lần nhờ AI vẽ mẫu hoặc chỉnh mẫu đều dùng lượt CLI.
+**Studio → Tạo bằng AI** đưa yêu cầu vào **Hàng chờ** để bạn tiếp tục làm việc. Theo dõi tiến trình rồi bấm **Xem mẫu** khi ba ảnh đã sẵn sàng. Chọn một ảnh, mô tả điều cần sửa rồi bấm **Chỉnh mẫu**. Bạn có thể so lại với bản cũ, sửa tiếp hoặc bấm **Chốt mẫu và tạo asset**. Hủy ở bước chọn mẫu sẽ giữ nguyên thư viện. Mỗi lần nhờ AI vẽ mẫu hoặc chỉnh mẫu đều dùng lượt CLI.
 
-**Nhịp nhạc → Bật hiệu ứng** trên thanh trên cùng giúp giao diện chuyển động theo âm thanh đang phát trên Windows, kể cả YouTube và các ứng dụng khác. Bạn có thể chỉnh cường độ hoặc tắt ngay tại đây. Amee phân tích âm thanh trên máy, không dùng mic hay lưu bản ghi.
+**Nhịp nhạc → Bật hiệu ứng** trên thanh trên cùng giúp giao diện chuyển động theo âm thanh đang phát trên Windows, kể cả YouTube và các ứng dụng khác. Chọn **Thấp**, **Cao** hoặc **Max** và chỉnh cường độ. Amee ghi nhớ lựa chọn, phân tích âm thanh trên máy, không dùng mic hay lưu bản ghi.
 
 ### Vẽ cùng Amee
 

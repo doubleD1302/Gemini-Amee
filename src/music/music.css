@@ -91,3 +91,35 @@
 .music-actions button:not(.active):hover { background: var(--accent-strong); }
 .music-actions button.active { color: var(--accent); border-color: var(--accent-soft); }
 .music-actions button.active:hover { background: var(--accent-softer); }
+
+/* A single decorative layer, outside the titlebar's stacking and drag regions. */
+.music-field {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none;
+  z-index: 8; user-select: none; contain: strict;
+}
+.st-new, .st-new .st-composer.big { position: relative; }
+.st-new > .music-art { display: none; position: absolute; bottom: calc(100% + 2vh); height: min(18vh, 180px); }
+:root[data-music] .st-new > .music-art { display: grid; }
+.music-panel { width: min(378px, calc(100vw - 24px)); }
+.music-panel p { font-size: 12px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+.music-panel .music-art { height: 104px; }
+.music-levels {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 16px;
+  padding: 4px; border-radius: 12px; background: var(--bg-surface);
+}
+.music-levels button {
+  border-radius: 9px; display: flex; align-items: center; justify-content: center; gap: 7px;
+  height: 34px; color: var(--text-muted); font-weight: 550; font-size: 13px;
+}
+.music-levels button:hover { background: var(--bg-surface-hover); color: var(--text-main); }
+.music-levels [aria-pressed=true] { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px #cbf98044; }
+.music-levels [aria-pressed=true]:last-child { background: linear-gradient(115deg,#53ffe423,#b890ff33); color: #c9f6ff; box-shadow: inset 0 0 0 1px #8bdcfb59; }
+.music-hint { font-size: 12px; line-height: 1.5; color: var(--text-muted); margin: 9px 0 16px; }
+.music-strength { font-weight: 520; }
+.music-strength span { color: var(--accent); }
+:root[data-music=max] .music-button[data-state=playing] { background: linear-gradient(115deg,#befa671a,#79f7e322,#b784ff27); color: #bcffdc; }
+:root[data-music=max] .music-rim { box-shadow: -20px 0 55px -8px #bcf9617a, 0 7px 29px -4px #6df9ed5e, 18px 0 51px -8px #ad83fe8c; border-right-color: #c69dff; }
+:root:is([data-music=max],[data-music=high]) :is(.workspace-switch .on, .st-rail button[aria-pressed=true], .co-rail button[aria-pressed=true]) { box-shadow: inset 0 -1px 0 #74efd680; }
+:root:is([data-music=max],[data-music=high]) .brand svg { filter: drop-shadow(0 0 7px #c0ff7380); }
+:root[data-music=max] .st-composer.big { border-color: #8cc8b56b; box-shadow: -12px 6px 35px -15px #99ef5655, 12px 6px 35px -15px #80b6ff66; }
+@media(prefers-reduced-motion: reduce) { .music-field { opacity: .52; } }

@@ -97,7 +97,7 @@ export function Director({ doc, get, act, transport: s, close }: Art) {
           spec
         : '',
     ].join('\n');
-    const pick = await concepts({ target: 'chat', id: doc.id, options: {
+    await concepts({ target: 'chat', id: doc.id, options: {
       text,
       images,
       brain: brain.choice!,
@@ -105,8 +105,6 @@ export function Director({ doc, get, act, transport: s, close }: Art) {
       review: true,
       auto: false,
     } });
-    if (!pick) return;
-    await api().chat(doc.id, { pick });
     close();
   };
   return (

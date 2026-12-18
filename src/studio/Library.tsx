@@ -6,9 +6,10 @@ import { ArrowUp, Library as LibraryIcon, LayoutGrid, List, Sparkles, X, Box, Ch
 import { getUiLanguage, t } from '../i18n';
 import { BrainPicker, type Brain } from './Brain';
 import { useConcepts } from './Concepts';
+import { MusicArt, MusicRim } from '../music/MusicArt';
 import { BlobImg, Menu, type Notify } from './EditorFrame';
 import { readImageFile } from './Inspector';
-import { BatchPanel, PlanEditor, type Plan } from './Batch';
+import { BatchPanel } from './Batch';
 import { StyleMaker } from './StyleMaker';
 import { PencilLine } from 'lucide-react';
 import { rememberMode } from './creative/drawing';
@@ -43,7 +44,7 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
     position.current = null;
   }, [rows,position]);
   const [choice, setChoice] = useState<Choice>(() => { const c = readChoice(), ok = (id: unknown, l: { id: string; kind: string }[], k: Kind) => (l.some(x => x.id === id && x.kind === k) ? id as string : l.find(x => x.kind === k)!.id); return { kind: c.kind === 'model' ? 'model' : 'image', type: { model: ok(c.type?.model, catalog.types, 'model'), image: ok(c.type?.image ?? 'sprite', catalog.types, 'image') }, style: { model: ok(c.style?.model, catalog.styles, 'model'), image: ok(c.style?.image, catalog.styles, 'image') } }; });
-  const [text, setText] = useState(''), [refs, setRefs] = useState<string[]>([]), [busy, setBusy] = useState(false), [making, setMaking] = useState(false), [whole, setWhole] = useState(false), [plan, setPlan] = useState<Plan | null>(null), img = useRef<HTMLInputElement>(null);
+  const [text, setText] = useState(''), [refs, setRefs] = useState<string[]>([]), [busy, setBusy] = useState(false), [making, setMaking] = useState(false), [whole, setWhole] = useState(false), img = useRef<HTMLInputElement>(null);
   const { kind } = choice, type = catalog.types.find(x => x.id === choice.type[kind])!, style = catalog.styles.find(x => x.id === choice.style[kind]) || catalog.styles.find(x => x.kind === kind)!;
   useEffect(() => { api().list().then(setRows, e => { setRows(prev => prev ?? []); onError(errText(e)); }); return api().onEvent(ev => { if (ev.type === 'library') setRows(ev.payload as AssetRow[]); }); }, [onError]);
   const pick = (patch: Partial<Choice>) => { const n = { ...choice, ...patch }; setChoice(n); try { localStorage.setItem(LAST, JSON.stringify(n)); } catch { /* chỉ nhớ trong lần mở này */ } };
@@ -62,10 +63,9 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
     show(active);
     const spec = { kind, type: type.id, style: style.id };
     if (ai) {
-      const pick = await concepts({ target: 'chat', id: null, options: {
+      await concepts({ target: 'chat', id: null, options: {
         create: { ...spec, name: nameOf(text) }, text: text.trim(), brain: brain.choice!, images: refs, mode: 'build',
       } });
-      if (pick) onOpen((await api().chat(null, { pick })).id);
       return;
     }
     const s = await api().create({ ...spec, name: label.trim() || undefined, ...(image ? {w:size[0],h:size[1]} : {}) });
@@ -74,12 +74,10 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
     onOpen(s.id);
   });
   const planSet = () => run(async () => {
-    const pick = await concepts({ target: 'set', options: { text: text.trim(), kind, style: style.id, refs, brain: brain.choice } });
-    if (pick) setPlan({ ...await api().batchPlan({ pick }), brief: text.trim(), kind, style: style.id, refs });
+    await concepts({ target: 'set', options: { text: text.trim(), kind, style: style.id, refs, brain: brain.choice } });
   });
   const restyle = (id: string) => run(async () => {
-    const pick = await concepts({ target: 'restyle', options: { ids: shown.map(r => r.id).slice(0, 24), style: id, brain: brain.choice } });
-    if (pick) await api().batchRestyle({ pick });
+    await concepts({ target: 'restyle', options: { ids: shown.map(r => r.id).slice(0, 24), style: id, brain: brain.choice } });
   });
   const submit = () => (whole ? planSet() : create(true));
   const importFiles = () => run(async () => {
@@ -185,7 +183,9 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
         </div>
       </div>}
       {active==='ai' && <section className="st-new">
+        <MusicArt />
         <form className="st-composer big" onSubmit={e => { e.preventDefault(); if (!blocked) void submit(); }}>
+          <MusicRim />
           {refs.length > 0 && <div className="st-chips">{refs.map(b => <span key={b} className="st-chip img"><BlobImg id={b} alt={t('Ảnh mẫu')} /><button type="button" aria-label={t('Bỏ ảnh')} onClick={() => setRefs(x => x.filter(y => y !== b))}>×</button></span>)}</div>}
           <textarea aria-label={t('Mô tả asset')} value={text} rows={3} maxLength={12000} placeholder={whole ? t('Mô tả bộ asset') : t('Mô tả asset')} onChange={e => setText(e.target.value)}
             onPaste={e => { const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); void addRefs(f); } }}
@@ -205,8 +205,6 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
         <p className="st-hint">{t('AI vẽ 3 mẫu để bạn chọn và chỉnh sửa. Chốt mẫu để bắt đầu tạo asset.')}</p>
         {setup}
         {brain.problem && <p className="st-hint warn">{brain.problem}</p>}
-        {plan && <PlanEditor plan={plan} catalog={catalog} brain={brain} onChange={setPlan} onClose={() => setPlan(null)} onError={onError} />}
-
       </section>}
       {rows.length > 0 && <section className="st-assets" hidden={active!=='library'}>
         <header>

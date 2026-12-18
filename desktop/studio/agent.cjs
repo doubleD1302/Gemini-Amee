@@ -245,14 +245,14 @@ class StudioAgent {
     return P.parseStyle(await this.ask(spec, P.styleFrom(kind, blobs.length), blobs.map(b => this.svc.store.getBlob(b))));
   }
   /** Hỏi một câu trong phiên mới, không công cụ, không đụng asset nào. */
-  async ask(spec, prompt, images = [], signal) {
+  async ask(spec, prompt, images = [], signal, onText) {
     if (!spec) throw new Error('Chưa chọn AI.');
     signal?.throwIfAborted();
     const id = `hoi-${crypto.randomBytes(5).toString('hex')}`, abort = new AbortController(), brain = this._make(id, spec), q = { brain, abort };
     this.asking.add(q);
     const cancel = () => { abort.abort(); brain.stop(); };
     signal?.addEventListener('abort', cancel, { once: true });
-    try { return (await brain.turn({ prompt, images, run: { id, signal: abort.signal }, rebuild: () => prompt, tools: false })).text; }
+    try { return (await brain.turn({ prompt, images, run: { id, signal: abort.signal }, rebuild: () => prompt, tools: false, onText })).text; }
     finally { signal?.removeEventListener('abort', cancel); this.asking.delete(q); brain.dispose(); }
   }
   async _judge(run, doc, issues, round) {

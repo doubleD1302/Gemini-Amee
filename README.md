@@ -39,9 +39,9 @@ Open **Project** in the sidebar to group local folders and chats, choose a prima
 
 **Amee Studio** opens from the **Work / Studio** switch at the top. 3D work needs [Blender](https://www.blender.org/download/) installed, 2D works without it. Studio supports undo, exports files to your project on request and checks exports in Godot when it is installed. FBX files for Unity and Unreal have been reopened in Blender. Testing in the two engines is pending. For 3D models based on drawings, use the 3D tab in **Draw with Amee**. TripoSG conversion is currently unavailable.
 
-**Studio → Create with AI** shows three previews before building an asset. Select one, describe any changes and choose **Revise design**. Compare versions, revise again or choose **Approve and build**. Cancel to leave your library unchanged. Generating previews and requesting revisions each use a CLI turn.
+**Studio → Create with AI** queues each request in the background. Check progress in **Queue** and choose **Review designs** when the three previews are ready. Select one, describe any changes and choose **Revise design**. Compare versions, revise again or choose **Approve and build**. Cancel to leave your library unchanged. Generating previews and requesting revisions each use a CLI turn.
 
-Choose **Music → Turn on** in the top bar to make the interface respond to Windows playback, including YouTube and other apps. Adjust the intensity or turn the effect off from the same menu. Amee processes audio locally without using the microphone or saving a recording.
+Choose **Music → Turn on** in the top bar to make the interface respond to Windows playback, including YouTube and other apps. Choose **Low**, **High** or **Max** and adjust the intensity. Amee remembers these settings and processes audio locally without using the microphone or saving a recording.
 
 ### Draw with Amee
 

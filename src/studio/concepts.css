@@ -50,3 +50,41 @@
   .concept-list button { flex-wrap: wrap; }
   .concept-list button img { width: 45px; }
 }
+.concept-dock {
+  position: absolute; z-index: 38; right: 17px; bottom: 18px; width: min(354px, calc(100% - 32px));
+  background: var(--bg-surface-elevated); color: var(--text-main); box-shadow: 0 12px 40px #0004;
+  border: 1px solid var(--border-medium); overflow: hidden; border-radius: 15px; -webkit-app-region: no-drag;
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.concept-dock[data-open=false] { width: fit-content; }
+.concept-dock[data-open=false] .cq-head svg:last-child { transform: rotate(180deg); }
+.concept-dock .cq-head, .cq-label, .cq-info, .cq-error, .cq-steps { display: flex; align-items: center; gap: 8px; }
+.concept-dock .cq-head { width: 100%; padding: 12px 14px; gap: 11px; }
+.cq-head b { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.cq-head b small { background: var(--accent-softer); color: var(--accent); padding: 1px 6px; border-radius: 7px; }
+.cq-head span { font-weight: 500; margin-left: auto; color: var(--text-muted); }
+.cq-head svg:first-child, .cq-label > svg, .cq-head span:has(+ svg) { color: var(--accent); }
+.cq-list { max-height: min(370px, 42vh); overflow: auto; overscroll-behavior: contain; }
+.cq-job { border-top: 1px solid var(--border-subtle); padding: 11px 14px 14px; }
+.cq-label b { font-size: 13px; font-weight: 540; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cq-label time, .cq-info, .cq-head svg:last-child, .cq-steps, .cq-wait { color: var(--text-muted); }
+.cq-job[data-stage=queued] .cq-label > svg { color: var(--text-muted); }
+.cq-label .st-icon { margin-right: -4px; }
+.cq-info, .cq-steps { justify-content: space-between; margin-top: 6px; }
+.cq-info small, .cq-steps, .cq-wait { font-size: 11px; }
+.cq-info .cq-view, .cq-error button { padding: 5px 11px; border-radius: 7px; color: var(--accent); background: var(--accent-softer); font-weight: 600; }
+.cq-info .cq-view:hover, .cq-error button:hover { background: var(--accent-soft); }
+.cq-wait { display: block; margin-top: 10px; overflow-wrap: anywhere; }
+.cq-track { display: flex; gap: 4px; margin-top: 12px; }
+.cq-track i { position: relative; overflow: hidden; flex: 1; border-radius: 5px; height: 3px; background: var(--bg-elev-3); }
+.cq-track .done { background: var(--accent); }
+.cq-track .active { background: var(--accent-soft); }
+.cq-track .active::before { content: ''; position: absolute; width: 55%; inset: 0; border-radius: inherit; background: var(--accent); animation: cq-scan 1.25s ease-in-out infinite alternate; }
+@keyframes cq-scan { to { transform: translateX(85%); } }
+@media(prefers-reduced-motion:reduce){ .cq-track .active::before { animation: none; } }
+.cq-error { margin-top: 8px; align-items: start; }
+.cq-error span, .cq-job[data-stage=error] .cq-label > svg { color: var(--danger); overflow-wrap: anywhere; }
+.cq-error span { flex: 1; white-space: pre-wrap; max-height: 100px; overflow: auto; }
+.cq-error button { display: flex; align-items: center; gap: 5px; }
+.concept-dialog > .st-set { border: none; background: transparent; padding: 0; }
+.concept-dialog .st-set ol { max-height: 47vh; }

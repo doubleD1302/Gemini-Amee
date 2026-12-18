@@ -1,5 +1,11 @@
 export const en: Record<string, string> = {
   "Nhịp nhạc": "Music",
+  "Mức hiệu ứng": "Effects level",
+  "Thấp": "Low",
+  "Cao": "High",
+  "Viền sáng nhẹ và sóng âm quanh logo.": "Soft edge lighting and waves around the logo.",
+  "Dải sáng chuyển động, phổ âm hai bên và bụi sáng.": "Flowing ribbons, side spectrums and drifting sparks.",
+  "Cực quang, quỹ đạo và hạt sáng bùng theo nhịp trống.": "Auroras, orbital trails and bursts of light on the beat.",
   "Hiệu ứng theo nhạc": "Music visualizer",
   "Đang tắt": "Off",
   "Đang kết nối…": "Connecting…",

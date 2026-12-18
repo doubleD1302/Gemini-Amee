@@ -91,6 +91,12 @@ export type CliControlCommand = {action:'reset'|'restart'}|{action:'limit';limit
 export interface StudioUsage {limit:number;used:number;busy:boolean;mode:'auto'|'drawing';renewed:boolean;profileId:string;model:string;effort:string;context:{window:number;used:number;at:number}|null;thread:boolean;messages:number}
 export interface TabletDevice {serial:string;name:string;state:'device'|'unauthorized'|'offline'}
 export interface TabletStatus {id:string;session:string;name:string;online:boolean}
+export interface ConceptJob {
+  key: string; id: string | null; target: 'chat' | 'set' | 'restyle'; text: string; model: string;
+  stage: 'queued' | 'prepare' | 'drawing' | 'receiving' | 'render' | 'ready' | 'planned' | 'error';
+  task: 'draw' | 'revise' | 'plan'; created: number; started: number; ended: number;
+  position: number; error: string; received: number; chars: number; count: number; selected: number; note?: string;
+}
 export interface ConceptPick { key: string; index: number }
 export interface ConceptImage { title: string; detail: string; image: string }
 export interface Creation { kind: 'image' | 'model'; name: string; type: string; style: string; set?: string; w?: number; h?: number }
@@ -129,7 +135,10 @@ export interface StudioApi {
   create(opts: { kind?: string; name?: string; type?: string; style?: string; w?: number; h?: number; pixel?: boolean; set?: string }): Promise<Snapshot>;
   open(id: string): Promise<Snapshot>;
   close(id: string): Promise<unknown>;
-  conceptPreview(key: string, request: (ConceptRequest & {english: boolean}) | null, revision?: {index: number; text: string}): Promise<ConceptImage[]>;
+  conceptPreview(key: string, request: (ConceptRequest & {english: boolean}) | null, revision?: {index: number; text: string}): Promise<void>;
+  conceptList(): Promise<ConceptJob[]>;
+  conceptDetails(key: string): Promise<{items: ConceptImage[]; plan?: import('./Batch').Plan}>;
+  conceptRetry(key: string): Promise<void>;
   conceptDrop(key: string): Promise<void>;
   chat(id: string | null, opts: ArtRequest | {pick: ConceptPick}): Promise<Snapshot>;
   stop(id: string): Promise<Snapshot>;
@@ -146,7 +155,7 @@ export interface StudioApi {
   describeStyle(blobs: string[], brain: { kind: string; profileId: string; model: string; effort: string }, kind: string): Promise<{ name: string; guide: string; pixel: boolean; look: Look }>;
   duplicate(id: string, name?: string): Promise<Snapshot>;
   batch(): Promise<Batch | null>;
-  batchPlan(o: {pick: ConceptPick}): Promise<{ ticket: string; set: string; items: { name: string; type: string; text: string }[] }>;
+  batchPlan(o: {pick: ConceptPick}): Promise<void>;
   batchStart(o: unknown): Promise<Batch>;
   batchRestyle(o: {pick: ConceptPick}): Promise<Batch>;
   batchStop(): Promise<Batch | null>;

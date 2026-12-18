@@ -93,23 +93,77 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect.poll(level).toBeGreaterThan(.4);
   await expect.poll(stripVisible).toBe(true);
   await page.mouse.move(50, 500);
+  const field = page.locator('.music-field');
+  const switchLevel = async (level, name) => {
+    await trigger.click();
+    const button = panel.getByRole('button', { name, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await expect(field).toHaveAttribute('data-level', level);
+    await expect(field).toHaveCSS('pointer-events', 'none');
+    await expect.poll(() => field.evaluate(c => {
+      const ctx = c.getContext('2d');
+      return ctx.getImageData(0, c.height - 60, 100, 60).data.some(x => x !== 0);
+    })).toBe(true);
+    await capture('music-controls-' + level);
+    await page.keyboard.press('Escape');
+    await capture('music-' + level);
+    assert.deepEqual(await tracks(), ['ended', 'live']);
+  };
+  await expect(field).toHaveAttribute('data-level', 'high');
   await capture('playing');
+  await switchLevel('low', 'Thấp');
+  await switchLevel('high', 'Cao');
+  await switchLevel('max', 'Max');
+  const frames = await page.evaluate(async () => {
+    const t = performance.now();
+    let n = 0;
+    while (performance.now() - t < 1000) {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      n++;
+    }
+    return n;
+  });
+  t.diagnostic('Max, 1360×850, frames in one second: ' + frames);
   await trigger.click();
   await panel.locator('input').press('Home');
   await expect.poll(level).toBeLessThan(.25);
   await page.keyboard.press('Escape');
   await volume(0);
   await state('waiting');
+  await expect(field).toHaveCount(0);
   assert.equal(await level(), 0);
   assert.equal(await stripVisible(), false);
   await volume(.08);
   await state('playing');
+  await trigger.click();
+  await panel.locator('input').press('End');
+  await page.keyboard.press('Escape');
   await page.locator('.workspace-switch button').last().click();
   await expect(page.locator('.workspace-switch .music-strip')).toBeVisible();
+  await expect(field).toHaveAttribute('data-level', 'max');
+  await page.getByRole('button', { name: 'Tạo bằng AI', exact: true }).click();
+  await expect(page.locator('.st-new .music-art')).toBeVisible();
+  await expect.poll(() => page.locator('.st-new .music-rim').evaluate(el => Number(el.style.opacity))).toBeGreaterThan(.4);
+  await page.locator('.st-new textarea').fill('Ngôi nhà gỗ bên hồ, ánh đèn vàng trong đêm');
+  await page.evaluate(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).forEach(a => a.finish()));
+  await capture('music-studio');
+  await page.getByRole('button', { name: 'Vẽ cùng Amee', exact: true }).click();
+  await expect(page.locator('.st-stage')).toBeVisible();
+  await expect.poll(() => field.evaluate(c => {
+    const r = document.querySelector('.st-stage').getBoundingClientRect();
+    const x = c.width / window.innerWidth, y = c.height / window.innerHeight;
+    const pixels = c.getContext('2d').getImageData((r.x+4)*x, (r.y+4)*y, (r.width-8)*x, (r.height-8)*y);
+    return pixels.data.some(v => v !== 0);
+  })).toBe(false);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(() => level()).toBeLessThan(.8);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await state('playing');
   await trigger.click();
   await toggle.click();
   await state('off');
+  await expect(field).toHaveCount(0);
   assert.deepEqual(await tracks(), ['ended', 'ended']);
   await page.evaluate(() => window.testAudio.ctx.close());
   await toggle.click();
@@ -129,5 +183,9 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   });
   await toggle.click();
   await state('error');
+  await page.reload();
+  await state('off');
+  await trigger.click();
+  await expect(panel.getByRole('button', { name: 'Max', exact: true })).toHaveAttribute('aria-pressed', 'true');
   assert.deepEqual(errors, []);
 });

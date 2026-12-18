@@ -70,6 +70,32 @@ import { applyMention, mentionChoices, extractMentions, findMentionAt, rankMenti
 /** Studio (3D/2D) nạp khi mở lần đầu để không làm nặng lần mở app. */
 const Studio = lazy(() => import('./studio/Studio'));
 
+// Keep the main workspace informed without mounting the editor or receiving images.
+function StudioQueueBadge() {
+  const [count, setCount] = useState(0);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const studio = window.studio.asset;
+    if (!studio?.conceptList) return;
+    let serial = 0;
+    const accept = (jobs: import('./studio/types').ConceptJob[]) => {
+      setCount(jobs.length);
+      setReady(jobs.some(job => job.ended));
+    };
+    const refresh = () => {
+      const at = ++serial;
+      studio.conceptList().then(jobs => { if (at === serial) accept(jobs); }).catch(() => {});
+    };
+    refresh();
+    const off = studio.onEvent(e => {
+      if (e.type === 'concepts') { serial++; accept(e.payload as import('./studio/types').ConceptJob[]); }
+      if (e.type === 'project') { accept([]); refresh(); }
+    });
+    return () => { serial++; off(); };
+  }, []);
+  return count ? <span className="concept-badge" data-ready={ready} aria-hidden="true">{count}</span> : null;
+}
+
 function folderCliIds(root?: string): string[] {
   try {
     const raw = localStorage.getItem('gps.cliSessions:' + projectFolderKey(root)) ?? localStorage.getItem('gps.cliSessions');
@@ -2126,7 +2152,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
         {window.studio.asset && <div className="topbar-center workspace-switch" role="group" aria-label={t('Không gian')}>
           <button type="button" className={studioOpen ? '' : 'on'} aria-pressed={!studioOpen} onClick={() => showStudio(false)}>{t('Làm việc')}</button>
-          <button type="button" className={studioOpen ? 'on' : ''} aria-pressed={studioOpen} onClick={() => showStudio(true)}>Studio</button>
+          <button type="button" className={studioOpen ? 'on' : ''} aria-pressed={studioOpen} onClick={() => showStudio(true)}>Studio{!studioOpen && <StudioQueueBadge />}</button>
           {studioOpen && <MusicCanvas kind="strip" />}
         </div>}
 

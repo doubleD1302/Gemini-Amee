@@ -775,6 +775,12 @@ test('an asset task finishes in its own library after switching folders', async 
   const options={text:'Check art',brain:{kind:'cli',profileId:profile.id},mode:'build'};
   await assert.rejects(async () => invoke('asset:chat',asset.id,options),/chốt/);
   await invoke('asset:concept-preview',key,{target:'chat',id:asset.id,options});
+  for (let i=0; i<80 && (await invoke('asset:concept-list'))[0]?.stage !== 'ready'; i++) await sleep(20);
+  await invoke('studio:choose-folder');
+  assert.equal((await invoke('asset:concept-list')).length, 0);
+  await assert.rejects(async () => invoke('asset:concept-details',key), /chốt/);
+  await invoke('projects:open', a.projectId, a.root);
+  assert.equal((await invoke('asset:concept-details',key)).items.length, 3);
   assert.equal((await invoke('asset:open',asset.id)).draft,null);
   await invoke('asset:chat',asset.id,{pick:{key,index:1}});
   for(let i=0;i<80&&!answer;i++)await sleep(20);

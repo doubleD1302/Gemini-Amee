@@ -20,11 +20,12 @@ Mở thư mục game trong Amee rồi chọn **Studio**. Khi dự án đã có a
 
 ## Chọn mẫu trước khi tạo bằng AI
 
-1. Vào **Tạo bằng AI**, chọn **Một asset** hoặc **Cả bộ**, nhập mô tả và thêm ảnh tham khảo nếu có. Chọn tài khoản CLI rồi bấm nút gửi để xem ba ảnh mẫu. Với mô hình 3D, ảnh mẫu là bản phác thảo 2D.
-2. Chọn ảnh để xem lớn. Muốn sửa, nhập yêu cầu như “Giữ nguyên dáng nhà, đổi mái sang xanh lam” rồi bấm **Chỉnh mẫu**. Bản sửa nằm cạnh các bản trước. Có thể chọn lại bất kỳ bản nào và tiếp tục chỉnh.
-3. Chọn **Chốt mẫu và tạo asset** để AI nhận đúng ảnh và yêu cầu đã duyệt. Với cả bộ, chọn **Chốt mẫu và lập danh sách**, sửa từng mục rồi bấm nút làm cả bộ.
+1. Vào **Tạo bằng AI**, chọn **Một asset** hoặc **Cả bộ**, nhập mô tả và thêm ảnh tham khảo nếu có. Chọn tài khoản CLI rồi bấm nút gửi. Studio thêm yêu cầu vào **Hàng chờ**. Bạn có thể tiếp tục gửi việc khác, chuyển không gian làm việc hoặc đổi dự án.
+2. Mở **Hàng chờ** ở góc dưới bên phải để xem thứ tự, thời gian và bước đang xử lý. Nếu CLI gửi kết quả từng phần, bảng cho biết số mẫu đã nhận. Một số CLI chỉ gửi dữ liệu khi hoàn tất.
+3. Bấm **Xem mẫu** để so sánh ba ảnh. Với mô hình 3D, ảnh mẫu là bản phác thảo 2D. Muốn sửa, chọn ảnh, nhập yêu cầu như “Giữ nguyên dáng nhà, đổi mái sang xanh lam” rồi bấm **Chỉnh mẫu**. Khi bản sửa hoàn tất, bấm **Xem mẫu** để so với các bản trước.
+4. Chọn **Chốt mẫu và tạo asset** để AI nhận đúng ảnh và yêu cầu đã duyệt. Với cả bộ, chọn **Chốt mẫu và lập danh sách**. Khi danh sách sẵn sàng, bấm **Xem danh sách**, sửa từng mục rồi bấm nút làm cả bộ.
 
-Trong lúc chọn mẫu, nhấn **Hủy** hoặc **Esc** để thoát mà không tạo asset. Các mẫu chưa chốt sẽ mất khi đóng bảng hoặc đổi dự án. Mỗi lần tạo ba mẫu, chỉnh mẫu và dựng asset đều dùng lượt AI. Khi sửa vùng đã chọn trên một bản vẽ có sẵn, bạn vẫn có thể nhờ AI sửa trực tiếp.
+Nhấn **Esc** để thu gọn bảng chọn mẫu. Bấm **Hủy** hoặc dấu **×** của từng yêu cầu để bỏ việc đó. Hàng chờ chạy lần lượt theo từng dự án và giữ mẫu chưa chốt trong phiên mở Amee. Thoát hẳn ứng dụng sẽ xóa hàng chờ. Mỗi lần tạo ba mẫu, chỉnh mẫu và dựng asset đều dùng lượt AI. Khi sửa vùng đã chọn trên một bản vẽ có sẵn, bạn vẫn có thể nhờ AI sửa trực tiếp.
 
 ## Vẽ cùng Amee
 

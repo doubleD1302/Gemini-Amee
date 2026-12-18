@@ -44,3 +44,17 @@ test('music settles in silence, respects reduced motion and resumes without a ph
   bins[4] = -18;
   assert.ok(sample(bins, 33, 1, false).phase > phase);
 });
+
+test('drum attacks trigger pulses while sustained notes and reduced motion do not repeat them', () => {
+  const sample = music.createSpectrum(48000, 2048);
+  const bins = new Float32Array(1024).fill(-Infinity);
+  bins[4] = -18;
+  assert.ok(sample(bins, 50, 1, false).pulse > .6);
+  for (let i = 0; i < 45; i++) sample(bins, 50, 1, false);
+  assert.ok(sample(bins, 50, 1, false).pulse < .005);
+  bins[4] = -Infinity;
+  for (let i = 0; i < 25; i++) sample(bins, 50, 1, false);
+  bins[4] = -18;
+  assert.ok(sample(bins, 50, 1, false).pulse > .6);
+  assert.equal(sample(bins, 50, 1, true).pulse, 0);
+});

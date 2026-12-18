@@ -46,9 +46,14 @@ test('Studio only builds the approved preview and sends its exact PNG to the art
     ipcMain.removeHandler('cli:models');
     ipcMain.handle('cli:models', () => ({ models: [], efforts: [] }));
     globalThis.builds = [];
-    CliBrain.prototype.turn = async ({ tools, prompt, images }) => {
+    globalThis.turnCount = 0;
+    CliBrain.prototype.turn = async ({ tools, prompt, images, onText }) => {
       const png = images[0]?.toString('base64');
       if (tools === false) {
+        if (++globalThis.turnCount === 1) {
+          onText(fixture.initial.slice(0, fixture.initial.indexOf('},{"title"') + 1));
+          await new Promise(resolve => { globalThis.releasePreview = resolve; });
+        }
         if (prompt.includes('list of assets to make')) {
           globalThis.planPng = png;
           return { text: JSON.stringify({ set: 'Phố', items: [{ name: 'Nhà', type: 'sprite' }, { name: 'Quán', type: 'sprite' }] }) };
@@ -80,26 +85,48 @@ test('Studio only builds the approved preview and sends its exact PNG to the art
   await button('Tạo bằng AI').click();
   await brief.fill('Ngôi nhà nhỏ trên đồi');
   await submit.click();
+  const dock = page.locator('.concept-dock');
+  await expect(dock).toContainText('Đã nhận 1/3 mẫu');
+  await expect(submit).toBeEnabled();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await brief.fill('Tháp canh bên hồ');
+  await submit.click();
+  await expect(dock).toContainText('Chờ đến lượt · số 1');
+  await capture('concepts-queue');
+  assert.equal(await app.evaluate(() => globalThis.turnCount), 1);
+  await button('Hủy yêu cầu').last().click();
+  await expect(page.locator('.cq-job')).toHaveCount(1);
+  await page.locator('.workspace-switch button').first().click();
+  await app.evaluate(() => globalThis.releasePreview());
+  await expect(page.locator('.concept-badge[data-ready=true]')).toHaveText('1');
+  await page.locator('.workspace-switch button').last().click();
+  await button('Xem mẫu').click();
   await expect(samples).toHaveCount(3);
   await expect(approve).toBeInViewport({ ratio: 1 });
   await capture('concepts-small');
   await page.keyboard.press('Escape');
   await expect(samples).toHaveCount(0);
-  await expect(brief).toHaveValue('Ngôi nhà nhỏ trên đồi');
+  await button('Hủy yêu cầu').click();
   assert.equal((await list()).length, 0);
   await page.setViewportSize({ width: 1280, height: 800 });
+  await button('Tạo bằng AI').click();
+  await brief.fill('Ngôi nhà nhỏ trên đồi');
   await button('Cả bộ').click();
   await submit.click();
+  await button('Xem mẫu').click();
   await expect(samples).toHaveCount(3);
   await samples.nth(2).click();
   const setPreview = await chosen();
   await button('Chốt mẫu và lập danh sách').click();
+  await button('Xem danh sách').click();
   await expect(button('Làm 2 asset')).toBeEnabled();
   assert.equal(await app.evaluate(() => globalThis.planPng), setPreview);
   assert.equal((await list()).length, 0);
   await page.locator('.st-set header button').click();
+  await button('Hủy yêu cầu').click();
   await button('Một asset').click();
   await submit.click();
+  await button('Xem mẫu').click();
   await expect(samples).toHaveCount(3);
   await samples.nth(1).click();
   await capture('concepts');
@@ -107,6 +134,7 @@ test('Studio only builds the approved preview and sends its exact PNG to the art
   await page.getByLabel('Yêu cầu chỉnh mẫu').fill('Đổi mái sang màu xanh lam');
   await expect(approve).toBeDisabled();
   await button('Chỉnh mẫu').click();
+  await button('Xem mẫu').click();
   await expect(samples).toHaveCount(4);
   await expect(samples.last()).toHaveAttribute('aria-pressed', 'true');
   assert.equal(await app.evaluate(() => globalThis.revisedPng), selected);

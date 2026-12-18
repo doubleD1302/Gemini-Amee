@@ -56,7 +56,6 @@ function registerStudio(deps) {
   const current = () => {
     const root = getRoot();
     if (tabletRoot !== root) {
-      folders.get(tabletRoot)?.cancelPreview();
       void tablet.stop();
       tabletRoot = root;
     }
@@ -119,8 +118,10 @@ function createStudio(deps, shared, root) {
   const batch = agent ? new StudioBatch({ svc, agent, file: batchFile, emit: (type, payload) => send('studio:asset', { type, payload }), check: id => svc.engineCheck(id, getGodot()), onFinished: deps.onFinished }) : null;
   const image3d = new Image3D({ svc, dir: path.join(dir, 'image3d'), getHome: () => (typeof shared.config().image3d === 'string' ? shared.config().image3d : ''), emit: s => send('studio:asset', { type: 'image3d', payload: s }) });
   const handlers = new Map();
-  const concepts = new Concepts(svc, agent);
-  let approvedPlan = null;
+  const concepts = new Concepts(svc, agent, payload => send('studio:asset', { type: 'concepts', payload }));
+  // Only the enqueue result is synchronous. The queue reports later failures
+  // even when Studio has been unmounted or the project has been switched.
+  const queued = promise => { promise.catch(() => {}); };
   const on = (name, fn) => handlers.set(name, fn);
   on('catalog', () => { getExe(); return svc.catalog(); });
   on('list', () => svc.list());
@@ -158,16 +159,18 @@ function createStudio(deps, shared, root) {
       if (request.target === 'chat' && !(request.id || o.create)) throw new Error('Chưa chọn asset nào.');
       request = { ...request, options: { ...o, brain } };
     }
-    return concepts.preview(key, request, revision);
+    return queued(concepts.preview(key, request, revision));
   });
+  on('concept-list', () => concepts.list());
+  on('concept-details', key => concepts.details(key));
+  on('concept-retry', key => queued(concepts.retry(key)));
   on('concept-drop', key => concepts.drop(key));
-  on('chat', (id, opts) => {
-    const o = opts?.pick ? concepts.take(opts.pick, 'chat', id) : (opts || {});
+  const startChat = (id, o, approved) => {
     const brain = cliSpec(o.brain);
     control.assertAvailable(brain);
     // Direct editing is only for existing artwork. A renderer-supplied flag or blob
     // cannot substitute for the user's choice of a generated preview.
-    if (!opts?.pick) {
+    if (!approved) {
       const s = id && svc.session(id), doc = s && (s.draft?.doc || s.doc);
       if (!doc || o.mode === 'build' || o.create || (doc.kind === 'model' ? !doc.parts.length : !doc.frames.some(f => Object.keys(f.cels).length)))
         throw new Error('Hãy chọn và chốt một mẫu trước khi tạo asset.');
@@ -180,14 +183,17 @@ function createStudio(deps, shared, root) {
     try {
       if (creating && o.initialOps?.length) svc.apply(id, o.initialOps, { label: 'World' });
       return agent.start(id, { text: o.text, brain, judge: cliSpec(o.judge), scope: o.scope,
-        concept: opts?.pick ? o.concept : null,
+        concept: approved ? o.concept : null,
         faces: o.faces && typeof o.faces.part === 'string' && Array.isArray(o.faces.faces) ? { part: o.faces.part, faces: o.faces.faces.filter(Number.isInteger).slice(0, 5000) } : null,
         images: Array.isArray(o.images) ? o.images : [], variants: o.variants, auto: o.auto === true, mode: o.mode === 'build' ? 'build' : 'edit', review: o.review === true });
     } catch (error) {
       if (creating) svc.remove(id);
       throw error;
     }
-  });
+  };
+  on('chat', (id, opts) => opts?.pick
+    ? concepts.take(opts.pick, 'chat', id, o => startChat(id, o, true))
+    : startChat(id, opts || {}, false));
   on('stop', id => { agent.stop(id); return svc.snapshot(id); });
   on('tablet-list',()=>shared.tablet.list());
   on('tablet-connect',(id,serial,english)=>{
@@ -245,21 +251,11 @@ function createStudio(deps, shared, root) {
     if(judge)control.assertAvailable(judge);
     return {...o,brain,judge};
   };
-  on('batch-plan', B(async o => {
-    const options = checked(concepts.take(o?.pick, 'set'));
-    const plan = await batch.plan(options);
-    const ticket = require('node:crypto').randomUUID();
-    approvedPlan = { ticket, options };
-    return { ...plan, ticket };
-  }));
-  on('batch-start', B(o => {
-    if (!approvedPlan || o?.ticket !== approvedPlan.ticket) throw new Error('Hãy chọn và chốt một mẫu trước khi tạo asset.');
-    const { concept, kind, style, refs, text } = approvedPlan.options;
-    const result = batch.start({ ...checked(o), concept, kind, style, refs, brief: text });
-    approvedPlan = null;
-    return result;
-  }));
-  on('batch-restyle', B(o => batch.restyle(checked(concepts.take(o?.pick, 'restyle')))));
+  on('batch-plan', B(o => queued(concepts.plan(o?.pick,
+    (options, signal, onText) => batch.plan(checked(options), signal, onText)))));
+  on('batch-start', B(o => concepts.startPlan(o?.ticket, ({ concept, kind, style, refs, text }) =>
+    batch.start({ ...checked(o), concept, kind, style, refs, brief: text }))));
+  on('batch-restyle', B(o => concepts.take(o?.pick, 'restyle', null, options => batch.restyle(checked(options)))));
   on('batch-stop', B(() => batch.stop()));
   on('batch-resume', B(() => batch.resume()));
   on('batch-retry', B(i => batch.retry(Number(i))));
@@ -339,11 +335,10 @@ function createStudio(deps, shared, root) {
 
   return {
     service: svc, handlers,
-    cancelPreview: () => concepts.drop(),
     busyProfiles: () => agent?.busyProfiles() || [],
-    running: () => !!(agent?.runs.size || agent?.asking.size || batch?.get()?.status === 'running' || image3d.job),
+    running: () => !!(concepts.running || agent?.runs.size || agent?.asking.size || batch?.get()?.status === 'running' || image3d.job),
     refresh() { send('studio:asset', { type: 'project', payload: svc.list() }); send('studio:asset', { type: 'batch', payload: batch?.get() || null }); },
-    dispose() { concepts.drop(); image3d.stop(); batch?.close(); agent?.closeAll(); agent?.mcp.stop(); svc.closeAll(); }
+    dispose() { concepts.close(); image3d.stop(); batch?.close(); agent?.closeAll(); agent?.mcp.stop(); svc.closeAll(); }
   };
 }
 

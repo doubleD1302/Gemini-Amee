@@ -54,18 +54,50 @@ function prompt(session, parent, change) {
   ].join('\n');
 }
 
+// One queue per project. Preview tasks are independent of the editor and of
+// each other. The renderer can come and go while the CLI finishes its turn.
 class Concepts {
-  constructor(svc, agent) { this.svc = svc; this.agent = agent; }
-  drop(key = this.current?.key) {
-    if (this.current?.key !== key) return;
-    this.current?.abort.abort();
-    this.current = null;
+  constructor(svc, agent, changed = () => {}) {
+    this.svc = svc;
+    this.agent = agent;
+    this.changed = changed;
+    this.jobs = new Map();
+    this.waiting = [];
+    this.running = null;
   }
-  async preview(key, request, revision) {
+
+  list() {
+    return [...this.jobs.values()].map(s => ({
+      key: s.key, target: s.request.target, id: s.request.id ?? null,
+      text: s.text.slice(0, 200), model: s.request.options.brain?.model || '',
+      stage: s.stage, task: s.task, created: s.created, started: s.started, ended: s.ended,
+      position: this.waiting.indexOf(s) + 1, error: s.error, received: s.received,
+      chars: s.chars, count: s.items.length, selected: s.selected, note: s.revision?.text,
+    }));
+  }
+  emit() { this.changed(this.list()); }
+  details(key) {
+    const s = this.jobs.get(key);
+    if (!s) throw invalid();
+    return { items: publicImages(s.items), plan: s.plan };
+  }
+  drop(key) {
+    const s = this.jobs.get(key);
+    if (!s) return;
+    this.jobs.delete(key);
+    this.waiting = this.waiting.filter(job => job !== s);
+    s.abort.abort();
+    s.reject?.(invalid());
+    this.emit();
+  }
+  close() { for (const key of this.jobs.keys()) this.drop(key); }
+
+  preview(key, request, revision) {
     if (typeof key !== 'string' || !/^[a-f0-9-]{36}$/.test(key)) throw invalid();
     const svc = this.svc;
+    let state = this.jobs.get(key);
     if (request) {
-      this.drop(this.current?.key);
+      if (state || revision) throw invalid();
       const { target, id, options: o } = request;
       if (!['chat', 'set', 'restyle'].includes(target)) throw invalid();
       const source = target === 'restyle' ? svc.session(o.ids[0]).doc : null;
@@ -80,45 +112,156 @@ class Concepts {
         style.name, style.guide, targetDoc.design?.traits, targetDoc.w && targetDoc.w + '×' + targetDoc.h].filter(Boolean).join(' · ');
       const refs = [...new Set([...(o.images || o.refs || []), targetDoc.design?.blob, ...(style.refs || [])])]
         .filter(b => b && svc.store.hasBlob(b)).slice(0, 3);
-      const state = this.current = { key, request, text, description, english: request.english, items: [],
-        abort: new AbortController(), refs: refs.map(b => svc.store.getBlob(b)), doc };
-      if (!state.refs.length && (source || doc)) {
-        const base = source || doc;
-        if (base.kind === 'model' ? base.parts.length : base.frames.some(f => Object.keys(f.cels).length))
-          state.refs.push(await svc.thumbOf(base, 384));
-      }
-      if (this.current !== state) throw invalid();
+      state = { key, request, text, description, english: request.english, items: [],
+        abort: new AbortController(), refs, doc, source, selected: 0 };
+      this.jobs.set(key, state);
+    } else {
+      if (!state || state.busy || state.plan || state.approved) throw invalid();
+      const change = clean(revision?.text, 1200);
+      if (!revision || !Number.isInteger(revision.index) || !state.items[revision.index] || !change) throw invalid();
+      state.revision = { index: revision.index, text: change };
+      state.selected = revision.index;
     }
-    const state = this.current;
-    if (!state || state.key !== key || state.busy) throw invalid();
-    const parent = revision && state.items[revision.index], change = clean(revision?.text, 1200);
-    if (revision && (!parent || !change || !Number.isInteger(revision.index))) throw invalid();
-    state.busy = true;
+    return this.enqueue(state);
+  }
+  retry(key) {
+    const s = this.jobs.get(key);
+    if (s?.stage !== 'error' || s.busy) throw invalid();
+    return this.enqueue(s);
+  }
+  enqueue(s) {
+    Object.assign(s, { stage: 'queued', task: s.approved ? 'plan' : s.revision ? 'revise' : 'draw',
+      created: Date.now(), started: 0, ended: 0, error: '', received: 0, chars: 0, busy: true });
+    const promise = new Promise((resolve, reject) => { s.resolve = resolve; s.reject = reject; });
+    this.waiting.push(s);
+    this.emit();
+    this.pump();
+    return promise;
+  }
+  async pump() {
+    if (this.running || !this.waiting.length) return;
+    const s = this.running = this.waiting.shift();
+    s.started = Date.now();
+    s.stage = 'prepare';
+    this.emit();
     try {
-      const images = parent ? [parent.png, ...pairedRefs(state.refs)] : state.refs;
-      const raw = await this.agent.ask(state.request.options.brain, prompt(state, parent, change), images, state.abort.signal);
-      if (this.current !== state) throw invalid();
-      const result = samples(raw, parent ? 1 : 3);
-      if (parent && result[0].png.equals(parent.png)) throw badArt();
-      const edits = parent ? [...parent.edits, change] : [];
-      state.items.push(...result.map(item => ({ ...item, edits })));
-      return result.map(({ title, detail, png }) => ({ title, detail, image: 'data:image/png;base64,' + png.toString('base64') }));
-    } finally { state.busy = false; }
+      const result = await this.run(s);
+      if (s.abort.signal.aborted) return;
+      s.stage = s.plan ? 'planned' : 'ready';
+      s.resolve(result);
+    } catch (e) {
+      s.stage = 'error';
+      s.error = String(e.message || e).slice(0, 800);
+      s.reject(e);
+    } finally {
+      s.busy = false;
+      s.ended = Date.now();
+      s.resolve = s.reject = null;
+      this.running = null;
+      this.emit();
+      this.pump();
+    }
+  }
+  async run(s) {
+    const { signal } = s.abort;
+    let last = 0;
+    const onText = text => {
+      if (signal.aborted || !text || s.stage === 'render') return;
+      const now = Date.now();
+      if (now - last < 240) return;
+      last = now;
+      s.chars = text.length;
+      s.received = s.approved ? 0 : countComplete(text);
+      s.stage = 'receiving';
+      this.emit();
+    };
+    if (s.approved) {
+      s.stage = 'drawing';
+      this.emit();
+      const plan = await s.makePlan(s.approved, signal, onText);
+      signal.throwIfAborted();
+      const { text, kind, style, refs } = s.approved;
+      s.plan = { ...plan, brief: text, kind, style, refs, ticket: require('node:crypto').randomUUID() };
+      return s.plan;
+    }
+    // Resolve full-size reference data only while a task is running.
+    const refs = s.refs.map(b => this.svc.store.getBlob(b));
+    const base = s.source || s.doc;
+    if (!refs.length && base && (base.kind === 'model' ? base.parts.length : base.frames.some(f => Object.keys(f.cels).length)))
+      refs.push(await this.svc.thumbOf(base, 384));
+    signal.throwIfAborted();
+    const change = s.revision?.text, parent = s.revision && s.items[s.revision.index];
+    const images = parent ? [parent.png, ...pairedRefs(refs)] : refs;
+    s.stage = 'drawing';
+    this.emit();
+    const raw = await this.agent.ask(s.request.options.brain, prompt(s, parent, change), images, signal, onText);
+    signal.throwIfAborted();
+    s.chars = raw.length;
+    s.stage = 'render';
+    s.received = countComplete(raw);
+    this.emit();
+    const result = samples(raw, parent ? 1 : 3);
+    if (parent && result[0].png.equals(parent.png)) throw badArt();
+    const edits = parent ? [...parent.edits, change] : [];
+    s.selected = s.items.length;
+    s.items.push(...result.map(item => ({ ...item, edits })));
+    s.received = result.length;
+    return publicImages(result);
   }
 
-  take(pick, target, id = null) {
-    const s = this.current;
-    if (!s || s.busy || s.key !== pick?.key || target !== s.request.target || id !== (s.request.id ?? null) ||
+  take(pick, target, id = null, use) {
+    const s = this.jobs.get(pick?.key);
+    if (!s || s.busy || s.approved || target !== s.request.target || id !== (s.request.id ?? null) ||
         !Number.isInteger(pick.index) || !s.items[pick.index]) throw invalid();
     if (id) {
       const session = this.svc.session(id);
-      if ((session.draft?.doc || session.doc) !== s.doc) throw new Error('Asset đã thay đổi. Hãy tạo lại mẫu.');
+      const current = session.draft?.doc || session.doc;
+      if (current !== s.doc && JSON.stringify(current) !== JSON.stringify(s.doc)) throw new Error('Asset đã thay đổi. Hãy tạo lại mẫu.');
     }
     const item = s.items[pick.index];
     const concept = { blob: this.svc.store.putBlob(item.png), detail: [item.title, item.detail, ...item.edits].join('\n').slice(-3600) };
-    this.drop(s.key);
-    return { ...s.request.options, concept };
+    const options = { ...s.request.options, concept };
+    const result = use ? use(options) : options;
+    if (!s.approved) this.drop(s.key);
+    return result;
   }
+  plan(pick, makePlan) {
+    return this.take(pick, 'set', null, options => {
+      const s = this.jobs.get(pick.key);
+      s.approved = options;
+      s.selected = pick.index;
+      s.makePlan = makePlan;
+      return this.enqueue(s);
+    });
+  }
+  startPlan(ticket, start) {
+    const s = ticket && [...this.jobs.values()].find(x => x.plan?.ticket === ticket);
+    if (!s) throw invalid();
+    const result = start(s.approved);
+    this.drop(s.key);
+    return result;
+  }
+}
+
+function publicImages(items) {
+  return items.map(({ title, detail, png }) => ({ title, detail, image: 'data:image/png;base64,' + png.toString('base64') }));
+}
+
+// Only count complete JSON sample objects, ignoring braces inside strings.
+function countComplete(text) {
+  const prefix = /"samples"\s*:\s*\[/.exec(text);
+  if (!prefix) return 0;
+  let depth = 0, count = 0, quote = false;
+  for (let i = prefix.index + prefix[0].length; i < text.length; i++) {
+    const c = text[i];
+    if (quote && c === '\\') { i++; continue; }
+    if (c === '"') quote = !quote;
+    if (quote) continue;
+    if (c === '{') depth++;
+    if (c === '}' && --depth === 0) count++;
+    if (c === ']' && depth === 0) break;
+  }
+  return Math.min(count, 3);
 }
 
 // CLI accepts three images. Keep the first reference and the chosen concept at

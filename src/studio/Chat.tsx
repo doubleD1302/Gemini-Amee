@@ -44,11 +44,10 @@ export function Chat({ snap, call, onError, selection, faces = null, region = nu
       const sel = selection.map(s => s.id), m = region && mask ? await mask() : null;
       const scope = fresh ? null : model ? (sel.length ? { parts: sel } : null) : sel.length || region ? { ...(sel.length ? { layers: sel } : {}), ...(region ? { region } : {}), ...(m ? { mask: m } : {}) } : null;
       const options = { text: value, brain: brain.choice, scope, faces, images, variants, auto, review, mode: fresh ? 'build' as const : 'edit' as const };
-      const pick = preview ? await concepts({ target: 'chat', id: snap.id, options }) : null;
-      if (preview && !pick) return;
-      const s = await call(id => api().chat(id, pick ? { pick } : options));
-      if (s) { setText(''); setImages([]); setVariants(1); }
-    } finally { setSending(false); }
+      if (preview) await concepts({ target: 'chat', id: snap.id, options });
+      else if (!await call(id => api().chat(id, options))) return;
+      setText(''); setImages([]); setVariants(1);
+    } catch (e) { onError(errText(e)); } finally { setSending(false); }
   };
   const sendRef = useRef(send);
   sendRef.current = send;

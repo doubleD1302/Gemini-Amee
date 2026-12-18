@@ -115,6 +115,8 @@ body, .agent-composer { background: var(--bg-app); }
 .workspace-switch button { height: 24px; padding: 0 11px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); font-size: 12px; cursor: pointer; }
 .workspace-switch button:hover { color: var(--text-main); }
 .workspace-switch button.on { background: var(--bg-elev-3); color: var(--text-main); }
+.concept-badge { display: inline-grid; place-content: center; min-width: 16px; height: 16px; margin-left: 6px; padding-inline: 4px; background: var(--bg-elev-3); color: var(--text-main); border-radius: 9px; font-size: 10px; }
+.concept-badge[data-ready=true] { background: var(--brand); color: var(--brand-ink); }
 .studio-on .pane-toggle-btn { display: none; }
 .integrated-titlebar {
   margin-left: env(titlebar-area-x, 0px);

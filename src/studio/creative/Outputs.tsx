@@ -403,11 +403,10 @@ export function ModelTab({ p, blocked, empty, canAsk, ask, run }: Props) {
           ]
             .filter(Boolean)
             .join('\n');
-          const pick = await concepts({ target: 'chat', id: null, options: {
+          await concepts({ target: 'chat', id: null, options: {
             create: spec, text, images, brain: brain.choice!, mode: 'build', auto: false,
           } });
-          if (!pick) return;
-          model = await api().chat(null, { pick });
+          return;
         }
         if (p.guest)
           p.notify(

@@ -1,87 +1,174 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Images, Loader2, RotateCw, WandSparkles, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, CircleAlert, Clock3, Images, ListChecks, Loader2, Minus, RotateCw, WandSparkles, X } from 'lucide-react';
 import { getUiLanguage, t } from '../i18n';
-import { api, errText, type ConceptImage, type ConceptPick, type ConceptRequest } from './types';
+import { PlanEditor, type Plan } from './Batch';
+import type { Brain } from './Brain';
+import { api, errText, type Catalog, type ConceptImage, type ConceptJob, type ConceptRequest } from './types';
 import './concepts.css';
 
-type Select = (request: ConceptRequest) => Promise<ConceptPick | null>;
-interface Session { key: string; request: ConceptRequest; resolve: (choice: ConceptPick | null) => void }
-const Context = createContext<Select | null>(null);
-export const useConcepts = () => useContext(Context)!;
+const enqueue = (request: ConceptRequest) =>
+  api().conceptPreview(crypto.randomUUID(), { ...request, english: getUiLanguage() === 'en' });
+export const useConcepts = () => enqueue;
 
-export function ConceptProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null);
-  const active = useRef<Session | null>(null);
-  const finish = useCallback((index?: number) => {
-    const current = active.current;
-    if (!current) return;
-    active.current = null;
-    setSession(null);
-    if (index === undefined) void api().conceptDrop(current.key).catch(() => {});
-    current.resolve(index === undefined ? null : { key: current.key, index });
-  }, []);
-  const select = useCallback<Select>(request => new Promise(resolve => {
-    finish();
-    active.current = { key: crypto.randomUUID(), request, resolve };
-    setSession(active.current);
-  }), [finish]);
-  useEffect(() => {
-    const off = api().onEvent(e => { if (e.type === 'project') finish(); });
-    return () => { off(); finish(); };
-  }, [finish]);
-  return <Context.Provider value={select}>
-    {children}
-    {session && <Gallery key={session.key} session={session} finish={finish} />}
-  </Context.Provider>;
+const ready = (job: ConceptJob) => job.stage === 'ready' || job.stage === 'planned';
+function elapsed(job: ConceptJob, now: number) {
+  const seconds = Math.max(0, Math.floor(((job.ended || now) - (job.started || job.created)) / 1000));
+  return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
 }
 
-function Gallery({ session, finish }: { session: Session; finish: (index?: number) => void }) {
+function status(job: ConceptJob) {
+  const { stage, task, received, position } = job;
+  if (stage === 'queued') return t('Chờ đến lượt · số {n}', { n: position });
+  if (stage === 'prepare') return t('Đang chuẩn bị ảnh tham khảo');
+  if (stage === 'error') return t('Chưa hoàn thành');
+  if (stage === 'planned') return t('Danh sách đã sẵn sàng');
+  if (stage === 'ready') return task === 'revise' ? t('Đã chỉnh xong') : t('Đã vẽ đủ 3 mẫu');
+  if (stage === 'render') return t('Đang kiểm tra và kết xuất ảnh');
+  if (task === 'plan') return t('Đang lập danh sách asset');
+  if (stage === 'receiving') return t('Đã nhận {n}/{total} mẫu', { n: received, total: task === 'revise' ? 1 : 3 });
+  return task === 'revise' ? t('Đang chỉnh mẫu…') : t('AI đang vẽ 3 mẫu…');
+}
+
+type Props = { catalog: Catalog | null; brain: Brain; onOpen: (id: string | null) => void; onError: (msg: string) => void };
+
+export function ConceptQueue(props: Props) {
+  const [jobs, setJobs] = useState<ConceptJob[]>([]);
+  const [expanded, setExpanded] = useState(true);
+  const [view, setView] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const active = jobs.find(j => !j.ended && j.started);
+  const done = jobs.filter(ready).length;
+  const failed = jobs.filter(j => j.error).length;
+  const selected = jobs.find(j => j.key === view);
+  const { onError } = props;
+  useEffect(() => {
+    let serial = 0;
+    let previous = new Set<string>();
+    const accept = (list: ConceptJob[]) => {
+      if (list.some(j => !previous.has(j.key))) setExpanded(true);
+      previous = new Set(list.map(j => j.key));
+      setJobs(list);
+      setNow(Date.now());
+    };
+    const load = () => {
+      const at = ++serial;
+      api().conceptList().then(list => { if (at === serial) accept(list); }, e => { if (at === serial) onError(errText(e)); });
+    };
+    const off = api().onEvent(e => {
+      if (e.type === 'concepts') { serial++; accept(e.payload as ConceptJob[]); }
+      if (e.type === 'project') { setView(''); accept([]); load(); }
+    });
+    load();
+    return () => { serial++; off(); };
+  }, [onError]);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active?.key]);
+  if (!jobs.length) return null;
+  const run = (task: Promise<unknown>) => void task.catch(e => onError(errText(e)));
+  const close = () => { setView(''); setExpanded(true); };
+  return <>
+    <aside className="concept-dock" data-open={expanded} aria-label={t('Hàng chờ thiết kế')}>
+      <button type="button" className="cq-head" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        <ListChecks size={17} />
+        <b>{t('Hàng chờ')}<small>{jobs.length}</small></b>
+        <span role="status">{done ? t('{n} sẵn sàng', { n: done }) : failed ? t('{n} lỗi', { n: failed }) :
+          active ? elapsed(active, now) : t('Đang chờ')}</span>
+        <ChevronDown size={15} />
+      </button>
+      {expanded && <div className="cq-list">
+        {jobs.map(job => {
+          const waiting = job.stage === 'queued';
+          const finished = ready(job);
+          const working = !waiting && !job.ended;
+          const step = job.stage === 'prepare' ? 0 : job.stage === 'render' ? 2 : 1;
+          return <section key={job.key} className="cq-job" data-stage={job.stage}>
+            <div className="cq-label">
+              {job.error ? <CircleAlert size={16} /> : finished ? <Check size={16} /> :
+                waiting ? <Clock3 size={15} /> : <Loader2 size={16} className="spin" />}
+              <b title={job.text}>{job.text}</b><time>{elapsed(job, now)}</time>
+              <button className="st-icon" type="button" title={t('Hủy yêu cầu')} aria-label={t('Hủy yêu cầu')}
+                onClick={() => run(api().conceptDrop(job.key))}><X size={14} /></button>
+            </div>
+            <div className="cq-info">
+              <span>{status(job)}</span>
+              {finished || job.count > 0 && job.error && job.task === 'revise' ?
+                <button className="cq-view" onClick={() => setView(job.key)}>{job.stage === 'planned' ? t('Xem danh sách') : t('Xem mẫu')}</button> :
+                working && job.chars > 0 ? <small>{t('{n} ký tự', { n: job.chars })}</small> : null}
+            </div>
+            {working && <>
+              <div className="cq-track" aria-hidden="true">
+                {[0, 1, 2].map(i => <i key={i} className={step === i ? 'active' : step > i ? 'done' : ''} />)}
+              </div>
+              <div className="cq-steps">
+                <span>{t('Chuẩn bị')}</span><span>{job.task === 'plan' ? t('Lập danh sách') : t('Vẽ mẫu')}</span><span>{t('Kiểm tra')}</span>
+              </div>
+              <small className="cq-wait">{job.model && job.model + ' · '}
+                {job.stage === 'drawing' ? t('Đang chờ AI trả dữ liệu') : t('Đang chạy nền')}</small>
+            </>}
+            {job.error && <div className="cq-error">
+              <span>{errText(job.error)}</span>
+              <button type="button" onClick={() => run(api().conceptRetry(job.key))}><RotateCw size={12} />{t('Thử lại')}</button>
+            </div>}
+          </section>;
+        })}
+      </div>}
+    </aside>
+    {selected && props.catalog && <Gallery key={selected.key} job={selected} {...props} catalog={props.catalog} close={close} />}
+  </>;
+}
+
+function Gallery({ job, catalog, brain, onOpen, close }: Props & { job: ConceptJob; catalog: Catalog; close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [items, setItems] = useState<ConceptImage[]>([]);
-  const [index, setIndex] = useState(0);
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(true);
+  const [plan, setPlan] = useState<Plan>();
+  const [index, setIndex] = useState(job.selected);
+  const [note, setNote] = useState(job.error ? job.note || '' : '');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { request, key } = session;
   const chosen = items[index];
-  const generate = useCallback(async (revision?: { index: number; text: string }) => {
-    setBusy(true);
-    setError('');
-    try {
-      const next = await api().conceptPreview(key, revision ? null : { ...request, english: getUiLanguage() === 'en' }, revision);
-      setIndex(items.length);
-      setItems(items.concat(next));
-      setNote('');
-    } catch (e) { setError(errText(e)); }
-    finally { setBusy(false); }
-  }, [request, key, items]);
+  const { key } = job;
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
-    const timer = window.setTimeout(() => void generate(), 0);
-    return () => { clearTimeout(timer); dialog.close(); };
-  }, []);
+    let live = true;
+    api().conceptDetails(key).then(data => {
+      if (live) { setItems(data.items); setPlan(data.plan); }
+    }, e => { if (live) setError(errText(e)); });
+    return () => { live = false; dialog.close(); };
+  }, [key]);
   useEffect(() => {
     ref.current?.querySelector('.concept-list [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
   }, [index, items]);
-  const select = (i: number) => {
-    if (i === index) return;
-    setIndex(i);
-    setError('');
-    setNote('');
+  const run = async (action: () => Promise<unknown>) => {
+    if (busy) return;
+    setError(''); setBusy(true);
+    try { await action(); close(); }
+    catch (e) { setError(errText(e)); }
+    finally { setBusy(false); }
   };
+  const approve = () => run(async () => {
+    const pick = { key, index };
+    if (job.target === 'set') return api().batchPlan({ pick });
+    if (job.target === 'restyle') return api().batchRestyle({ pick });
+    const asset = await api().chat(job.id, { pick });
+    if (!document.querySelector('.co-guest')) onOpen(asset.id);
+  });
   return <dialog className="concept-dialog" ref={ref} aria-labelledby="concept-title"
-    onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); finish(); }}>
+    onKeyDown={e => e.stopPropagation()} onCancel={e => { e.preventDefault(); close(); }}>
     <header>
       <Images size={19} />
-      <strong id="concept-title">{t('Chọn mẫu thiết kế')}</strong>
-      <button className="st-icon" type="button" aria-label={t('Đóng')} onClick={() => finish()}><X size={17} /></button>
+      <strong id="concept-title">{plan ? t('Danh sách asset') : t('Chọn mẫu thiết kế')}</strong>
+      <button className="st-icon" type="button" aria-label={t('Thu gọn')} title={t('Thu gọn')} onClick={close}><Minus size={17} /></button>
     </header>
-    {chosen ? <>
+    {plan ? <PlanEditor plan={plan} catalog={catalog} brain={brain} onChange={setPlan} onClose={close} onError={setError} /> :
+    chosen && <>
       <div className="concept-grid">
         <div className="concept-list">
           {items.map((item, i) => <button type="button" key={i} aria-pressed={index === i}
-            disabled={busy} onClick={() => select(i)}>
+            disabled={busy} onClick={() => { if (i !== index) { setIndex(i); setNote(''); setError(''); } }}>
             <img src={item.image} alt="" />
             <span><small>{t('Mẫu {n}', { n: i + 1 })}</small>{item.title}</span>
             {index === i && <Check size={16} />}
@@ -94,26 +181,22 @@ function Gallery({ session, finish }: { session: Session; finish: (index?: numbe
       </div>
       <form onSubmit={e => {
         e.preventDefault();
-        if (!busy && note.trim()) void generate({ index, text: note.trim() });
+        if (note.trim()) void run(() => api().conceptPreview(key, null, { index, text: note.trim() }));
       }}>
         <input className="st-text" type="text" maxLength={1200} value={note} disabled={busy}
           aria-label={t('Yêu cầu chỉnh mẫu')} placeholder={t('Muốn thay đổi gì ở mẫu này?')} onChange={e => setNote(e.target.value)} />
         <button type="submit" className="st-btn" disabled={busy || !note.trim()}>
-          {busy ? <Loader2 size={15} className="spin" /> : <WandSparkles size={15} />}
-          {busy ? t('Đang chỉnh mẫu…') : t('Chỉnh mẫu')}
+          <WandSparkles size={15} />{t('Chỉnh mẫu')}
         </button>
       </form>
-    </> : <div className="concept-wait" role="status">
-      {busy ? <><Loader2 className="spin" size={27} /><b>{t('AI đang vẽ 3 mẫu…')}</b></>
-        : <button className="st-btn" onClick={() => void generate()}><RotateCw size={15} />{t('Thử lại')}</button>}
-    </div>}
+      <footer>
+        <span>{note.trim() ? t('Chỉnh mẫu hoặc xóa yêu cầu trước khi chốt.') : t('Chưa có thay đổi nào trong thư viện.')}</span>
+        <button type="button" className="st-btn" disabled={busy} onClick={() => void run(() => api().conceptDrop(key))}>{t('Hủy')}</button>
+        <button type="button" className="st-btn cta" disabled={busy || !!note.trim()} onClick={() => void approve()}>
+          <Check size={15} />{job.target === 'set' ? t('Chốt mẫu và lập danh sách') : t('Chốt mẫu và tạo asset')}
+        </button>
+      </footer>
+    </>}
     {error && <p role="alert">{error}</p>}
-    <footer>
-      <span>{note.trim() ? t('Chỉnh mẫu hoặc xóa yêu cầu trước khi chốt.') : t('Chưa có thay đổi nào trong thư viện.')}</span>
-      <button type="button" className="st-btn" onClick={() => finish()}>{t('Hủy')}</button>
-      <button type="button" className="st-btn cta" disabled={busy || !chosen || !!note.trim()} onClick={() => finish(index)}>
-        <Check size={15} />{request.target === 'set' ? t('Chốt mẫu và lập danh sách') : t('Chốt mẫu và tạo asset')}
-      </button>
-    </footer>
   </dialog>;
 }

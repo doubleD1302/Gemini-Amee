@@ -175,7 +175,7 @@ function Editor({
     if (ai) {
       const c = make(W, H);
       art.forEach((layer) => ctx2(c).drawImage(layer, 0, 0));
-      const pick = await concepts({ target: 'chat', id: null, options: {
+      await concepts({ target: 'chat', id: null, options: {
         create, initialOps: ops,
         text:
           brief +
@@ -186,8 +186,7 @@ function Editor({
         auto: false,
         brain: brain.choice!,
       } });
-      if (!pick) return;
-      s = await api().chat(null, { pick });
+      return close();
     } else {
       s = await api().create(create);
       await api().apply(s.id, ops, { label: 'World' });
