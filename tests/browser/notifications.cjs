@@ -36,7 +36,10 @@ test('scroll the inbox, read two historical releases, and cancel or confirm dele
   if (packaged) {
     const version = require('../../package.json').version;
     await list.getByRole('button', { name: 'Có gì mới trong Amee ' + version + '?' }).click();
-    await expect(page.locator('.notif-detail')).toContainText('Làm việc song song trên nhiều dự án');
+    const release = require('../../desktop/release-history.json')[version];
+    const heading = release.notes.match(/^### (.+)$/m)?.[1];
+    assert.ok(heading, 'Expected a feature heading in the current release notes');
+    await expect(page.locator('.notif-detail')).toContainText(heading);
     await page.keyboard.press('Escape');
   }
   assert.equal(await list.evaluate(el => getComputedStyle(el).scrollbarWidth), 'none');
