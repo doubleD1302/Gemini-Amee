@@ -109,3 +109,53 @@ test('a kick launches one ripple that finishes across a rest and stops with redu
   assert.equal(sample(bins, 50, 1, false).ripple, 0);
   assert.equal(sample(bins, 50, 1, true).ripple, 1);
 });
+
+
+test('drum transients remain distinct over sustained bass at 90, 120 and 180 BPM', () => {
+  for (const bpm of [90,120,180]) {
+    const bins = new Float32Array(1024).fill(-Infinity);
+    const sample = music.createSpectrum(48000, 2048);
+    bins[3] = -14;
+    for (let i=0;i<80;i++) sample(bins,16,1,false);
+    let hits = 0;
+    for (let i=0;i<6;i++) {
+      for (let j=0;j<Math.round(60000/bpm/16);j++) {
+        bins[5] = j < 4 ? -27 : -72;
+        const frame = sample(bins,16,1,false);
+        if (frame.ripple === 0) hits++;
+        if (j === 0) {
+          assert.equal(frame.ripple,0);
+          if (i > 0) assert.ok(frame.previousRipple > 0 && frame.previousRipple < 1);
+        }
+        if (j === 3) assert.ok(frame.pulse > .48);
+      }
+    }
+    assert.equal(hits,6);
+  }
+});
+
+test('changing brightness cannot trigger extra beats and a snare can cut through sustained bass', () => {
+  const sample = music.createSpectrum(44100, 2048);
+  const bins = new Float32Array(1024).fill(-Infinity);
+  bins[4] = -19;
+  for (let i=0;i<75;i++) sample(bins,16,.2,false);
+  assert.equal(sample(bins,16,1.6,false).ripple,1);
+  bins[50] = -36;
+  bins[240] = -31;
+  assert.equal(sample(bins,16,1,false).ripple,0);
+  for (let i=0;i<100;i++) assert.ok(sample(bins,16,1,false).ripple>0);
+  const frame = sample(bins,16,1,true);
+  assert.equal(frame.pulse,0);
+  assert.equal(frame.previousRipple,1);
+});
+
+test('a redistribution of constant power cannot steal the next kick', () => {
+  const sample = music.createSpectrum(48000, 2048);
+  const bins = new Float32Array(1024).fill(-Infinity);
+  bins[4] = -23;
+  for (let i=0;i<80;i++) sample(bins,16,1,false);
+  bins[4] = bins[5] = -23 - 10*Math.log10(2);
+  assert.equal(sample(bins,16,1,false).ripple,1);
+  bins[3] = -20;
+  assert.equal(sample(bins,16,1,false).ripple,0);
+});

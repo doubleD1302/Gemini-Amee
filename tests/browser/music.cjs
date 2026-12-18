@@ -191,6 +191,14 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await trigger.click();
   await toggle.click();
   await state('waiting');
+  // Waiting for sound should never show the local demo as a live signal.
+  const still = await panel.locator('.music-wave').evaluate(async canvas => {
+    await new Promise(resolve => setTimeout(resolve,180));
+    const first = canvas.toDataURL();
+    await new Promise(resolve => setTimeout(resolve,180));
+    return first === canvas.toDataURL();
+  });
+  assert.equal(still,true);
   assert.deepEqual(await tracks(), ['ended', 'live']);
   await page.keyboard.press('Escape');
   await volume(.08);
@@ -249,11 +257,13 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   });
   t.diagnostic('Max, 1360×850, frames in one second: ' + frames);
   // Exercise the same compositor with a real background job and a fast prompt.
-  await page.locator('.work-trigger').click();
+  await trigger.click();
+  await select('Hiệu ứng làm việc');
+  assert.equal(await page.evaluate(() => window.firstStream === window.testAudio.stream), true);
   await page.locator('.work-panel').getByRole('button', { name: 'Rực rỡ' }).click();
   await page.keyboard.press('Escape');
   await page.evaluate(() => window.studio.terminal.start('node -e "setTimeout(()=>{},10000)"', 'Music check'));
-  await expect(page.locator('.work-trigger')).toHaveAttribute('data-phase', 'running');
+  await expect(page.locator('.music-button')).toHaveAttribute('data-phase', 'running');
   const prompt = page.locator('.composer > textarea');
   await prompt.focus();
   const [stats] = await Promise.all([
@@ -278,7 +288,7 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect(prompt).toHaveValue('Amee Studio - evening light, misty lake, pine trees');
   await capture('music-work');
   await page.evaluate(() => window.studio.terminal.stopAll());
-  await expect(page.locator('.work-trigger')).toHaveAttribute('data-phase', 'idle');
+  await expect(page.locator('.music-button')).toHaveAttribute('data-phase', 'idle');
   await prompt.fill('');
   const win = await app.browserWindow(page);
   await win.evaluate(w => w.minimize());
@@ -307,7 +317,7 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
     return { checks: window.samples - before, ms: performance.now() - start };
   });
   t.diagnostic('Audio checks during silence: ' + JSON.stringify(silent) + ', minimized: 0');
-  assert.ok(silent.checks > 0 && silent.checks <= Math.ceil(silent.ms / 120));
+  assert.ok(silent.checks > 0 && silent.checks <= Math.ceil(silent.ms / 32));
   await volume(.08);
   await state('playing');
   await trigger.click();
@@ -340,8 +350,12 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect(field).toHaveCount(0);
   assert.deepEqual(await tracks(), ['ended', 'ended']);
   await page.evaluate(() => window.testAudio.ctx.close());
+  await select('Tự chạy');
   await toggle.click();
+  await state('playing');
+  await select('Theo nhạc');
   await state('waiting');
+  assert.deepEqual(await tracks(), ['ended', 'live']);
   await page.evaluate(() => window.testAudio.stream.getAudioTracks()[0].dispatchEvent(new Event('ended')));
   await state('off');
   assert.deepEqual(await tracks(), ['ended', 'ended']);

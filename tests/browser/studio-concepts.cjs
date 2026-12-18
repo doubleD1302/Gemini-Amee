@@ -87,7 +87,7 @@ test('Studio only builds the approved preview and sends its exact PNG to the art
   await submit.click();
   const dock = page.locator('.concept-dock');
   await expect(dock).toContainText('Đã nhận 1/3 mẫu');
-  await expect(page.locator('.work-trigger')).toHaveAttribute('data-phase', 'running');
+  await expect(page.locator('.music-button')).toHaveAttribute('data-phase', 'running');
   await expect(submit).toBeEnabled();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await brief.fill('Tháp canh bên hồ');
@@ -100,7 +100,7 @@ test('Studio only builds the approved preview and sends its exact PNG to the art
   await page.locator('.workspace-switch button').first().click();
   await app.evaluate(() => globalThis.releasePreview());
   await expect(page.locator('.concept-badge[data-ready=true]')).toHaveText('1');
-  await expect(page.locator('.work-trigger')).toHaveAttribute('data-phase', 'idle');
+  await expect(page.locator('.music-button')).toHaveAttribute('data-phase', 'idle');
   await page.locator('.workspace-switch button').last().click();
   await button('Xem mẫu').click();
   await expect(samples).toHaveCount(3);

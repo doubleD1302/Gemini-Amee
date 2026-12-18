@@ -3,6 +3,7 @@ import { dust, glow, layer, tau, themes, vertical, type Ctx, type MusicLevel, ty
 import { foreground, mountains, petal, sky } from './landscape';
 import { aurora, birds, blackHole, stars } from './skyMotion';
 import { boat, water, waves } from './water';
+import { accents } from './beat';
 
 function petals({ c, w, h, unit, s, low, max }: Scene) {
   const wind = s.phase*.044;
@@ -77,6 +78,7 @@ function panorama(sc: Scene) {
   if (theme === 'sunset') birds(sc);
   layer(sc,'land',mountains,.42);
   if (theme === 'neon') city(sc);
+  accents(sc);
   // The intense part of each attack travels along the waterline.
   const flash = themes[theme].colors[2];
   glow(c,flash,w*.5,horizon,w*(.2+.38*s.pulse),unit*.042,.12+.52*s.pulse);

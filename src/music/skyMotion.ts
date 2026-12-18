@@ -77,7 +77,7 @@ export function aurora({ c,w,h,s,field,low,max,tile }: Scene) {
       const x = w*(u+curl);
       const y = h*(.321 + offset + .104*Math.sin(7.1*u+a*.76+j) + .065*Math.cos(fold*1.6) + .46*curl);
       const band = s.bands[Math.floor(t*47)];
-      const top = h*(.29 + .25*s.bass + .18*band + .15*Math.cos(fold*.74) + .12*s.pulse);
+      const top = h*(.29 + .25*s.bass + .18*band + .15*Math.cos(fold*.74) + .25*s.pulse);
       const size = w/steps*(6.1+1.15*Math.cos(1.81*fold));
       c.globalAlpha = (j ? .37 : .16) * (.79 + .41*s.mid + .46*s.pulse) *
         (.46+.54*noise(i*3+8)) * (.82+.18*Math.cos(fold*6+a));
@@ -91,7 +91,7 @@ export function aurora({ c,w,h,s,field,low,max,tile }: Scene) {
 // The far side of the accretion disk bends up around the shadow.
 // The near side crosses in front, with hotter, faster material near the core.
 export function blackHole({ c,w,h,s,unit,low,max }: Scene) {
-  const r = unit * .19 * (1 + .052*s.bass + .045*s.pulse);
+  const r = unit * .19 * (1 + .052*s.bass + .17*s.pulse);
   c.save();
   c.translate(w*.5,h*.422);
   c.rotate(-.185 + .024*Math.sin(s.phase*.24));

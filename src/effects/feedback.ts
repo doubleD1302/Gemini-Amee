@@ -1,5 +1,12 @@
+import type { Theme } from '../music/art';
+
+const motion = {
+  aurora: [0, 0, 0], galaxy: [0, 0, -2.3], tide: [0, 2, 0],
+  sunset: [0, -1.6, 0], blossom: [-.9, -.7, 1.8], neon: [1.8, 0, 0],
+} as const;
+
 // Repeated clicks share the current press instead of snapping the button back.
-export function listenForClicks(vivid: boolean) {
+export function listenForClicks(vivid: boolean, theme: Theme) {
   const presses = new Map<HTMLButtonElement, Animation>();
   function click(event: MouseEvent) {
     const button = event.target instanceof Element && event.target.closest('button:enabled');
@@ -7,11 +14,17 @@ export function listenForClicks(vivid: boolean) {
     // Wide controls compress by the same few pixels as small icon buttons.
     const bounds = button.getBoundingClientRect();
     const compression = Math.min(vivid ? .06 : .035, (vivid ? 3 : 1.8) / Math.max(1, bounds.width));
+    const [x,y,angle] = motion[theme];
+    const amount = vivid ? 1 : .62;
+    const offset = (factor: number) => ({
+      translate: `${x*amount*factor}px ${y*amount*factor}px`,
+      rotate: `${angle*amount*factor*Math.min(1,84/bounds.width)}deg`,
+    });
     const press = button.animate([
-      { scale: '1', easing: 'cubic-bezier(.2,.6,.4,1)' },
-      { scale: String(1-compression), offset: .24, easing: 'cubic-bezier(.2,0,.22,1)' },
-      { scale: String(1+compression*.32), offset: .64, easing: 'ease-in-out' },
-      { scale: '1' },
+      { ...offset(0), scale: '1', easing: 'cubic-bezier(.2,.6,.4,1)' },
+      { ...offset(1), scale: String(1-compression), offset: .24, easing: 'cubic-bezier(.2,0,.22,1)' },
+      { ...offset(-.4), scale: String(1+compression*.32), offset: .64, easing: 'ease-in-out' },
+      { ...offset(0), scale: '1' },
     ], { duration: vivid ? 310 : 235 });
     presses.set(button, press);
     press.onfinish = press.oncancel = () => presses.delete(button);
@@ -24,9 +37,9 @@ export function listenForClicks(vivid: boolean) {
   };
 }
 
-// Input timing alone excites the two travelling waves. Keep the same surface
+// Input timing alone drives the theme. Keep the same surface
 // across keystrokes and stop the frame loop as soon as the last wave decays.
-export function listenForTyping(vivid: boolean) {
+export function listenForTyping(vivid: boolean, theme: Theme) {
   let frame = 0, last = 0, width = 0;
   let ctx: CanvasRenderingContext2D | null = null;
   const waves: { start: number; height: number }[] = [];
@@ -50,15 +63,63 @@ export function listenForTyping(vivid: boolean) {
       const span = Math.min(width*.27, 46+t*48);
       for (const sign of [-1,1]) {
         const x = width/2 + sign*radius;
-        ctx.beginPath();
-        ctx.moveTo(x-span,22);
-        ctx.bezierCurveTo(x-span*.35,22,x-span*.31,22-amplitude,x,22-amplitude);
-        ctx.bezierCurveTo(x+span*.31,22-amplitude,x+span*.35,22,x+span,22);
-        ctx.globalAlpha = .82*(1-t);
-        ctx.stroke();
-        if (vivid) {
-          ctx.globalAlpha *= .22;
-          ctx.fill();
+        ctx.globalAlpha = .86*(1-t);
+        switch (theme) {
+          case 'aurora': {
+            ctx.beginPath();
+            ctx.moveTo(x-span,22);
+            ctx.bezierCurveTo(x-span*.35,22,x-span*.31,22-amplitude,x,22-amplitude);
+            ctx.bezierCurveTo(x+span*.31,22-amplitude,x+span*.35,22,x+span,22);
+            ctx.globalAlpha = .82*(1-t);
+            ctx.stroke();
+            if (vivid) {
+              ctx.globalAlpha *= .22;
+              ctx.fill();
+            }
+            break;
+          }
+          case 'galaxy': {
+            ctx.beginPath();
+            ctx.moveTo(x-sign*span,22);
+            ctx.quadraticCurveTo(x-sign*span*.35,22,x,22-amplitude);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(x,22-amplitude,1.4+amplitude*.12,0,Math.PI*2);
+            ctx.fill();
+            break;
+          }
+          case 'tide':
+            for (let i=0;i<3;i++) {
+              ctx.beginPath();
+              ctx.arc(x-sign*i*12,21-amplitude*(.6+.38*Math.cos(i+5*t)),1.6+(i%2)*1.2,0,Math.PI*2);
+              ctx.stroke();
+            }
+            break;
+          case 'sunset':
+            ctx.beginPath();
+            ctx.arc(x,22,amplitude*.5,Math.PI,2*Math.PI);
+            ctx.fill();
+            for (let i=1;i<6;i++) {
+              const a = Math.PI*i/6;
+              ctx.beginPath();
+              ctx.moveTo(x+amplitude*.65*Math.cos(a),22-amplitude*.65*Math.sin(a));
+              ctx.lineTo(x+amplitude*Math.cos(a),22-amplitude*Math.sin(a));
+              ctx.stroke();
+            }
+            break;
+          case 'blossom':
+            for (let i=0;i<3;i++) {
+              ctx.beginPath();
+              ctx.ellipse(x-sign*i*11,21-amplitude*(.6+.37*Math.sin(i+5*t)),4,1.8,sign*(i+4*t),0,Math.PI*2);
+              ctx.fill();
+            }
+            break;
+          case 'neon':
+            for (let i=-3;i<=3;i++) {
+              const height = amplitude*(1-Math.abs(i)/4)*(.74+.26*Math.sin(i*3+9*t));
+              ctx.fillRect(x+i*5,22-height,3,height);
+            }
+            break;
         }
       }
     }

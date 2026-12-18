@@ -1,11 +1,12 @@
-import { memo, useEffect, useRef, useState } from 'react';
-import { Feather, Keyboard, MousePointerClick, Orbit, Pause, Play, Power, Sparkles, X } from 'lucide-react';
+import { memo, useEffect, useState } from 'react';
+import { Feather, Keyboard, MousePointerClick, Orbit, Pause, Play, Power, Sparkles } from 'lucide-react';
 import { t } from '../i18n';
 import type { WorkspaceActivity } from '../types';
+import type { Theme } from '../music/art';
 import { listenForClicks, listenForTyping } from './feedback';
 import './effects.css';
 
-type Phase = NonNullable<WorkspaceActivity['phase']>;
+export type Phase = NonNullable<WorkspaceActivity['phase']>;
 const levels = [
   { id: 'off', label: 'Tắt', icon: Power },
   { id: 'soft', label: 'Nhẹ', icon: Feather },
@@ -13,10 +14,19 @@ const levels = [
 ] as const;
 
 const options = [
-  { key: 'typing', label: 'Khi gõ phím', hint: 'Sóng sáng dọc mép ô nhập', icon: Keyboard },
+  { key: 'typing', label: 'Khi gõ phím', hint: '', icon: Keyboard },
   { key: 'tasks', label: 'Khi có tác vụ', hint: 'Dải sáng chạy khi xử lý, vàng khi chờ duyệt', icon: Orbit },
-  { key: 'clicks', label: 'Khi bấm nút', hint: 'Nút nhún nhẹ khi bạn bấm', icon: MousePointerClick },
+  { key: 'clicks', label: 'Khi bấm nút', hint: 'Nút chuyển động theo chủ đề', icon: MousePointerClick },
 ] as const;
+
+const motions: Record<Theme, string> = {
+  aurora: 'Hai dải sáng uốn lượn',
+  galaxy: 'Sao chổi bay về hai phía',
+  tide: 'Bọt nước nảy trên mép ô nhập',
+  sunset: 'Mặt trời tỏa tia nắng',
+  blossom: 'Cánh hoa bung theo phím gõ',
+  neon: 'Cột đèn bật lên theo phím gõ',
+};
 
 const storageKey = 'gps.workEffects';
 type Preferences = { level: typeof levels[number]['id']; typing: boolean; tasks: boolean; clicks: boolean };
@@ -40,22 +50,11 @@ function Trail({ phase }: { phase: Phase }) {
 
 function Preview({ enabled, tasks }: { enabled: boolean; tasks: boolean }) {
   const [playing, setPlaying] = useState(false);
-  const preview = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const panel = preview.current!.closest('[popover]')!;
-    const close = () => {
-      if (panel.matches(':popover-open')) return;
-      setPlaying(false);
-      preview.current!.querySelector('input')!.value = '';
-    };
-    panel.addEventListener('toggle', close);
-    return () => panel.removeEventListener('toggle', close);
-  }, []);
   useEffect(() => {
     if (!tasks) setPlaying(false);
   }, [tasks]);
 
-  return <div className="work-preview" ref={preview}>
+  return <div className="work-preview">
     <Trail phase={tasks && playing ? 'running' : 'idle'} />
     <div className="work-sample">
       <div>
@@ -70,7 +69,7 @@ function Preview({ enabled, tasks }: { enabled: boolean; tasks: boolean }) {
   </div>;
 }
 
-export const WorkEffects = memo(function WorkEffects({ phase }: { phase: Phase }) {
+export function useWorkEffects(phase: Phase, theme: Theme) {
   const [prefs, setPrefs] = useState(read);
   const [reduce, setReduce] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
   const [hidden, setHidden] = useState(document.hidden);
@@ -105,31 +104,21 @@ export const WorkEffects = memo(function WorkEffects({ phase }: { phase: Phase }
     };
   }, [live, level, typing, tasks]);
   useEffect(() => {
-    if (live && !reduce && clicks) return listenForClicks(level === 'vivid');
-  }, [live, reduce, clicks, level]);
+    if (live && !reduce && clicks) return listenForClicks(level === 'vivid', theme);
+  }, [live, reduce, clicks, level, theme]);
 
   useEffect(() => {
-    if (live && !reduce && typing) return listenForTyping(level === 'vivid');
-  }, [live, reduce, typing, level]);
+    if (live && !reduce && typing) return listenForTyping(level === 'vivid', theme);
+  }, [live, reduce, typing, level, theme]);
 
   function change(patch: Partial<Preferences>) {
     const next = { ...prefs, ...patch };
     setPrefs(next);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Session only. */ }
   }
-  const title = t('Hiệu ứng làm việc');
   const status = state === 'running' ? t('Đang xử lý') : state === 'approval' ? t('Đang chờ duyệt') : '';
-  return <>
-    <Trail phase={state} />
-    <button type="button" className="work-trigger" data-phase={state} popoverTarget="work-options"
-      aria-label={title} title={status ? title + ' · ' + status : title} aria-haspopup="dialog">
-      <Sparkles size={16} /><span>{t('Hiệu ứng')}</span>
-    </button>
-    <div popover="auto" id="work-options" className="work-panel" role="dialog" aria-labelledby="work-title">
-      <div className="work-heading">
-        <Sparkles size={17} /><strong id="work-title">{title}</strong>
-        <button type="button" aria-label={t('Đóng')} popoverTarget="work-options" popoverTargetAction="hide"><X size={16} /></button>
-      </div>
+  const settings = (
+    <section className="work-panel" aria-label={t('Hiệu ứng làm việc')}>
       <Preview enabled={live && typing && !reduce} tasks={live && tasks} />
       <div className="work-levels" role="group" aria-label={t('Mức hiệu ứng làm việc')}>
         {levels.map(({ id, label, icon: Icon }) =>
@@ -140,12 +129,13 @@ export const WorkEffects = memo(function WorkEffects({ phase }: { phase: Phase }
       {options.map(({ key, label, hint, icon: Icon }) =>
         <label key={key} className="work-option">
           <Icon size={17} />
-          <span>{t(label)}<small>{t(hint)}</small></span>
+          <span>{t(label)}<small>{t(key === 'typing' ? motions[theme] : hint)}</small></span>
           <input type="checkbox" role="switch" aria-label={t(label)} checked={enabled && prefs[key]}
             disabled={!enabled} onChange={e => change({ [key]: e.currentTarget.checked })} />
         </label>)}
       <p>{reduce ? t('Hệ thống đang giảm chuyển động. Chỉ hiển thị dải màu tĩnh khi có tác vụ.')
         : t('Thử ngay tại đây mà không gửi yêu cầu cho AI. Hiệu ứng hoạt động độc lập với nhạc.')}</p>
-    </div>
-  </>;
-});
+    </section>
+  );
+  return { state, status, settings, trail: <Trail phase={state} /> };
+}

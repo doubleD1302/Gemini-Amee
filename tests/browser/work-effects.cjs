@@ -30,7 +30,12 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   const capture = async name => {
     if (process.env.AMEE_EFFECTS_PREVIEW) await page.screenshot({ path: path.join(process.env.AMEE_EFFECTS_PREVIEW, name + '.png') });
   };
-  const button = page.locator('.work-trigger'), panel = page.locator('.work-panel');
+  const button = page.locator('.music-button'), panel = page.locator('.work-panel');
+  const openEffects = async () => {
+    await button.click();
+    await page.locator('.music-pages button').last().click();
+    await expect(panel).toBeVisible();
+  };
   const phase = value => expect(button).toHaveAttribute('data-phase', value);
   const choose = level => panel.getByRole('button', { name: level, exact: true }).click();
   const input = page.locator('.composer > textarea');
@@ -45,10 +50,11 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await page.reload();
   await page.setViewportSize({ width: 960, height: 640 });
   await phase('idle');
-  await button.click();
+  await openEffects();
   await expect(panel).toBeInViewport({ ratio: 1 });
   assert.equal(await panel.evaluate(e => e.scrollWidth - e.clientWidth), 0);
   await expect(panel.getByRole('button', { name: 'Nhẹ' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.work-trigger')).toHaveCount(0);
   await capture('work-options');
   await choose('Chạy thử');
   await expect.poll(trails).toBe(1);
@@ -71,6 +77,12 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
       animation.playState === 'running' && getComputedStyle(edge).opacity === '1';
   }, glide), true);
   await glide.dispose();
+  for (const theme of ['Ngân hà','Thủy triều','Hoàng hôn','Hoa đào','Phố neon','Cực quang']) {
+    await page.locator('.music-themes').getByRole('button', { name: theme }).click();
+    await sample.fill(theme);
+    await expect.poll(impulse, { intervals: [30, 60, 90] }).toBe(true);
+    await expect(button).toHaveAttribute('data-state','off');
+  }
   await page.keyboard.press('Escape');
   await expect.poll(trails).toBe(0);
   await page.setViewportSize({ width: 1360, height: 850 });
@@ -80,7 +92,7 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await input.pressSequentially('Amee', { delay: 66 });
   assert.equal(await waves(), 1);
   await capture('gentle');
-  await button.click();
+  await openEffects();
   await choose('Rực rỡ');
   await expect.poll(trails).toBe(2);
   // Sample both turnarounds as well as the middle of each pass.
@@ -108,7 +120,7 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await page.keyboard.press('Escape');
   await input.fill('Lên kế hoạch cho buổi làm việc');
   assert.equal(await waves(), 0);
-  await button.click();
+  await openEffects();
   await toggle('Khi gõ phím');
   await choose('Chạy thử');
   await page.waitForTimeout(750);
@@ -135,13 +147,13 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await stop();
   await phase('idle');
   await expect.poll(trails).toBe(0);
-  await button.click();
+  await openEffects();
   await choose('Tắt');
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-work-effects', 'off');
   await run();
   await expect.poll(trails).toBe(0);
-  await button.click();
+  await openEffects();
   await choose('Rực rỡ');
   await phase('running');
   await expect.poll(trails).toBe(2);
@@ -156,7 +168,7 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await input.blur();
   await expect.poll(waves).toBe(0);
   await expect(page.locator('.music-button')).toHaveAttribute('data-state', 'off');
-  await button.click();
+  await openEffects();
   const clicks = panel.getByRole('switch', { name: 'Khi bấm nút' });
   const pressCount = () => page.evaluate(() => document.getAnimations().filter(a =>
     a.effect?.target?.matches('.work-sample button') && a.effect.getKeyframes().some(k => k.scale)).length);
@@ -169,7 +181,7 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   assert.equal(await pressCount(), 0);
   await page.evaluate(() => localStorage.setItem('gps.uiLang', 'en'));
   await page.reload();
-  await button.click();
+  await openEffects();
   await expect(panel.getByRole('switch', { name: 'Buttons' })).not.toBeChecked();
   await expect(panel.getByRole('button', { name: 'Vivid' })).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.getByRole('textbox')).toHaveValue('');

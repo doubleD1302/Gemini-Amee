@@ -38,7 +38,12 @@ export function water({ c, w, h, horizon, unit, theme, s, low, tile, max }: Scen
   c.fillStyle = vertical(c,horizon,h,land ? '#7413342b' : '#01093b38',land ? '#200d2ed6' : '#020826e6');
   c.fillRect(0,horizon,w,depth);
   const path = theme === 'blossom' ? .57 : theme === 'tide' ? .61 : .5;
-  if (impact > 0) {
+  if (!low && !tile && s.previousRipple < 1) {
+    const age = s.previousRipple;
+    highlights(age*(2-age), s.previousImpact*Math.sin(Math.PI*age)*(max ? 1 : .64));
+  }
+  if (impact > 0) highlights(front, impact);
+  function highlights(front: number, impact: number) {
     // Broken specular highlights on the advancing wavefront, projected
     // onto the lake. The trailing arcs lag and fade as the radius grows.
     c.strokeStyle = themes[theme].colors[2];
@@ -120,7 +125,7 @@ export function waves({c,w,h,unit,s,low,max,field}: Scene) {
   for (let j=0; j<(low ? 3 : 5); j++) {
     const a = s.phase*(.58+j*.084)+j*2.12;
     const foam = j%2 ? '#65fff0' : '#6fd3ff';
-    const amplitude = (.044+.054*s.bass+.035*s.pulse)*unit;
+    const amplitude = (.044+.054*s.bass+.084*s.pulse)*unit;
     const y = (t: number) => {
       const u = t*tau;
       const crest = Math.sin(1.62*u-a)+.32*Math.sin(3.24*u-2*a+.36)+.23*Math.cos(4.75*u-a*1.38);

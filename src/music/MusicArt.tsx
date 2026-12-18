@@ -21,7 +21,7 @@ export function configureMusic(theme: Theme, level: MusicLevel, intensity: numbe
 }
 
 type Ctx = CanvasRenderingContext2D;
-function drawStrip(ctx: Ctx, w: number, h: number, { bands, visibility }: Spectrum) {
+function drawStrip(ctx: Ctx, w: number, h: number, { bands, visibility, pulse }: Spectrum) {
   if (!visibility) return;
   ctx.globalAlpha = visibility;
   ctx.fillStyle = gradient(ctx, w, themes[style.theme].colors);
@@ -29,13 +29,13 @@ function drawStrip(ctx: Ctx, w: number, h: number, { bands, visibility }: Spectr
   for (let i = 0; i < n; i++) {
     const x = i * w / (2 * n);
     const level = bands[Math.floor(i * bands.length / n)];
-    const height = 1 + level * (h - 1);
+    const height = 1 + Math.min(1, level*.78 + pulse*(1-i/n)*.82) * (h - 1);
     ctx.fillRect(w / 2 + x, h - height, 2, height);
     ctx.fillRect(w / 2 - x - 2, h - height, 2, height);
   }
 }
 
-function drawMeter(ctx: Ctx, w: number, h: number, { bands, bass, mid, high }: Spectrum) {
+function drawMeter(ctx: Ctx, w: number, h: number, { bands, bass, mid, high, pulse }: Spectrum) {
   ctx.lineWidth = 2.2;
   ctx.lineCap = 'round';
   ctx.strokeStyle = themes[style.theme].colors[0];
@@ -44,7 +44,7 @@ function drawMeter(ctx: Ctx, w: number, h: number, { bands, bass, mid, high }: S
   for (let i = -2; i <= 2; i++) {
     const x = i * w / 5;
     const a = bass || mid || high
-      ? .08 + levels[i + 2] * .4
+      ? .08 + Math.min(.37, levels[i + 2] * .25 + pulse * (.32-.12*Math.abs(i)))
       : [.12, .32, .19, .4, .15][i + 2];
     ctx.moveTo(w/2 + x, h/2 - a * h);
     ctx.lineTo(w/2 + x, h/2 + a * h);
@@ -166,7 +166,7 @@ export function MusicRim() {
     const rim = ref.current!;
     const paint = () => {
       const energy = sound.bass * .7 + sound.mid * .2 + sound.high * .1;
-      rim.style.opacity = String(sound.visibility * (.08 + .92 * energy));
+      rim.style.opacity = String(sound.visibility * Math.min(1,.08 + .74*energy + .42*sound.pulse));
     };
     paints.add(paint);
     paint();

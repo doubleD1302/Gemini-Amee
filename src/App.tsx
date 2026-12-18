@@ -31,7 +31,7 @@ import { GeminiUsageCard } from './components/GeminiUsageCard';
 import { AmeeLogo } from './components/AmeeLogo';
 import { MusicArt, MusicCanvas, MusicRim } from './music/MusicArt';
 import { MusicControl } from './music/MusicControl';
-import { WorkEffects, TypingEdge } from './effects/WorkEffects';
+import { TypingEdge } from './effects/WorkEffects';
 import { ThinkingSteps, SuggestionChips } from './components/ResponseExtras';
 import { ContextIndicator } from './components/ContextUsage';
 import { carryOnSwitch, chatHistoryForAgent } from './utils/chatCarry';
@@ -2160,8 +2160,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         {/* Right: Connection, Gemini Web, Guide & Inspector Toggle */}
         <div className="top-actions">
           <UpdateButton state={updateState} onInstall={installUpdate} />
-          <WorkEffects key={uiLangTick} phase={activity.phase ?? (activity.roots.length ? 'running' : 'idle')} />
-          <MusicControl />
+          <MusicControl phase={activity.phase ?? (activity.roots.length ? 'running' : 'idle')} />
           <button
             type="button"
             className={`status-pill ${connected ? 'connected' : 'disconnected'}`}
