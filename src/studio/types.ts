@@ -26,6 +26,7 @@ export interface WorldMap {cells:number[];seed:number;hour:number;biome:number}
 export interface PoseValue { layer:string; angle:number; dx:number; dy:number }
 export interface SavedPose { name:string; joints:PoseValue[] }
 export interface ImageDoc {
+  design?: {blob:string; traits:string; palette:string[]};
   kit?:Kit;
   poses?:SavedPose[];
   world?:WorldMap;
@@ -86,7 +87,31 @@ export interface GameReport {
 export interface GameAudit {
   id:string; issues:Issue[]; tris?:number; sheet?:GameReport['sheet']; over?:boolean; draft?:boolean;
 }
+export type CliControlCommand = {action:'reset'|'restart'}|{action:'limit';limit:number}|{action:'mode';mode:'auto'|'drawing'};
+export interface StudioUsage {limit:number;used:number;busy:boolean;mode:'auto'|'drawing';renewed:boolean;profileId:string;model:string;effort:string;context:{window:number;used:number;at:number}|null;thread:boolean;messages:number}
+export interface TabletDevice {serial:string;name:string;state:'device'|'unauthorized'|'offline'}
+export interface TabletStatus {id:string;session:string;name:string;online:boolean}
+export interface ConceptPick { key: string; index: number }
+export interface ConceptImage { title: string; detail: string; image: string }
+export interface Creation { kind: 'image' | 'model'; name: string; type: string; style: string; set?: string; w?: number; h?: number }
+export interface ArtRequest {
+  text: string; brain: import('./Brain').BrainChoice; images?: string[]; scope?: unknown; faces?: unknown;
+  variants?: number; auto?: boolean; review?: boolean; mode: 'build' | 'edit'; create?: Creation; initialOps?: Op[];
+}
+export type ConceptRequest =
+  | { target: 'chat'; id: string | null; options: ArtRequest }
+  | { target: 'set'; options: { text: string; kind: string; style: string; refs: string[]; brain: unknown } }
+  | { target: 'restyle'; options: { ids: string[]; style: string; brain: unknown } };
+export type TabletInput = {target:number}&({kind:'undo'|'redo'}|{kind:'stroke';size:number;color:string;erase:boolean;points:[number,number,number][]});
 export interface StudioApi {
+  tabletList():Promise<TabletDevice[]>;
+  tabletConnect(id:string,serial:string,english:boolean):Promise<TabletStatus>;
+  tabletStatus():Promise<TabletStatus|null>;
+  tabletStop(session:string):Promise<void>;
+  tabletFrame(session:string,frame:{png:Uint8Array;target:number;width:number;height:number;ready:boolean}):Promise<void>;
+  tabletAck(session:string,seq:number,ok:boolean):Promise<void>;
+  cliControl(id:string,cmd?:CliControlCommand):Promise<StudioUsage>;
+  drawingAdvice(id:string,frame:string,question:string,brain:unknown,english:boolean):Promise<string>;
   gamePlayable(ticket:string,id:string,receipt:string):Promise<boolean>;
   gameKit(ticket:string,options:{kit:Kit;name:string;id?:string;revision?:string;starter?:boolean}):Promise<string>;
   gameAudit(ticket:string):Promise<GameAudit[]>;
@@ -104,7 +129,9 @@ export interface StudioApi {
   create(opts: { kind?: string; name?: string; type?: string; style?: string; w?: number; h?: number; pixel?: boolean; set?: string }): Promise<Snapshot>;
   open(id: string): Promise<Snapshot>;
   close(id: string): Promise<unknown>;
-  chat(id: string, opts: { text: string; brain: { kind: string; profileId: string; model: string; effort: string }; scope?: unknown; faces?: unknown; images?: string[]; variants?: number; auto?: boolean; review?: boolean; mode?: 'build' | 'edit' }): Promise<Snapshot>;
+  conceptPreview(key: string, request: (ConceptRequest & {english: boolean}) | null, revision?: {index: number; text: string}): Promise<ConceptImage[]>;
+  conceptDrop(key: string): Promise<void>;
+  chat(id: string | null, opts: ArtRequest | {pick: ConceptPick}): Promise<Snapshot>;
   stop(id: string): Promise<Snapshot>;
   previewOps(id:string,ops:Op[]):Promise<Snapshot>;
   apply(id: string, ops: Op[], opts?: { label?: string; merge?: string }): Promise<Snapshot>;
@@ -119,9 +146,9 @@ export interface StudioApi {
   describeStyle(blobs: string[], brain: { kind: string; profileId: string; model: string; effort: string }, kind: string): Promise<{ name: string; guide: string; pixel: boolean; look: Look }>;
   duplicate(id: string, name?: string): Promise<Snapshot>;
   batch(): Promise<Batch | null>;
-  batchPlan(o: { text: string; kind: string; style: string; brain: unknown }): Promise<{ set: string; items: { name: string; type: string; text: string }[] }>;
+  batchPlan(o: {pick: ConceptPick}): Promise<{ ticket: string; set: string; items: { name: string; type: string; text: string }[] }>;
   batchStart(o: unknown): Promise<Batch>;
-  batchRestyle(o: { ids: string[]; style: string; brain: unknown }): Promise<Batch>;
+  batchRestyle(o: {pick: ConceptPick}): Promise<Batch>;
   batchStop(): Promise<Batch | null>;
   batchResume(): Promise<Batch>;
   batchRetry(i: number): Promise<Batch>;

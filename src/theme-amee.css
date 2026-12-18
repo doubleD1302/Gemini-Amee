@@ -37,7 +37,7 @@
   --text-main: #ededef;
   --text: var(--text-main);
   --text-muted: #a1a1aa;
-  --text-dim: #6b6b75;
+  --text-dim: #8d8e99;
 
   /* Màu nhấn giao diện (cùng màu thương hiệu) */
   --accent: #c8f169;
@@ -101,8 +101,16 @@ body, .agent-composer { background: var(--bg-app); }
 .topbar-center { display: none; }
 .topbar { grid-template-columns: minmax(0, 1fr) auto; }
 /* Nút đổi không gian Làm việc / Studio ở giữa thanh trên. */
-.topbar:has(.workspace-switch) { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.topbar:has(.workspace-switch) { grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); }
 .topbar:has(.workspace-switch) .top-actions { justify-self: end; }
+@media (max-width: 1270px) {
+  .top-actions :is(.update-restart, .update-available) span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .top-actions .update-progress { max-width: 90px; overflow: hidden; }
+}
+@media (max-width: 900px) {
+  .top-actions .music-button span { display: none; }
+  .top-actions .music-button { padding: 0 5px; }
+}
 .workspace-switch { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--bg-input); }
 .workspace-switch button { height: 24px; padding: 0 11px; border: 0; border-radius: 6px; background: none; color: var(--text-muted); font-size: 12px; cursor: pointer; }
 .workspace-switch button:hover { color: var(--text-main); }
@@ -110,7 +118,7 @@ body, .agent-composer { background: var(--bg-app); }
 .studio-on .pane-toggle-btn { display: none; }
 .integrated-titlebar {
   margin-left: env(titlebar-area-x, 0px);
-  width: env(titlebar-area-width, 100%);
+  width: min(100%, env(titlebar-area-width, 100%));
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -156,7 +164,8 @@ body, .agent-composer { background: var(--bg-app); }
 .sidebar-view-tabs { background: transparent; border: 0; border-bottom: 1px solid var(--border-subtle); border-radius: 0; padding: 0 4px; gap: 14px; justify-content: flex-start; }
 .sidebar-view-tabs button { flex: 0 0 auto; border-radius: 0; padding: 8px 0 9px; color: var(--text-dim); background: transparent; box-shadow: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .sidebar-view-tabs button:hover { color: var(--text-main); background: transparent; }
-.sidebar-view-tabs button.on { background: transparent; color: var(--text-main); box-shadow: none; border-bottom-color: var(--text-main); }
+.sidebar-view-tabs button.on { background: transparent; color: var(--text-main); box-shadow: none; border-bottom-color: var(--accent); }
+.project-sidebar-list .project-sidebar-row.active .project-pick { background: var(--accent-softer); }
 .sidebar-view-tabs button svg { display: none; }
 .session-new { border-radius: var(--radius-s); color: var(--text-muted); font-size: 13.5px; padding-block: 7px; }
 .session-new svg, .session-new.agent svg { color: var(--text-dim); }
@@ -180,7 +189,7 @@ body, .agent-composer { background: var(--bg-app); }
 .file-filter-tabs button.active { background: var(--bg-elev-2); color: var(--text-main); box-shadow: none; }
 
 /* ---- Khung giữa ---- */
-.chat-panel { background: var(--bg-app); }
+.chat-panel { background: var(--bg-app); position: relative; }
 .chat-header { min-height: 44px; border-bottom: 0; background: transparent; }
 .active-session-chip, .active-session-chip.agent { background: transparent; border: 0; padding-left: 0; font-weight: 500; color: var(--text-muted); }
 .session-chip-ico { display: none; }
@@ -190,32 +199,32 @@ body, .agent-composer { background: var(--bg-app); }
 .new-chat-btn:hover, .history-toggle-btn:hover { background: var(--bg-surface-hover); color: var(--text-main); }
 
 /* Màn hình chào: lời chào ở giữa, một hàng trạng thái nhỏ, gợi ý dạng viên, danh sách gần đây gọn */
-.welcome.welcome-plain { width: min(640px, calc(100% - 48px)); margin: 0 auto; padding: 9vh 0 24px; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.wp-hero { display: flex; flex-direction: column; align-items: center; gap: 14px; margin-bottom: 18px; }
-.wp-hero .wp-logo { width: 44px; height: 44px; border-radius: 12px; }
-.wp-greeting { margin: 0; font: 600 30px/1.15 var(--font-display); letter-spacing: -0.025em; color: var(--text-main); }
+.welcome.welcome-plain { width: min(640px, calc(100% - 48px)); margin: 0 auto; padding: 12px 0 28px; display: flex; flex-direction: column; align-items: center; text-align: center; flex: 1 0 auto; justify-content: center; }
+.wp-hero { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 16px; }
+.wp-hero .music-art { width: min(850px, 98cqw); margin-bottom: -4px; }
+.wp-greeting { margin: 0; font: 600 clamp(25px, 5cqw, 34px)/1.2 var(--font-display); letter-spacing: -0.03em; color: var(--text-main); }
 .wp-sub { margin: 0; font-size: 14px; color: var(--text-dim); }
 .wp-sub b { color: var(--text-muted); font-weight: 500; }
-.wp-status { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 0 0 34px; padding: 0; border: 0; background: none; }
-.wp-chip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border-subtle); background: transparent; color: var(--text-muted); font-size: 12.5px; cursor: pointer; }
+.wp-status { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 0 0 24px; padding: 0; border: 0; background: none; }
+.wp-chip { display: inline-flex; align-items: center; gap: 7px; height: 29px; padding: 0 11px; border-radius: 999px; border: 1px solid var(--border-medium); background: var(--bg-surface-elevated); color: #c4c5cc; font-size: 12.5px; cursor: pointer; }
 .wp-chip svg { color: var(--text-dim); }
 .wp-chip:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-main); }
 .wp-chip:disabled { opacity: .45; cursor: default; }
 .wp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-dim); }
 .wp-chip.ok .wp-dot { background: var(--success); }
 .wp-chip.warn .wp-dot { background: var(--warning); }
-.wp-prompts { display: flex; flex-direction: column; gap: 2px; width: 100%; }
+.wp-prompts { display: flex; flex-direction: column; width: min(100%, 540px); }
 .wp-prompts button {
-  border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; padding: 13px 4px; border-radius: 0;
-  color: var(--text-muted); font-size: 14px; line-height: 1.4; cursor: pointer; text-align: left;
+  border: 0; border-bottom: 1px solid var(--border-subtle); background: transparent; padding: 12px 10px; border-radius: 0;
+  color: #c0c0ca; font-size: 14px; line-height: 1.4; cursor: pointer; text-align: left;
+  display: flex; align-items: center; gap: 12px;
 }
+.wp-prompts button svg { flex: none; color: var(--text-dim); }
 .wp-prompts button:last-child { border-bottom: 0; }
-.wp-prompts button:hover { color: var(--text-main); background: transparent; }
+.wp-prompts button:hover { color: var(--text-main); background: var(--bg-surface-hover); border-radius: 8px; }
+.wp-prompts button:hover svg, .wp-prompts button:hover::after { color: var(--accent); }
 .wp-prompts button::before { content: none; }
-.wp-prompts button::after { content: '↗'; float: right; color: var(--text-dim); opacity: 0; transition: opacity .15s var(--ease); }
-.wp-prompts button:hover::after { opacity: 1; }
-.wp-prompts button { display: flex; align-items: center; gap: 10px; }
-.wp-prompts button::after { margin-left: auto; float: none; }
+.wp-prompts button::after { content: '↗'; margin-left: auto; font-size: 15px; color: var(--text-dim); }
 .wp-prompt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wp-prompt-mode {
   flex: none; font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 6px;
@@ -396,7 +405,15 @@ body, .agent-composer { background: var(--bg-app); }
 .project-button.primary { background: var(--cta-bg); color: var(--cta-ink); }
 .project-button.primary:not(:disabled):hover { color: var(--cta-ink); }
 .chat-scroll:not(.is-agent):has(> .welcome-plain) { display: flex; flex-direction: column; }
-.welcome.welcome-plain { flex: 1 0 auto; justify-content: center; padding: 40px 0 48px; }
+.chat-panel .agent-pane-transcript .agent-intro { border: 0; padding: 0; margin-top: 3vh; }
+.chat-panel .cli-empty { padding-top: 3vh; }
+.cli-empty .music-art { margin-bottom: 10px; }
+@media (max-height: 780px) {
+  .wp-hero { gap: 7px; margin-bottom: 12px; }
+  .wp-status { margin-bottom: 14px; }
+  .wp-prompts button { padding-block: 9px; }
+  .wp-hero .music-art { height: 14vh; }
+}
 
 /* "Chạy Agent bằng": Gemini Web / Codex / Antigravity / OpenCode (khung nhập Agent và khung CLI) */
 .agent-backend { position: relative; display: inline-flex; align-items: center; height: 30px; border-radius: 999px; background-color: rgba(255, 255, 255, .05); color: var(--text-muted); font-size: 12.5px; transition: background-color .2s var(--ease), color .2s var(--ease); }

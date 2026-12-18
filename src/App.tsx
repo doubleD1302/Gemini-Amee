@@ -29,6 +29,8 @@ import { ComposerModelPicker } from './components/ComposerModelPicker';
 import { SelectorRepair } from './components/SelectorRepair';
 import { GeminiUsageCard } from './components/GeminiUsageCard';
 import { AmeeLogo } from './components/AmeeLogo';
+import { MusicArt, MusicCanvas, MusicRim } from './music/MusicArt';
+import { MusicControl } from './music/MusicControl';
 import { ThinkingSteps, SuggestionChips } from './components/ResponseExtras';
 import { ContextIndicator } from './components/ContextUsage';
 import { carryOnSwitch, chatHistoryForAgent } from './utils/chatCarry';
@@ -2125,11 +2127,13 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
         {window.studio.asset && <div className="topbar-center workspace-switch" role="group" aria-label={t('Không gian')}>
           <button type="button" className={studioOpen ? '' : 'on'} aria-pressed={!studioOpen} onClick={() => showStudio(false)}>{t('Làm việc')}</button>
           <button type="button" className={studioOpen ? 'on' : ''} aria-pressed={studioOpen} onClick={() => showStudio(true)}>Studio</button>
+          {studioOpen && <MusicCanvas kind="strip" />}
         </div>}
 
         {/* Right: Connection, Gemini Web, Guide & Inspector Toggle */}
         <div className="top-actions">
           <UpdateButton state={updateState} onInstall={installUpdate} />
+          <MusicControl />
           <button
             type="button"
             className={`status-pill ${connected ? 'connected' : 'disconnected'}`}
@@ -2530,6 +2534,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
         {/* Center Panel: Conversation & Unified Composer */}
         <main className="chat-panel">
+          <MusicCanvas kind="strip" />
           {cliMode ? (
             <CliWorkspace
               key={[cliPrefsKey, activeCliId].join("/")}
@@ -2643,7 +2648,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
             ) : messages.length === 0 ? (
               <div className="welcome welcome-plain">
                 <div className="wp-hero">
-                  <AmeeLogo size={44} className="wp-logo" />
+                  <MusicArt />
                   <h1 className="wp-greeting">{assistantWelcome?.greeting.title || greeting()}</h1>
                   <p className="wp-sub">
                     {workspace ? <>{t('Đang mở')} <b>{activeProject?.name || workspace.name}</b></> : t('Chọn một thư mục mã nguồn để bắt đầu.')}
@@ -2676,6 +2681,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   <div className="wp-prompts" aria-label={t('Gợi ý cho thư mục này')}>
                     {assistantWelcome.suggestions.map(sg => (
                       <button type="button" key={sg.id} onClick={() => pickAssistantSuggestion(sg)} title={sg.prompt}>
+                        {sg.mode === 'agent' ? <Bot size={16} /> : sg.why === 'git' ? <GitBranch size={16} />
+                          : sg.id === 'overview' ? <Layers3 size={16} /> : sg.id === 'bugs' ? <ShieldCheck size={16} />
+                          : sg.id === 'setup' ? <TerminalSquare size={16} /> : <Code2 size={16} />}
                         <span className="wp-prompt-label">{sg.label}</span>
                         {sg.mode === 'agent' && <span className="wp-prompt-mode">Agent</span>}
                       </button>
@@ -2683,9 +2691,9 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                   </div>
                 ) : (
                 <div className="wp-prompts">
-                  <button type="button" data-prompt={t("Hãy giải thích tổng quan dự án này làm gì, kiến trúc chính gồm các thành phần nào và luồng hoạt động ra sao.")} onClick={handleSuggested}>{t("Dự án này làm gì và được tổ chức ra sao?")}</button>
-                  <button type="button" data-prompt={t("Hãy hướng dẫn tôi cách cài đặt môi trường và các lệnh chạy thử, kiểm thử dự án này từng bước.")} onClick={handleSuggested}>{t("Cài đặt, chạy và test dự án thế nào?")}</button>
-                  <button type="button" data-prompt={t("Phân tích các lỗi tiềm ẩn, rủi ro bảo mật và các điểm chưa tối ưu trong project này kèm giải pháp khắc phục cụ thể.")} onClick={handleSuggested}>{t("Có lỗi tiềm ẩn hay chỗ nào cần sửa?")}</button>
+                  <button type="button" data-prompt={t("Hãy giải thích tổng quan dự án này làm gì, kiến trúc chính gồm các thành phần nào và luồng hoạt động ra sao.")} onClick={handleSuggested}><Layers3 size={16} />{t("Dự án này làm gì và được tổ chức ra sao?")}</button>
+                  <button type="button" data-prompt={t("Hãy hướng dẫn tôi cách cài đặt môi trường và các lệnh chạy thử, kiểm thử dự án này từng bước.")} onClick={handleSuggested}><TerminalSquare size={16} />{t("Cài đặt, chạy và test dự án thế nào?")}</button>
+                  <button type="button" data-prompt={t("Phân tích các lỗi tiềm ẩn, rủi ro bảo mật và các điểm chưa tối ưu trong project này kèm giải pháp khắc phục cụ thể.")} onClick={handleSuggested}><ShieldCheck size={16} />{t("Có lỗi tiềm ẩn hay chỗ nào cần sửa?")}</button>
                 </div>
                 )}
 
@@ -2874,6 +2882,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
           {/* Unified Scientific Composer */}
           <div className="composer-area">
             <div className={`composer ${agentMode ? 'is-agent-mode' : ''} ${composerDrag ? 'is-dragging' : ''}`} {...composerDropProps}>
+              <MusicRim />
               {!agentMode && activeSession && (
                 <QueueList
                   items={chatQueue}

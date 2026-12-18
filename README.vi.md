@@ -41,7 +41,15 @@ Trong **Agent → Lịch sử lỗi build**, mỗi lần kiểm tra hiện lện
 
 Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, JPEG hoặc WebP rồi bấm **Chụp localhost và so sánh**. Amee đặt hai ảnh cạnh nhau, tô hồng điểm ảnh khác và báo kích thước từng ảnh. Hai ảnh được căn ở góc trên bên trái, theo kích thước gốc. Bấm **Đính kèm cặp ảnh cho Agent** nếu muốn hỏi Gemini về khác biệt ở lượt kế tiếp.
 
-**Amee Studio** mở bằng nút **Làm việc / Studio** ở thanh trên cùng. Phần 3D cần cài [Blender](https://www.blender.org/download/), phần 2D thì không. Mọi thay đổi đều hoàn tác được, file chỉ vào dự án khi bạn bấm Xuất, và có thể kiểm tra file xuất bằng Godot nếu máy có cài. FBX cho Unity và Unreal mới được kiểm tra bằng cách đọc lại trong Blender, chưa mở trong hai engine đó. Biến ảnh thành model 3D là tính năng thử nghiệm: chạy [TripoSG](https://github.com/VAST-AI-Research/TripoSG) trên card NVIDIA của bạn và phải tự cài riêng.
+**Amee Studio** mở bằng nút **Làm việc / Studio** ở thanh trên cùng. Phần 3D cần cài [Blender](https://www.blender.org/download/), phần 2D thì không. Studio hỗ trợ hoàn tác, chỉ đưa file vào dự án khi bạn bấm Xuất và có thể kiểm tra file xuất bằng Godot nếu máy có cài. FBX cho Unity và Unreal mới được kiểm tra bằng cách đọc lại trong Blender, chưa mở trong hai engine đó. Để dựng mô hình từ bản vẽ, vào **Vẽ cùng Amee → 3D**. Chức năng chuyển ảnh bằng TripoSG hiện không khả dụng.
+
+**Studio → Tạo bằng AI** cho xem ba ảnh mẫu trước khi tạo asset. Chọn một ảnh, mô tả điều cần sửa rồi bấm **Chỉnh mẫu**. Bạn có thể so lại với bản cũ, sửa tiếp hoặc bấm **Chốt mẫu và tạo asset**. Hủy ở bước chọn mẫu sẽ giữ nguyên thư viện. Mỗi lần nhờ AI vẽ mẫu hoặc chỉnh mẫu đều dùng lượt CLI.
+
+**Nhịp nhạc → Bật hiệu ứng** trên thanh trên cùng giúp giao diện chuyển động theo âm thanh đang phát trên Windows, kể cả YouTube và các ứng dụng khác. Bạn có thể chỉnh cường độ hoặc tắt ngay tại đây. Amee phân tích âm thanh trên máy, không dùng mic hay lưu bản ghi.
+
+### Vẽ cùng Amee
+
+Chọn **Studio → Vẽ cùng Amee** để phác thảo, nhận gợi ý nét, khoanh vùng nhờ AI sửa và tạo chuyển động. **Chuyên sâu** mở cùng bản vẽ với đầy đủ công cụ. Chọn profile CLI, model, ngữ cảnh và giới hạn lượt rồi bấm **Giao máy**. Muốn vẽ bằng điện thoại Android, bật Gỡ lỗi USB và mở **Bàn vẽ → Tìm thiết bị USB** trên máy có ADB. Tác vụ AI của Studio chỉ chạy qua CLI đã chọn. Xem [hướng dẫn từng bước](docs/STUDIO-1.0.md#vẽ-cùng-amee).
 
 ### Hoạt ảnh game 2D
 

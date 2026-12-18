@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vẽ cùng Amee · Hướng dẫn bắt đầu</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f6ee;color:#20251e;font:17px/1.6 "Segoe UI",sans-serif}
+main{width:min(890px,94%);margin:32px auto}
+header{background:#1c231d;color:#f6f9ee;border-radius:22px;padding:30px 36px}
+header b{color:#d1f77b;font-size:14px;letter-spacing:.08em}
+h1{font-size:clamp(30px,5vw,44px);line-height:1.18;margin:12px 0}
+p{margin:6px 0 12px}
+header p{max-width:690px;margin-bottom:0}
+section{padding:24px 18px;border-bottom:1px solid #c9d1bf;break-inside:avoid}
+h2{display:flex;gap:13px;align-items:center;font-size:22px;line-height:1.3;margin:0 0 10px}
+i{display:inline-grid;place-items:center;border-radius:50%;width:34px;height:34px;flex:none;background:#d4f48a;font:600 16px "Segoe UI",sans-serif}
+kbd{background:white;border:1px solid #d0d7c8;border-bottom-width:2px;border-radius:5px;font-size:14px;padding:2px 5px}
+blockquote{margin:12px 0;padding:12px 18px;background:white;border-left:4px solid #83ac3c;border-radius:0 10px 10px 0}
+aside{background:#e7eccd;padding:15px 20px;border-radius:14px;margin-top:18px}
+summary{font-weight:650;cursor:pointer}
+details{padding-top:10px}
+footer{font-size:14px;color:#556148;margin:22px 14px}
+@media print {body{font-size:11pt;background:white}main{margin:0;width:auto}header{color:#20251e;background:white;padding:4px 12px}header b{color:#4c602b}h1{font-size:22pt}h2{font-size:14pt}section{padding:10px}details{display:none}}
+</style>
+<main>
+<header><b>AMEE STUDIO &nbsp; / &nbsp; BÀI VẼ ĐẦU TIÊN</b>
+<h1>Vẽ một chú mèo biết nhảy</h1>
+<p>Mở Amee trên Windows. Chọn <strong>Studio → Vẽ cùng Amee</strong>. Nếu Amee yêu cầu mở dự án, chọn thư mục bạn muốn làm việc. Đặt tên tranh ở góc trên bên trái.</p></header>
+<aside><strong>Chủ máy chuẩn bị trước</strong>
+<p>Chọn tài khoản CLI ở đầu bảng bên phải, chọn model và mức suy nghĩ nếu model hỗ trợ. Lần đầu dùng, đăng nhập ở khung CLI trong phần Làm việc. Studio dùng đúng tài khoản được chọn. Yêu cầu và hình tham chiếu có thể được gửi tới nhà cung cấp của CLI.</p>
+<p>Bấm dòng tên model và số lượt để đặt giới hạn cho cả buổi. Mỗi lần gọi CLI tính một lượt, kể cả góp ý và tự kiểm tra. Số 0 cho phép dùng đến hạn mức của nhà cung cấp. Chọn <strong>Mỗi yêu cầu độc lập</strong> nếu bạn không muốn AI dùng lại trò chuyện cũ.</p>
+<p>Muốn giữ nguyên tranh cũ, chọn <strong>Tạo bản sao để vẽ tiếp</strong>. Bấm <strong>Giao máy → Bắt đầu vẽ</strong>. Người vẽ làm việc trên tranh hiện tại. Bấm <strong>Kết thúc giao máy → Trả máy</strong> để mở lại các điều khiển. Đây là chế độ đơn giản hóa giao diện, ai dùng máy cũng có thể thoát.</p></aside>
+<section><h2>Vẽ bằng điện thoại Android qua USB</h2>
+<ol>
+<li>Trên máy tính cần có ADB trong Android SDK Platform-Tools. Cắm cáp truyền dữ liệu và mở khóa điện thoại.</li>
+<li>Trong <strong>Tùy chọn nhà phát triển</strong> trên Android, bật <strong>Gỡ lỗi USB</strong> và xác nhận cho phép máy tính của bạn. Chỉ cấp quyền này trên máy đáng tin cậy.</li>
+<li>Trước khi giao máy, chọn <strong>Bàn vẽ → Tìm thiết bị USB</strong> rồi chọn tên điện thoại. Mở bằng Chrome nếu được hỏi. Nếu chưa thấy điện thoại, kiểm tra cáp, quyền USB rồi tìm lại.</li>
+<li>Vẽ trên điện thoại bằng ngón tay hoặc bút. Chọn <strong>Chỉ bút</strong> để tránh chạm lòng bàn tay nếu thiết bị nhận dạng bút. Nét được lưu khi nhấc bút. Dùng máy tính để đổi khung, lớp, khoanh vùng hoặc nhờ AI. Khi đang phát hoặc có bản nháp, bàn vẽ tạm dừng.</li>
+<li>Chọn <strong>Ngắt kết nối</strong> sau khi vẽ. Nếu đổi tranh hoặc rút cáp, kết nối lại từ Studio. Nên tắt Gỡ lỗi USB khi xong.</li>
+</ol></section>
+<section><h2><i>1</i>Phác bằng vài nét</h2>
+<p>Chọn <strong>Cọ</strong> ở bên trái. Vẽ một hình tròn ở giữa giấy rồi thêm hai tai tam giác. Chừa khoảng trống phía trên để mèo có chỗ nhảy. Đổi màu và cỡ cọ ở dưới tranh.</p>
+<p>Chọn <strong>Gợi ý đối xứng</strong> rồi vẽ một mắt ở nửa trái. Mắt còn lại hiện bằng nét xanh mờ. Bấm <kbd>Tab</kbd> để nhận, <kbd>Esc</kbd> để bỏ. Dùng <kbd>Ctrl</kbd> + <kbd>Z</kbd> nếu muốn lùi một bước.</p>
+</section>
+<section><h2><i>2</i>Nhờ Amee vẽ tiếp</h2>
+<p>Chọn <strong>Vẽ tiếp</strong> bên phải. Bạn có thể thử câu này rồi bấm <strong>Xem 3 mẫu</strong>.</p>
+<blockquote>Giữ đôi mắt mình đã vẽ. Thêm thân và đuôi cong cho mèo mướp, đội một chiếc mũ tím. Để nền trong suốt.</blockquote>
+<p>Chọn một ảnh mẫu. Nếu muốn sửa, nhập yêu cầu rồi bấm <strong>Chỉnh mẫu</strong>. Khi đã ưng ý, bấm <strong>Chốt mẫu và tạo asset</strong> để Amee vẽ tiếp.</p>
+<p>Bấm <strong>Trước</strong> và <strong>Sau</strong> để so sánh, rồi bấm <strong>Giữ</strong> hoặc <strong>Bỏ</strong>. Nếu muốn tự vẽ, chọn <strong>Góp ý</strong> để nhận hướng dẫn.</p>
+<details><summary>Nếu nút AI đang mờ</summary><p>Nhờ chủ máy kiểm tra tài khoản CLI, model và lượt còn lại trong bảng bên phải. Nếu có bản nháp, hãy giữ hoặc bỏ bản đó trước. Bạn vẫn có thể vẽ tay, dùng gợi ý đối xứng và tạo chuyển động mẫu khi chưa kết nối AI.</p></details>
+</section>
+<section><h2><i>3</i>Sửa một chỗ và giữ mẫu nhân vật</h2>
+<p>Dùng <strong>Khoanh</strong> để vẽ vòng quanh chiếc mũ. Nhập “Thêm ngôi sao vàng nhỏ ở đây” rồi bấm <strong>Nhờ AI vẽ</strong>. Khi đã ưng ý, bấm <strong>Giữ</strong> và <strong>Bỏ vùng chọn</strong>.</p>
+<p>Kéo xuống phần <strong>Khóa thiết kế</strong>, ghi những chi tiết muốn giữ rồi bấm <strong>Dùng khung này làm mẫu</strong>. AI sẽ tham khảo mẫu khi vẽ tiếp. Hãy xem trước vì chi tiết có thể thay đổi.</p>
+</section>
+<section><h2><i>4</i>Cho mèo nhảy</h2>
+<p>Mở <strong>Chuyển động → Nhảy → Tạo bản xem trước</strong>. Bấm <strong>Phát</strong> để xem. Nếu muốn đổi tốc độ, bấm <strong>Bỏ</strong>, điều chỉnh tốc độ rồi thử lại. Bấm <strong>Giữ</strong> để lưu đoạn mới.</p>
+<p>Hình một lớp sẽ di chuyển cả khối. Muốn chân và đuôi cử động riêng, bạn có thể chọn <strong>Nhờ AI tách và gắn xương</strong>.</p>
+<details><summary>Nếu bạn muốn thử 3D</summary><p>Máy cần cài Blender. Mở mục <strong>3D</strong>, chọn khung mèo, mô tả điều bạn muốn và chọn <strong>Dựng mô hình bằng AI</strong>. Amee tạo một mô hình riêng trong thư viện. Cách khác là khoanh đường viền kín rồi bấm <strong>Tạo khối theo vùng khoanh</strong>.</p></details>
+</section>
+<aside><strong>Lưu thêm một bản để chuyển sang máy khác</strong><br>Vào <strong>Bàn vẽ → Tệp và ghi chú → Lưu gói Amee</strong>. Gửi tệp <b>.ameeasset</b> cho bạn của bạn. Người nhận chọn <strong>Studio → Nhập tệp</strong> để mở một bản riêng. Nếu chỉ muốn gửi tranh tĩnh, chọn <strong>Ảnh PNG khung đầu</strong>.</aside>
+<footer>Studio tự lưu tranh trên máy. Giấy trắng và các đường hướng dẫn chỉ giúp bạn nhìn rõ khi vẽ. Khi cần nhiều công cụ hơn, bấm <b>Chuyên sâu</b> để mở cùng bản vẽ.</footer>
+</main>
+</html>

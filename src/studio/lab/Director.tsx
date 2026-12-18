@@ -1,5 +1,6 @@
 import { useContext, useState, useEffect, useMemo, useRef } from 'react';
 import { BrainContext } from '../context';
+import { useConcepts } from '../Concepts';
 import { BrainPicker } from '../Brain';
 import type { Joint } from '../anim';
 import { api, type Op } from '../types';
@@ -10,6 +11,7 @@ import { Action, Dialog, Range, tr } from './UI';
 import { upload, type Art } from './Rig';
 
 export function Director({ doc, get, act, transport: s, close }: Art) {
+  const concepts = useConcepts();
   const brain = useContext(BrainContext)!;
   const [motion, M] = useState('Run'),
     [fps, F] = useState(12),
@@ -95,14 +97,16 @@ export function Director({ doc, get, act, transport: s, close }: Art) {
           spec
         : '',
     ].join('\n');
-    await api().chat(doc.id, {
+    const pick = await concepts({ target: 'chat', id: doc.id, options: {
       text,
       images,
       brain: brain.choice!,
       mode: empty && doc.frames.length === 1 ? 'build' : 'edit',
       review: true,
       auto: false,
-    });
+    } });
+    if (!pick) return;
+    await api().chat(doc.id, { pick });
     close();
   };
   return (

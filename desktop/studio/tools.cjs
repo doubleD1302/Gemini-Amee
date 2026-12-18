@@ -200,7 +200,7 @@ class StudioTools {
   image_generate(a, run) {
     const prompt = String(a.prompt || '').trim().slice(0, 4000), doc = this.doc(run);
     if (!prompt) throw new Error('prompt is empty.');
-    const ref = a.use_current === true ? (doc.kind === 'image' ? Promise.resolve(I.encodePng(this._opaque(this._big(this._flat(doc))))) : this.svc.render(doc, [VIEW.three_quarter], { size: 768 }).then(x => x[0])) : Promise.resolve(null);
+    const ref = a.use_current === true ? (doc.kind === 'image' ? Promise.resolve(I.encodePng(this._opaque(this._big(this._flat(doc,this.svc.session(run.id).draft?.scope?.frame))))) : this.svc.render(doc, [VIEW.three_quarter], { size: 768 }).then(x => x[0])) : Promise.resolve(null);
     return this._job(run, async () => { const r = await this._draw(prompt, await ref, run); return { ...this._pic(this._preview(r.blob), JSON.stringify({ blob: r.blob, w: r.w, h: r.h })) }; });
   }
   _big(img) { const k = Math.max(1, Math.floor(768 / Math.max(img.w, img.h))); return k > 1 ? I.resize(img, img.w * k, img.h * k, { nearest: true }) : img; }
@@ -217,7 +217,7 @@ class StudioTools {
   image_edit(a, run) {
     const doc = this.doc(run), scope = this.svc.session(run.id).draft.scope, prompt = String(a.prompt || '').trim().slice(0, 3000);
     if (!prompt) throw new Error('prompt is empty.');
-    const want = this._box(doc, a.region || scope?.region), layer = String(a.layer || scope?.layers?.[0] || doc.layers[0].id), frame = String(a.frame || doc.frames[0].id);
+    const want = this._box(doc, a.region || scope?.region), layer = String(a.layer || scope?.layers?.[0] || doc.layers[0].id), frame = String(a.frame || scope?.frame || doc.frames[0].id);
     const f = doc.frames.find(x => x.id === frame), l = doc.layers.find(x => x.id === layer);
     if (!f || !l) throw new Error('no such layer or frame.');
     // Gửi rộng hơn vùng cần sửa để AI vẽ khớp với xung quanh.

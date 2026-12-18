@@ -82,6 +82,7 @@ function scopeText(doc, scope, faces) {
   if (scope.parts) out.push(`Scope: ONLY the parts ${scope.parts.join(', ')} (you may add new parts). Everything else must stay untouched.`);
   if (faces) out.push(`The user selected ${faces.faces.length} faces of part "${faces.part}": face indexes ${JSON.stringify(faces.faces.slice(0, 400))}.`);
   if (scope.layers) out.push(`Scope: ONLY the layers ${scope.layers.join(', ')}.`);
+  if (scope.frame) out.push('Scope: ONLY pixels in frame '+scope.frame+'. Use pixel and draw commands. No metadata, resizing, rig, frame or layer changes.' + (!scope.layers ? ' You may add a new blank layer.' : ''));
   if (scope.region) out.push(`Scope: ONLY the pixels in region ${JSON.stringify(scope.region)}. The app restores every pixel outside it.`);
   if (scope.clips) out.push(`Scope: ONLY the animation clips ${scope.clips.join(', ')}.`);
   return out.join('\n') || 'Scope: the whole asset.';
@@ -96,7 +97,7 @@ const BUILD_MODEL = `Build this asset from scratch, in passes:
 6. Add 2 to 5 sliders (add_param) for what a user would most likely want to adjust, for example height, band thickness, wear.`;
 const BUILD_IMAGE = `Make this image from scratch:
 1. Decide composition, light direction and palette. Give it a fitting short name with set_meta.
-2. ${'Choose the method'}: pixel art up to 64x64 and geometric UI: draw it yourself with pixels/draw ops, silhouette first, then shading, then outline. Rich painted images: use image_generate, then paste the result, remove the background if the type needs it, and bring it to the exact size and palette.
+2. ${'Choose the method'}: pixel art up to 64x64 and geometric UI: draw it yourself with pixels/draw ops, silhouette first, then shading, then outline. For detailed illustrations build up strokes, shapes and shading with Studio drawing tools. Use the current CLI and Studio tools only, without external generation services.
 3. Separate layers for things the user may want to move or recolour.
 For a layered character, name limbs with side and role. Call auto_rig on an occupied frame, inspect joints, then use motion_2d or key_pose and ik_2d. Reuse important poses with save_pose, apply_pose and pose_clip. Use asset_read with frame to inspect world pivots, render_view with clip for each new action. Check the rendered contact sheet for silhouette, limb continuity, foot sliding, and palette drift. Fix defects before finishing. For game sprites, assign set_game states to existing clips. Avoid changing unrelated actions.
 For animated sprites, make real frames with distinct poses and explicit durations. Name actions using set_tags (zero-based inclusive ranges), keep the baseline consistent and avoid repeating the start pose at the end of a loop. For cutouts, copy the cels before adding joint keys. Key both ends of each action to isolate it. Preserve existing frame events and collision boxes unless changing them is requested.

@@ -5,6 +5,7 @@
 Mở thư mục game trong Amee rồi chọn **Studio**. Khi dự án đã có asset, Studio mở **Thư viện asset** và ghi nhớ cách hiển thị, thứ tự sắp xếp. Khi quay lại từ trình chỉnh sửa, bạn có thể tiếp tục ở vị trí và bộ lọc cũ.
 
 - **Tạo mới → 2D** mở khung ảnh. Nhập kích thước hoặc kéo góc dưới bên phải. Giữ **Shift** khi kéo để giữ tỉ lệ. Chọn nền rồi bấm **Tạo ảnh**.
+- **Vẽ cùng Amee** mở ngay một khung vẽ trống. Với ảnh đã có, mở ảnh rồi chọn **Vẽ cùng Amee** trên thanh công cụ.
 - **Tạo mới → 3D** cho phép bắt đầu từ cảnh trống hoặc một hình khối. Kéo ngang để xoay góc nhìn trước khi tạo.
 - **Tạo bằng AI** nhận mô tả và ảnh tham chiếu. Dùng **Nhập tệp** để đưa tài nguyên có sẵn vào thư viện.
 - **Game Kit** có 12 loại nội dung có thể chỉnh sửa và chơi thử. Mở **Dự án game** để xem tài nguyên, đổi giới hạn hoặc kiểm tra trước khi xuất.
@@ -16,6 +17,48 @@ Mở thư mục game trong Amee rồi chọn **Studio**. Khi dự án đã có a
 | Đổi kích thước bảng | Kéo vạch ngăn, hoặc dùng **Tab** chọn vạch rồi nhấn phím mũi tên. **Home** hoặc nhấp đúp đặt lại kích thước. |
 | Vẽ bản đồ | Chọn loại ô rồi kéo trên lưới. **Ctrl+Z** lùi một nét, **Ctrl+Y** làm lại. |
 | Xem từng khung trong Game Kit | Kéo thanh thời gian để dừng tại khung mong muốn. Chọn **Phát** để xem tiếp. |
+
+## Chọn mẫu trước khi tạo bằng AI
+
+1. Vào **Tạo bằng AI**, chọn **Một asset** hoặc **Cả bộ**, nhập mô tả và thêm ảnh tham khảo nếu có. Chọn tài khoản CLI rồi bấm nút gửi để xem ba ảnh mẫu. Với mô hình 3D, ảnh mẫu là bản phác thảo 2D.
+2. Chọn ảnh để xem lớn. Muốn sửa, nhập yêu cầu như “Giữ nguyên dáng nhà, đổi mái sang xanh lam” rồi bấm **Chỉnh mẫu**. Bản sửa nằm cạnh các bản trước. Có thể chọn lại bất kỳ bản nào và tiếp tục chỉnh.
+3. Chọn **Chốt mẫu và tạo asset** để AI nhận đúng ảnh và yêu cầu đã duyệt. Với cả bộ, chọn **Chốt mẫu và lập danh sách**, sửa từng mục rồi bấm nút làm cả bộ.
+
+Trong lúc chọn mẫu, nhấn **Hủy** hoặc **Esc** để thoát mà không tạo asset. Các mẫu chưa chốt sẽ mất khi đóng bảng hoặc đổi dự án. Mỗi lần tạo ba mẫu, chỉnh mẫu và dựng asset đều dùng lượt AI. Khi sửa vùng đã chọn trên một bản vẽ có sẵn, bạn vẫn có thể nhờ AI sửa trực tiếp.
+
+## Vẽ cùng Amee
+
+### Thử vẽ một chú mèo
+
+1. Vào **Studio → Vẽ cùng Amee**. Bấm vào tên **Phác thảo** ở trên để đặt tên. Studio lưu vào thư viện trên máy. Bản mới có kích thước 768 × 768 px. Muốn chọn kích thước khác, tạo ảnh ở **Tạo mới → 2D** rồi chuyển sang **Vẽ cùng Amee**.
+2. Chọn **Mẫu khuôn mặt** dưới tranh. Dùng cọ vẽ một tai ở nửa trái. Chọn **Gợi ý đối xứng** trước khi vẽ nếu muốn thấy tai còn lại bằng nét mờ. Bấm **Tab** hoặc **Nhận nét** để dùng, **Esc** để bỏ. Nút **Đối xứng** bên trái vẽ ngay cả hai bên. **Mượt nét** áp dụng cho cọ và tẩy trên ảnh thường.
+3. Chọn **Vẽ tiếp**, nhập “Mèo mướp đội mũ tím, giữ đôi tai mình vẽ” rồi bấm **Xem 3 mẫu**. Chọn và chỉnh mẫu đến khi ưng ý rồi bấm **Chốt mẫu và tạo asset**. Sau khi AI vẽ xong, chọn **Trước** và **Sau** để so sánh. Bấm **Giữ** hoặc **Bỏ**. Nếu chỉ sửa vùng khoanh, bấm **Nhờ AI vẽ** để thử tối đa ba phương án trên vùng đó.
+4. Chọn **Khoanh** rồi vẽ vòng quanh mũ. Nhập “Thêm một ngôi sao ở đây”. Chế độ này giới hạn thao tác sửa điểm ảnh vào vùng chọn trên lớp và khung hiện tại. Bấm **Bỏ vùng chọn** trước khi vẽ chỗ khác. Nếu khớp đã làm xoay hoặc dịch chuyển lớp, hãy quay lại tư thế gốc hoặc vẽ trên một lớp mới.
+5. Chọn **Góp ý** để hỏi cách sửa tỉ lệ, màu hoặc ánh sáng. AI có thể đưa ra một nét mờ để bạn nhận hoặc bỏ. Nếu chỉ muốn tập vẽ, dùng các đường hướng dẫn, gợi ý nối nét và dải màu từ bóng đến sáng ngay trên máy.
+6. Kéo xuống **Khóa thiết kế**, ghi “Tai trái cụp, mắt xanh” rồi chọn **Dùng khung này làm mẫu**. Studio lưu ảnh, đặc điểm và bảng màu. Các lượt vẽ tiếp sử dụng mẫu này để giữ nhân vật nhất quán. Kết quả có thể khác mẫu, nhất là khi đổi góc nhìn. Dùng **Tạo bản sao để vẽ tiếp** khi muốn thử phương án khác.
+
+**Giấy trắng** chỉ đổi cách xem nền trong suốt. Mẫu hướng dẫn và nét mờ chưa nhận không xuất hiện trong ảnh xuất. Chọn **Thêm ảnh**, kéo thả hoặc dán ảnh để đưa ảnh có sẵn vào một lớp riêng. **Chuyên sâu** mở các công cụ đầy đủ trên cùng tài liệu.
+
+Khi bấm **Góp ý** hoặc yêu cầu AI xử lý, Studio gửi yêu cầu và hình tham chiếu cần thiết cho AI đã chọn. Mọi tác vụ AI đi qua CLI đã chọn. Bấm tên tài khoản để đổi profile, model, mức suy nghĩ hoặc làm mới hạn mức. Khi hết hạn mức, Studio dừng yêu cầu và giữ nguyên profile. Chọn model có khả năng xem hình và gọi công cụ để xử lý bản phác. Mức sáng tạo và giữ nét gốc là hướng dẫn dành cho AI.
+
+### Tạo chuyển động và mô hình
+
+- Trong **Chuyển động**, chọn **Nhảy → Tạo bản xem trước → Phát**. **Giữ** thêm đoạn mới ở cuối. Một hình phẳng chuyển động cả khối. Muốn tay chân chuyển động độc lập, mở **Tách bộ phận và gắn xương** hoặc nhờ AI tách.
+- Chọn **Vẽ đường đi** và kéo trên tranh. Chuyển động tính từ điểm đầu, nên hãy bắt đầu ở vị trí hiện tại của nhân vật. Điều chỉnh số khung và tốc độ trước khi xem thử.
+- Chọn **Khung trống** để vẽ tư thế thứ hai. Quay về tư thế đầu, chọn khung đích rồi bấm **AI vẽ khung trung gian**. Nhân vật đã có xương có thể dùng **Nội suy tư thế xương** ngay trên máy với cùng hình nguồn.
+- Trong **3D**, chọn **AI vẽ góc nghiêng và mặt sau** để tạo thêm các khung tham khảo. Chọn khung muốn dùng, nhập mô tả rồi bấm **Dựng mô hình bằng AI**. Khi mở mô hình, có thể chọn bộ phận và dùng khung chat để nhờ AI sửa.
+- Để tạo khối từ đường viền, khoanh một hình kín không tự cắt, chọn màu cọ và độ dày rồi bấm **Tạo khối theo vùng khoanh**. Tính năng 3D cần Blender.
+
+### Cùng vẽ trên một máy
+
+1. Mở dòng model và số lượt. Giới hạn áp dụng cho mọi lượt CLI của Studio trong dự án đang mở, gồm góp ý, chỉnh sửa và kiểm tra. Đặt 0 để bỏ giới hạn này. **Bắt đầu buổi mới** đặt lại bộ đếm, không thay đổi hạn mức nhà cung cấp.
+2. Chế độ tiếp nối dùng phiên CLI của từng tranh. Khi CLI báo đã dùng ít nhất 85% ngữ cảnh, yêu cầu tiếp theo mở phiên mới kèm tối đa 10 tin gần đây. **Quên hội thoại, giữ tranh** bỏ qua các tin cũ. **Mỗi yêu cầu độc lập** mở phiên riêng cho mỗi yêu cầu. Studio nhớ chế độ và mốc quên hội thoại khi mở lại tranh. Lịch sử vẫn có thể xem trong khung chat. Ảnh, mô tả và mẫu đã ghim vẫn là dữ liệu của tranh.
+3. Nếu muốn giữ bản gốc, chọn **Tạo bản sao để vẽ tiếp**. Nhấn **Giao máy → Bắt đầu vẽ**. Các điều khiển dự án, tệp và tài khoản được ẩn. Người vẽ có thể hoàn tác và dùng AI trên tranh. Nhấn **Kết thúc giao máy → Trả máy** để tiếp tục quản lý. Đây là giao diện thu gọn, không khóa Windows.
+4. Nếu dùng Android, cắm cáp truyền dữ liệu, bật Gỡ lỗi USB và xác nhận quyền cho máy tính tin cậy. Máy tính cần có Android SDK Platform-Tools (ADB). Trước khi giao máy chọn **Bàn vẽ → Tìm thiết bị USB** rồi chọn điện thoại. Mở trình duyệt khi được hỏi. Chỉ khung tranh được gửi qua kết nối cục bộ. Chọn bút hoặc tẩy và nhấc bút để ghi từng nét. Bản nháp, lớp khóa và chế độ phát sẽ tạm dừng nhận nét. Khi xong, chọn **Ngắt kết nối** và tắt Gỡ lỗi USB.
+
+### Chuyển bản sao sang máy khác
+
+Chọn **Bàn vẽ → Tệp và ghi chú**, viết ghi chú rồi bấm **Lưu gói Amee**. Chuyển tệp `.ameeasset` cho bạn cùng làm. Người nhận dùng **Nhập tệp** để mở một bản riêng có các lớp, khung, xương, mẫu đã khóa và ghi chú. Mỗi người sửa bản của mình rồi chuyển lại gói mới. Các bản không tự đồng bộ. Khi đã duyệt tranh, dùng **Xuất** để lấy tài nguyên cho game.
 
 ## Chơi thử một màn trong Game Kit
 

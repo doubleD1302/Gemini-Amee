@@ -3,6 +3,7 @@ import type { ClipboardEvent, DragEvent, KeyboardEvent } from 'react';
 import { ArrowUp, ChevronRight, ChevronsDownUp, FileText, Image as ImageIcon, ListPlus, LoaderCircle, RefreshCw, Square, Users, Zap } from 'lucide-react';
 import type { CliItem, CliKind, CliModels, CliProfile, CliSessionState } from '../types';
 import { QuotaBars } from './CliQuota';
+import { MusicArt, MusicRim } from '../music/MusicArt';
 import { CliContext } from './CliContext';
 import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
 import { ProgressiveMarkdown } from './ProgressiveText';
@@ -382,6 +383,7 @@ export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspace
           <div className="cli-transcript-content" ref={scroll.content}>
             {!items.length && (
               <div className="cli-empty">
+                <MusicArt />
                 <h3>Vibe coding bằng CLI</h3>
                 <p>Codex CLI, Antigravity CLI hoặc OpenCode CLI làm việc thẳng trong thư mục dự án: tự đọc, tạo, sửa, xoá file và chạy lệnh, không cần duyệt từng bước. Mỗi profile đăng nhập một tài khoản riêng; đổi profile khi hết hạn mức.</p>
                 {!workspaceOpen && <p className="cli-warn">Hãy mở một thư mục dự án trước.</p>}
@@ -403,6 +405,7 @@ export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspace
       </div>
 
       <div className={`cli-composer ${drag ? 'is-dragging' : ''} ${running ? 'is-running' : ''}`} {...dropProps}>
+        <MusicRim />
         <DropOverlay show={drag} />
         <QueueList
           items={(state?.queue || []).map(q => (q.files ? { ...q, text: `${q.text} · ${t('{n} tệp', { n: q.files })}` } : q))}

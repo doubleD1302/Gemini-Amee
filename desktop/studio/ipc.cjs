@@ -10,7 +10,10 @@ const { execFile } = require('node:child_process');
 const { StudioService } = require('./service.cjs');
 const { BlenderWorker, findBlender, blenderEnv, MIN_VERSION } = require('./blender.cjs');
 const { writeAtomic } = require('./store.cjs');
+const { StudioTablet } = require('./tablet.cjs');
+const { StudioCliControl } = require('./cli-control.cjs');
 const { StudioAgent } = require('./agent.cjs');
+const { Concepts } = require('./concepts.cjs');
 const { StudioBatch } = require('./batch.cjs');
 const { findGodot } = require('./godot.cjs');
 const { Image3D, missing } = require('./image3d.cjs');
@@ -30,7 +33,7 @@ function blenderVersion(exe) {
   }));
 }
 
-/** deps: { ipcMain, dialog, shell, nativeImage, getWindow, send, dir, getRoot, writeTarget, downloads, profiles, bridge, received, lang, delivery, onFinished, version } */
+/** deps: { ipcMain, dialog, shell, nativeImage, getWindow, send, dir, getRoot, writeTarget, downloads, profiles, isOut, windowOf, lang, onFinished, version } */
 function registerStudio(deps) {
   const { ipcMain, dir, getRoot } = deps;
   const configFile = path.join(dir, 'config.json');
@@ -47,9 +50,16 @@ function registerStudio(deps) {
   };
   // Đăng ký IPC một lần. Các tác vụ giữ nguyên thư viện gốc khi người dùng đổi dự án.
   const folders = new Map();
-  const shared = { worker, toPng, getExe, config: () => config, saveConfig, setExe: value => { exe = value; } };
+  const tablet=new StudioTablet({send:payload=>deps.send('studio:asset',{type:'tablet',payload})});
+  let tabletRoot;
+  const shared = { tablet, worker, toPng, getExe, config: () => config, saveConfig, setExe: value => { exe = value; } };
   const current = () => {
     const root = getRoot();
+    if (tabletRoot !== root) {
+      folders.get(tabletRoot)?.cancelPreview();
+      void tablet.stop();
+      tabletRoot = root;
+    }
     if (!folders.has(root)) folders.set(root, createStudio(deps, shared, root));
     return folders.get(root);
   };
@@ -58,7 +68,7 @@ function registerStudio(deps) {
   }
   const sweep = setTimeout(() => { try { current().service.sweep(); } catch { /* lần mở sau */ } }, 30_000);
   sweep.unref?.();
-  const disposeRoot = root => { folders.get(root)?.dispose(); folders.delete(root); };
+  const disposeRoot = root => { if(tabletRoot===root)void tablet.stop(); folders.get(root)?.dispose(); folders.delete(root); };
   return {
     busyProfiles: () => [...folders.values()].flatMap(folder => folder.busyProfiles()),
     running: root => folders.get(root)?.running() || false,
@@ -84,7 +94,19 @@ function createStudio(deps, shared, root) {
   // Kho tệp tạm, style và cấu hình phần mềm là tài nguyên chung.
   svc._busyTmp = shared.busyTmp ??= svc._busyTmp;
   svc.customStyles = shared.styles ??= svc.customStyles;
-  const agent = deps.profiles ? new StudioAgent({ svc, dir: path.join(dir, 'agent'), profiles: deps.profiles, bridge: deps.bridge, received: deps.received, lang: deps.lang, delivery: deps.delivery, onFinished: deps.onFinished, onCliEnd: deps.onCliEnd, version: deps.version, env: deps.env, spawnImpl: deps.spawnImpl }) : null;
+  const contextKey = 'context-'+svc.lib();
+  const control = new StudioCliControl({
+    isOut:deps.isOut,windowOf:deps.windowOf,
+    changed:()=>send('studio:asset',{type:'cli-budget',payload:null}),
+    load:id=>shared.config()[contextKey]?.[id],
+    save:(id,prefs)=>saveConfig({[contextKey]:{...shared.config()[contextKey],[id]:prefs}})
+  });
+  const cliSpec = v => {
+    if (!v) return null;
+    if (v.kind !== 'cli' || !v.profileId) throw new Error('Chưa chọn AI.');
+    return {kind:'cli',profileId:String(v.profileId).slice(0,128),model:String(v.model||'').slice(0,256),effort:String(v.effort||'').slice(0,48)};
+  };
+  const agent = deps.profiles ? new StudioAgent({ svc, dir: path.join(dir, 'agent'), profiles: deps.profiles, control, lang: deps.lang, onFinished: deps.onFinished, onCliEnd: deps.onCliEnd, version: deps.version, env: deps.env, spawnImpl: deps.spawnImpl }) : null;
   let godot = null;
   const getGodot = () => { if (godot === null || (godot && !fs.existsSync(godot))) godot = findGodot(deps.env || process.env); return godot; };
   const batchFile = path.join(dir, 'bo-' + svc.lib() + '.json');
@@ -97,6 +119,8 @@ function createStudio(deps, shared, root) {
   const batch = agent ? new StudioBatch({ svc, agent, file: batchFile, emit: (type, payload) => send('studio:asset', { type, payload }), check: id => svc.engineCheck(id, getGodot()), onFinished: deps.onFinished }) : null;
   const image3d = new Image3D({ svc, dir: path.join(dir, 'image3d'), getHome: () => (typeof shared.config().image3d === 'string' ? shared.config().image3d : ''), emit: s => send('studio:asset', { type: 'image3d', payload: s }) });
   const handlers = new Map();
+  const concepts = new Concepts(svc, agent);
+  let approvedPlan = null;
   const on = (name, fn) => handlers.set(name, fn);
   on('catalog', () => { getExe(); return svc.catalog(); });
   on('list', () => svc.list());
@@ -123,12 +147,70 @@ function createStudio(deps, shared, root) {
   on('create', opts => svc.create(opts && typeof opts === 'object' ? opts : {}));
   on('open', id => svc.snapshot(id));
   on('close', id => { svc.close(id); return { ok: true }; });
+  on('concept-preview', (key, request, revision) => {
+    if (request) {
+      const o = request.options, brain = cliSpec(o?.brain);
+      control.assertAvailable(brain);
+      if (!agent || deps.profiles.describe?.(deps.profiles.get(brain.profileId))?.loggedIn === false)
+        throw new Error('Chưa chọn AI.');
+      if (request.target === 'restyle' && (!Array.isArray(o.ids) || !o.ids.length || o.ids.length > 24))
+        throw new Error('Chưa chọn asset nào.');
+      if (request.target === 'chat' && !(request.id || o.create)) throw new Error('Chưa chọn asset nào.');
+      request = { ...request, options: { ...o, brain } };
+    }
+    return concepts.preview(key, request, revision);
+  });
+  on('concept-drop', key => concepts.drop(key));
   on('chat', (id, opts) => {
-    const o = opts && typeof opts === 'object' ? opts : {}, b = v => (v && typeof v === 'object' ? { kind: v.kind === 'gemini' ? 'gemini' : 'cli', profileId: String(v.profileId || ''), model: String(v.model || ''), effort: String(v.effort || '') } : null);
-    if (!b(o.brain)) throw new Error('Chưa chọn AI.');
-    return agent.start(id, { text: o.text, brain: b(o.brain), judge: b(o.judge), scope: o.scope, faces: o.faces && typeof o.faces.part === 'string' && Array.isArray(o.faces.faces) ? { part: o.faces.part, faces: o.faces.faces.filter(Number.isInteger).slice(0, 5000) } : null, images: Array.isArray(o.images) ? o.images : [], variants: o.variants, auto: o.auto === true, mode: o.mode === 'build' ? 'build' : 'edit', review: o.review === true });
+    const o = opts?.pick ? concepts.take(opts.pick, 'chat', id) : (opts || {});
+    const brain = cliSpec(o.brain);
+    control.assertAvailable(brain);
+    // Direct editing is only for existing artwork. A renderer-supplied flag or blob
+    // cannot substitute for the user's choice of a generated preview.
+    if (!opts?.pick) {
+      const s = id && svc.session(id), doc = s && (s.draft?.doc || s.doc);
+      if (!doc || o.mode === 'build' || o.create || (doc.kind === 'model' ? !doc.parts.length : !doc.frames.some(f => Object.keys(f.cels).length)))
+        throw new Error('Hãy chọn và chốt một mẫu trước khi tạo asset.');
+    }
+    const creating = !id;
+    if (creating) {
+      if (o.create?.kind === 'model' && !worker.available()) throw new Error('Chưa tìm thấy Blender nên chưa dựng được model.');
+      id = svc.create(o.create).id;
+    }
+    try {
+      if (creating && o.initialOps?.length) svc.apply(id, o.initialOps, { label: 'World' });
+      return agent.start(id, { text: o.text, brain, judge: cliSpec(o.judge), scope: o.scope,
+        concept: opts?.pick ? o.concept : null,
+        faces: o.faces && typeof o.faces.part === 'string' && Array.isArray(o.faces.faces) ? { part: o.faces.part, faces: o.faces.faces.filter(Number.isInteger).slice(0, 5000) } : null,
+        images: Array.isArray(o.images) ? o.images : [], variants: o.variants, auto: o.auto === true, mode: o.mode === 'build' ? 'build' : 'edit', review: o.review === true });
+    } catch (error) {
+      if (creating) svc.remove(id);
+      throw error;
+    }
   });
   on('stop', id => { agent.stop(id); return svc.snapshot(id); });
+  on('tablet-list',()=>shared.tablet.list());
+  on('tablet-connect',(id,serial,english)=>{
+    if(svc.session(id).doc.kind!=='image')throw new Error('ADB_DEVICE');
+    return shared.tablet.connect(id,serial,english===true);
+  });
+  on('tablet-status',()=>shared.tablet.status());
+  on('tablet-stop',session=>shared.tablet.stop(session));
+  on('tablet-frame',(session,frame)=>shared.tablet.frame(session,frame));
+  on('tablet-ack',(session,seq,ok)=>shared.tablet.ack(session,seq,ok));
+  on('cli-control',(id,cmd)=>control.manage(agent,id,cmd));
+  on('drawing-advice', (id, frame, question, brain, english) => {
+    if (!agent || !brain) throw new Error('Chưa chọn AI.');
+    const doc=svc.docOf(id,'doc');
+    if (doc.kind!=='image' || !doc.frames.some(f=>f.id===frame)) throw new Error('Khung hình không hợp lệ.');
+    const image=require('./imagedoc.cjs').flatten(doc,frame,svc.io);
+    const prompt='Act as a drawing teacher for a beginner. Look at this sketch and give at most three short, specific, friendly tips about where to draw next, proportions, light or colour. Do not edit the image. Reply in '+
+      (english===true?'English':'Vietnamese')+'. '+String(question||'').slice(0,1000)+
+      '\nReturn JSON only, with "advice" as a string and "stroke" as an optional single suggested line of 2 to 48 [x,y] points (relative coordinates from 0 to 1, origin top left). Use an empty array if a stroke does not help.';
+    const prior=require('./prompts.cjs').chatHistory(control.history(id,svc.session(id).chat),1800);
+    return agent.ask(cliSpec(brain),
+      (prior ? 'Earlier work for reference only:\n'+prior+'\n\n' : '') + prompt,[require('./images.cjs').encodePng(image)]);
+  });
   on('preview-ops', (id, ops) => svc.previewOps(id, ops));
   on('apply', (id, ops, opts) => svc.apply(id, ops, opts || {}));
   on('undo', (id, n) => svc.undo(id, n));
@@ -139,7 +221,7 @@ function createStudio(deps, shared, root) {
   on('blender-copy', (id, action) => svc.blenderCopy(id, action));
   on('freeze', (id, part) => svc.freeze(id, part));
   on('prepare-paint', (id, part, opt) => svc.preparePaint(id, String(part), opt && typeof opt === 'object' ? { size: opt.size, ao: opt.ao } : {}));
-  on('describe-style', (blobs, brain, kind) => { if (!agent) throw new Error('Chưa chọn AI.'); return agent.describeStyle((Array.isArray(blobs) ? blobs : []).filter(b => svc.store.hasBlob(b)).slice(0, 4), brain && typeof brain === 'object' ? { kind: brain.kind === 'gemini' ? 'gemini' : 'cli', profileId: String(brain.profileId || ''), model: String(brain.model || ''), effort: String(brain.effort || '') } : null, kind === 'image' ? 'image' : 'model'); });
+  on('describe-style', (blobs, brain, kind) => { if (!agent) throw new Error('Chưa chọn AI.'); return agent.describeStyle((Array.isArray(blobs) ? blobs : []).filter(b => svc.store.hasBlob(b)).slice(0, 4), cliSpec(brain), kind === 'image' ? 'image' : 'model'); });
   on('duplicate', (id, name) => svc.duplicate(id, name));
   on('remove', id => svc.remove(id));
   on('restore', token => svc.restore(token || {}));
@@ -150,16 +232,34 @@ function createStudio(deps, shared, root) {
   on('keep', (id, only) => svc.keepDraft(id, Array.isArray(only) ? only.map(String) : null));
   on('discard', id => svc.discardDraft(id));
   on('pick', (id, i) => svc.pickVariant(id, Number(i)));
-  on('clear-chat', id => { const s = svc.clearChat(id); agent?.forget(id); return s; });
+  on('clear-chat', id => { const s = svc.clearChat(id); if(agent)control.manage(agent,id,{action:'reset'}); return s; });
   on('save-style', s => svc.saveStyle(s));
   on('remove-style', id => svc.removeStyle(String(id)));
   on('palette', (blobs, n) => svc.paletteOf((Array.isArray(blobs) ? blobs : []).filter(b => svc.store.hasBlob(b)), Math.max(2, Math.min(64, Number(n) || 12))));
 
   const B = fn => (...a) => { if (!batch) throw new Error('Chưa chọn AI.'); return fn(...a); }, obj = o => (o && typeof o === 'object' ? o : {});
   on('batch', () => batch?.get() || null);
-  on('batch-plan', B(o => batch.plan(obj(o))));
-  on('batch-start', B(o => batch.start(obj(o))));
-  on('batch-restyle', B(o => batch.restyle(obj(o))));
+  const checked = input => {
+    const o=obj(input),brain=cliSpec(o.brain),judge=cliSpec(o.judge);
+    control.assertAvailable(brain);
+    if(judge)control.assertAvailable(judge);
+    return {...o,brain,judge};
+  };
+  on('batch-plan', B(async o => {
+    const options = checked(concepts.take(o?.pick, 'set'));
+    const plan = await batch.plan(options);
+    const ticket = require('node:crypto').randomUUID();
+    approvedPlan = { ticket, options };
+    return { ...plan, ticket };
+  }));
+  on('batch-start', B(o => {
+    if (!approvedPlan || o?.ticket !== approvedPlan.ticket) throw new Error('Hãy chọn và chốt một mẫu trước khi tạo asset.');
+    const { concept, kind, style, refs, text } = approvedPlan.options;
+    const result = batch.start({ ...checked(o), concept, kind, style, refs, brief: text });
+    approvedPlan = null;
+    return result;
+  }));
+  on('batch-restyle', B(o => batch.restyle(checked(concepts.take(o?.pick, 'restyle')))));
   on('batch-stop', B(() => batch.stop()));
   on('batch-resume', B(() => batch.resume()));
   on('batch-retry', B(i => batch.retry(Number(i))));
@@ -215,7 +315,7 @@ function createStudio(deps, shared, root) {
   });
   on('image3d', () => image3d.state());
   on('image3d-preview', o => image3d.preview(obj(o)));
-  on('image3d-run', o => image3d.run(obj(o)));
+  on('image3d-run', () => { throw new Error('Studio CLI only'); });
   on('image3d-stop', () => { image3d.stop(); return image3d.state(); });
   on('image3d-choose', async () => {
     const r = await dialog.showOpenDialog(getWindow(), { properties: ['openDirectory'], title: 'Chọn thư mục TripoSG đã cài' });
@@ -239,10 +339,11 @@ function createStudio(deps, shared, root) {
 
   return {
     service: svc, handlers,
+    cancelPreview: () => concepts.drop(),
     busyProfiles: () => agent?.busyProfiles() || [],
     running: () => !!(agent?.runs.size || agent?.asking.size || batch?.get()?.status === 'running' || image3d.job),
     refresh() { send('studio:asset', { type: 'project', payload: svc.list() }); send('studio:asset', { type: 'batch', payload: batch?.get() || null }); },
-    dispose() { image3d.stop(); batch?.close(); agent?.closeAll(); agent?.mcp.stop(); svc.closeAll(); }
+    dispose() { concepts.drop(); image3d.stop(); batch?.close(); agent?.closeAll(); agent?.mcp.stop(); svc.closeAll(); }
   };
 }
 

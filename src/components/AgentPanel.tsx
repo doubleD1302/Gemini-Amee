@@ -1,4 +1,5 @@
 import { useConfirm } from './ConfirmDialog';
+import { MusicArt } from '../music/MusicArt';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { agentHandoffText } from '../utils/sessionMenu';
 import type { ReactNode } from 'react';
@@ -613,11 +614,11 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
   const activity = useMemo(() => describeActivity({ waitingForGemini, connected, live: liveSummary, runningStep }), [waitingForGemini, connected, liveSummary, runningStep]);
   const activeCheckpointCount = useMemo(() => checkpoints.filter(c => !c.undone).length, [checkpoints]);
 
+  const isTranscript = layout === 'transcript';
   if (!workspaceOpen) {
-    return <div className="agent-pane agent-empty"><Bot size={28} /><p>Hãy mở một thư mục dự án để dùng Agent.</p></div>;
+    return <div className="agent-pane agent-empty">{isTranscript ? <MusicArt /> : <Bot size={28} />}<p>Hãy mở một thư mục dự án để dùng Agent.</p></div>;
   }
 
-  const isTranscript = layout === 'transcript';
   const isTools = layout === 'tools';
 
   const prefsBar = (
@@ -753,7 +754,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
         )}
         {!hasRun && state.pending.length === 0 && (
           <div className="agent-intro">
-            <Bot size={22} />
+            {isTranscript ? <MusicArt /> : <Bot size={22} />}
             <p>Giao một mục tiêu{isTranscript ? ' ở khung nhập bên dưới' : ''}: Gemini sẽ tự đọc code, lập kế hoạch, {state.policy.autoEdits ? <b>tự tạo/sửa file</b> : 'đề xuất sửa file'} và chạy kiểm tra qua Amee. Mọi thay đổi đều kèm diff và <b>hoàn tác được</b>; {state.policy.autoExec ? 'lệnh terminal tự chạy, lệnh nguy hiểm vẫn hỏi bạn trước.' : 'lệnh terminal luôn hỏi bạn trước.'}</p>
             {!connected && <p className="agent-warn">Extension chưa kết nối. Vẫn dùng được 100% ở chế độ thủ công: Amee tạo prompt cho từng lượt, bạn dán sang Gemini rồi dán câu trả lời về.</p>}
           </div>

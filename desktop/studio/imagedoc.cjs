@@ -137,6 +137,13 @@ const PIXEL = {
 const fixAuto = d => { if (d.auto && (!d.grid || (d.auto.x + 4) * d.grid.w > d.w || (d.auto.y + 4) * d.grid.h > d.h)) d.auto = null; };
 const autoSet = (d, io) => (d.auto && d.grid ? I.crop(flatten(d, null, io), d.auto.x * d.grid.w, d.auto.y * d.grid.h, 4 * d.grid.w, 4 * d.grid.h) : null);
 const blobId = b => (S.BLOB_RE.test(String(b)) ? String(b) : fail('Mã ảnh không hợp lệ.'));
+function designRef(ref) {
+  return {
+    blob:blobId(ref.blob),
+    traits:String(ref.traits || '').trim().slice(0,600),
+    palette:Array.isArray(ref.palette) ? ref.palette.slice(0,12).map(c=>color(c)) : [],
+  };
+}
 
 function jointOf(d, layer, input) {
   const parent = input.parent ? layerOf(d, input.parent) : null;
@@ -516,7 +523,12 @@ const OPS = {
   }
 };
 for (const [k, fn] of Object.entries(PIXEL)) OPS[k] = (d, op, io, ctx) => {
-  const l = layerOf(d, op.layer ?? d.layers[0].id), frames = op.frame === 'all' ? d.frames : [frameOf(d, op.frame ?? d.frames[0].id)];
+  const l = layerOf(d, op.layer ?? ctx.scope?.layers?.[0] ?? d.layers[0].id), frames = op.frame === 'all' ? d.frames : [frameOf(d, op.frame ?? ctx.scope?.frame ?? d.frames[0].id)];
+  if (ctx.scope?.frame && frames.some(f=>f.id!==ctx.scope.frame)) fail('Vùng sửa nằm ngoài phạm vi được giao.');
+  if (ctx.scope?.frame && (ctx.scope.region || ctx.scope.mask) && l.joint) {
+    const pose=cutPose(d,ctx.scope.frame).get(l.id);
+    if (pose && (Math.abs(pose.angle)+Math.abs(pose.x)+Math.abs(pose.y)>1e-6)) fail('Không đổi xương khi chỉ giao một vùng.');
+  }
   const r = both(region(d, op.region), ctx.scope?.region ? region(d, ctx.scope.region) : null);
   const masks = [...new Set([op.mask, ctx.scope?.mask].filter(Boolean))].map(id => io.get(blobId(id)));
   for (const m of masks) if (m.w !== d.w || m.h !== d.h) fail('Mặt nạ khác cỡ ảnh.');
@@ -535,6 +547,21 @@ function applyImageOps(doc, ops, { actor = 'user', scope = null, io } = {}) {
   ops.forEach((op, i) => {
     try {
       if (!isObj(op)) fail('lệnh phải là đối tượng có "op".');
+      if (op.op==='capture_design' || op.op==='release_design') {
+        if (actor!=='user') fail('Chỉ người dùng được khoá lớp.');
+        if (op.op==='release_design') delete next.design;
+        else {
+          const image=flatten(next,op.frame,io);
+          if (!I.opaqueBox(image,0)) fail('Ảnh đang trống.');
+          next.design=designRef({blob:io.put(image), traits:op.traits, palette:R.extractPalette(image,8)});
+        }
+        return;
+      }
+      // In guided edits even a tool that replaces a whole cel must not bypass
+      // the frame/selection mask. New blank layers are safe on full-frame edits.
+      if (actor!=='user' && scope?.frame && !Object.hasOwn(PIXEL,op.op) &&
+          !(op.op==='add_layer' && !op.copy && !scope.region && !scope.mask && !scope.layers))
+        fail('Vùng sửa nằm ngoài phạm vi được giao.');
       if (actor !== 'user' && (scope?.layers || scope?.mask || scope?.region) && ['save_pose','remove_pose','pose_clip'].includes(op.op))
         fail('Chỉ có thể sửa thư viện tư thế và tạo đoạn mới khi được giao toàn bộ ảnh.');
       if (op.op === 'lock_layer') { if (actor !== 'user') fail('Chỉ người dùng được khoá lớp.'); const l = layerOf(next, op.layer); if (op.locked) l.locked = true; else delete l.locked; return; }
@@ -611,7 +638,7 @@ function mergeImageDraft(base, current, draft) {
       else o[key] = clone(f[key]);
     }
   }
-  for (const k of ['name', 'type', 'style', 'notes', 'brief', 'pixel', 'palette', 'grid', 'auto', 'nine', 'tile', 'game', 'world', 'poses', 'kit']) if (!eq(base[k], current[k])) out[k] = clone(current[k]);
+  for (const k of ['name', 'type', 'style', 'notes', 'brief', 'pixel', 'palette', 'grid', 'auto', 'nine', 'tile', 'game', 'world', 'poses', 'kit', 'design']) if (!eq(base[k], current[k])) out[k] = clone(current[k]);
   for (const l of out.layers) if (l.joint) {
     if (!out.layers.some(p=>p.id===l.joint.parent && p.joint)) l.joint.parent = null;
     l.joint.keys = l.joint.keys.filter(k=>out.frames.some(f=>f.id===k.frame));
@@ -651,11 +678,12 @@ function sanitizeImage(raw) {
   OPS.set_tags(d, { tags: raw.tags || [] });
   if (raw.world) OPS.set_world(d,raw.world);
   if (raw.kit) d.kit = require('./gameplay.cjs').validateKit(raw.kit);
+  if (raw.design) d.design = designRef(raw.design);
   if (raw.poses) cleanPoses(d,raw.poses);
   if (raw.game) OPS.set_game(d,raw.game);
   return d;
 }
-const blobsOfImage = d => new Set([...(d.frames || []).flatMap(f => Object.values(f.cels)), ...(d.layers || []).map(l => l.mask).filter(Boolean)]);
+const blobsOfImage = d => new Set([...(d.frames || []).flatMap(f => Object.values(f.cels)), ...(d.layers || []).map(l => l.mask).filter(Boolean), ...(d.design?[d.design.blob]:[])]);
 
 /** Tài liệu lệnh 2D cho AI. */
 const IMAGE_REFERENCE = `Coordinates are pixels, origin top-left. layer/frame default to the first one; frame:"all" applies to every frame. Any pixel op accepts region:{x,y,w,h}: pixels outside are never changed.

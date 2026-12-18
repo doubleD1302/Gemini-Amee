@@ -1,4 +1,9 @@
 import { PoseLibrary } from './lab/PoseLibrary';
+import { DrawingRail, Guides, InkBar, Mode } from './creative/DrawingTools';
+import { useTablet } from './creative/Tablet';
+import { Handoff } from './creative/Handoff';
+import { CreativePanel } from './creative/CreativePanel';
+import { creativeMode, rememberMode, stabilize, suggest, type Guide, type Hint } from './creative/drawing';
 import { World } from './lab/World';
 import { VFX } from './lab/VFX';
 import { Game } from './lab/Game';
@@ -12,7 +17,6 @@ import { clampRect, clipTo, clone, compose, ctx2, cut, lasso, make, pickColor, p
 import { colorSelection, gradient, lettering, localFonts, Stamp } from './imageTools';
 import { useSpritePlayback } from './useSpritePlayback';
 import { cutKey, cutPose, jointHandle, type Joint } from './anim';
-import { Image3D } from './Image3D';
 import { EditorFrame } from './EditorFrame';
 import { Color, Slider } from './Fields';
 import { Frames } from './Frames';
@@ -36,7 +40,7 @@ const TOOLS: { id: Tool; key: string; label: string; icon: React.ReactNode }[] =
   { id: 'rect', key: 'M', label: 'Chọn vùng', icon: <SquareDashed size={15} /> }, { id: 'lasso', key: 'Q', label: 'Chọn tự do', icon: <Lasso size={15} /> }, { id: 'move', key: 'V', label: 'Dời', icon: <Move size={15} /> }];
 interface Live { layer: string; frame: string; canvas: HTMLCanvasElement; was: string }
 interface View { z: number; x: number; y: number }
-interface Drag { kind: string; start: Pt; px: Pt; painter?: StrokePainter; stamp?: Stamp; base?: HTMLCanvasElement; view?: View }
+interface Drag { kind: string; start: Pt; px: Pt; painter?: StrokePainter; stamp?: Stamp; base?: HTMLCanvasElement; view?: View; points?: Pt[] }
 
 /** Ảnh của từng cel, giải mã một lần theo mã nội dung. */
 function useCels(doc: ImageDoc, onError: (s: string) => void) {
@@ -60,13 +64,22 @@ function useCels(doc: ImageDoc, onError: (s: string) => void) {
   return useCallback((id: string) => map.current.get(id), [tick]);
 }
 
-export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify, onOpen }: EditorProps) {
+export function ImageEditor(props: EditorProps) {
+  const { snap, catalog, act, call, onBack, onError, notify, onOpen } = props;
+  const [handoff,setHandoff]=useState<{id:string;last?:string}|null>(null);
+  const guest=handoff?.id===snap.id;
+  const [creative,setCreative]=useState(()=>creativeMode(snap.id));
+  const [smooth,setSmooth]=useState(58), [paper,setPaper]=useState(true);
+  const [guide,setGuide]=useState<Guide>('none'), [hint,setHint]=useState<Hint>('off');
+  const [ghost,setGhost]=useState<Pt[]>([]);
+  const [route,setRoute]=useState<Pt[]|null>(null);
+  const [tracing,trace]=useState(false);
   const [lab,openLab]=useState('');
   const launch=(name:string)=>{transport.stop();openLab(name);};
   const [which, setWhich] = useState<Which>(snap.draft ? 'draft' : 'doc'), drafting = !!snap.draft;
   useEffect(() => { setWhich(drafting ? 'draft' : 'doc'); }, [drafting]);
   const readOnly = which === 'draft' && drafting, doc = (readOnly ? snap.draft!.doc : snap.doc) as ImageDoc, get = useCels(doc, onError);
-  const [tool, setTool] = useState<Tool>(doc.layers.at(-1)?.joint ? 'pose' : 'brush'), [color, setColor] = useState(doc.palette[0]?.slice(0, 7) || '#e8e8e8'), [size, setSize] = useState(doc.pixel ? 1 : Math.max(2, Math.round(doc.w / 40)));
+  const [tool, setTool] = useState<Tool>(doc.layers.at(-1)?.joint ? 'pose' : 'brush'), [color, setColor] = useState(creative?'#242539':doc.palette[0]?.slice(0, 7) || '#e8e8e8'), [size, setSize] = useState(doc.pixel ? 1 : Math.max(2, Math.round(doc.w / (creative?96:40))));
   const [opacity, setOpacity] = useState(1), [soft, setSoft] = useState(0), [mirror, setMirror] = useState(false), [tolerance, setTolerance] = useState(doc.pixel ? 0 : 24);
   const [endColor, setEndColor] = useState('#335fe5'), [radial, setRadial] = useState(false);
   const [caption, setCaption] = useState(''), [face, setFace] = useState('Arial'), [fonts, setFonts] = useState<string[]>([]), [fontSize, setFontSize] = useState(Math.min(48, Math.max(8, Math.round(doc.h / 5))));
@@ -77,11 +90,18 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
   }); }, [tool, fonts.length]);
   const [rawLayer, setLayer] = useState(''), [sel, setSel] = useState<Selection | null>(null), [view, setView] = useState<View>({ z: 1, x: 0, y: 0 });
   const [tiled, setTiled] = useState(false), [grid, setGrid] = useState(true);
+  const switchMode=()=>{
+    trace(false);
+    rememberMode(snap.id,!creative); setCreative(!creative); setTiled(false);
+    if(!creative) {setTool('brush'); setOpacity(1); setSoft(0); if(color==='#e8e8e8') setColor('#242539');}
+  };
   const transport = useSpritePlayback(doc), {frame, play, onion, range, step, toggle:togglePlay} = transport;
   const [showBox,setShowBox] = useState(false), [showRig,setShowRig] = useState(false);
   const [shape, setShape] = useState<{ a: Pt; b: Pt } | null>(null), [path, setPath] = useState<Pt[] | null>(null), [cur, setCur] = useState<Pt | null>(null), [space, setSpace] = useState(false);
   const layer = doc.layers.find(l => l.id === rawLayer) || doc.layers[doc.layers.length - 1], F = doc.frames[frame];
   const editable = !readOnly && !layer.hidden && !layer.groupHidden && !layer.locked;
+  useEffect(()=>{setGhost([]);},[creative,layer.id,F.id,sel,hint,mirror,play,which,doc.w,doc.h]);
+  useEffect(()=>{if(tool!=='brush')setGhost([]);},[tool]);
   const [pivot,setPivot] = useState<Joint | null>(null);
   const holding = useRef<{x:number;y:number;pointer:number;move:ReturnType<typeof jointHandle>['move']} | null>(null);
   const canDrag = !!layer.joint && editable && !play && !space && tool !== 'rect';
@@ -186,13 +206,37 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
   /** Ghi phần đã đổi của một lớp thành một bước hoàn tác. */
   const commit = useCallback(async (canvas: HTMLCanvasElement, r: Rect | null, label: string) => {
     const drop = () => { live.current = null; paint(); };
-    if (!r) { drop(); return; }
+    if (!r) { drop(); return false; }
     live.current = { layer: layer.id, frame: F.id, canvas, was: F.cels[layer.id] || '' };
     try {
       const b = await api().putImage(await png(canvas, r));
-      if (!await act([{ op: 'paste', layer: layer.id, frame: F.id, blob: b.blob, x: r.x, y: r.y, region: r, replace: true }], { label })) drop();
-    } catch (e) { drop(); onError(errText(e)); }
+      if (!await act([{ op: 'paste', layer: layer.id, frame: F.id, blob: b.blob, x: r.x, y: r.y, region: r, replace: true }], { label })) {drop();return false;}
+      return true;
+    } catch (e) { drop(); onError(errText(e));return false; }
   }, [layer.id, F, act, onError, paint]);
+  const pad = useTablet({
+    id:snap.id, enabled:creative,canvas:cv,paint,
+    target:JSON.stringify([F.id,layer.id,doc.w,doc.h,sel?.rect]),
+    ready:editable && !play && !drafting && !tracing,
+    input:async data=>{
+      if(drag.current || holding.current || document.querySelector('dialog[open]'))return false;
+      if(data.kind!=='stroke'){
+        if(data.kind==='undo'?!snap.undo:!snap.redo)return false;
+        const result=await call(id=>data.kind==='undo'?api().undo(id):api().redo(id));
+        if(result)live.current=null;
+        return !!result;
+      }
+      const id=F.cels[layer.id], l=live.current;
+      const src=l?.layer===layer.id && l.frame===F.id?l.canvas:id?get(id):undefined;
+      if(id&&!src)return false;
+      const stroke=new StrokePainter(clone(src,doc.w,doc.h),{size:data.size,color:data.color,opacity:1,soft:0,erase:data.erase,pixel:doc.pixel,mirror},sel);
+      data.points.forEach(([x,y,p],i)=>stroke.to(Math.min(doc.w-.001,x*doc.w),Math.min(doc.h-.001,y*doc.h),i===data.points.length-1,p));
+      setGhost([]);
+      const saved=commit(stroke.out,stroke.dirty(),data.erase?t('Tẩy'):t('Vẽ'));
+      paint();
+      return !!await saved;
+    }
+  });
   /** Thao tác trên lớp đang chọn, trong vùng chọn nếu có. */
   const pixelOp = useCallback(async (op: Op, label: string, all = false) => {
     const extra: Record<string, unknown> = {};
@@ -211,11 +255,17 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
   const toDoc = (e: { clientX: number; clientY: number }): Pt => { const r = host.current!.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.z, (e.clientY - r.top - view.y) / view.z]; };
   const down = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('.st-view-bar, .st-foot')) return;
+    if (!e.isPrimary || drag.current) return;
+    if (ghost.length) setGhost([]);
     (document.activeElement as HTMLElement | null)?.blur?.();
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = toDoc(e), px: Pt = [e.clientX, e.clientY], x = Math.floor(p[0]), y = Math.floor(p[1]), inside = x >= 0 && y >= 0 && x < doc.w && y < doc.h;
     if (e.button === 1 || space) { e.preventDefault(); drag.current = { kind: 'pan', start: p, px, view }; return; }
     if (e.button !== 0 || play) return;
+    if (creative && tracing) {
+      if(inside) { drag.current={kind:'route',start:p,px,points:[p]}; setRoute([p]); }
+      return;
+    }
     if (tool === 'wand') {
       if (inside) {
         const c = make(doc.w, doc.h);
@@ -256,7 +306,7 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
     }
     if (tool === 'move') { drag.current = { kind: 'move', start: p, px, base }; return; }
     const painter = new StrokePainter(base, { size, color, opacity, soft, erase: tool === 'erase', pixel: doc.pixel, mirror }, sel);
-    drag.current = { kind: 'paint', start: p, px, painter };
+    drag.current = { kind: 'paint', start: p, px, painter, points:creative ? [p] : undefined };
     painter.to(p[0], p[1]);
     live.current = { layer: layer.id, frame: F.id, canvas: painter.out, was: id || '' };
     paint();
@@ -271,10 +321,24 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
     const d = drag.current, p = toDoc(e);
     setCur(p);
     if (!d) return;
-    if (d.kind === 'pan') setView({ ...d.view!, x: d.view!.x + e.clientX - d.px[0], y: d.view!.y + e.clientY - d.px[1] });
+    if (d.kind==='route') {
+      const point:Pt=[Math.max(0,Math.min(doc.w,p[0])),Math.max(0,Math.min(doc.h,p[1]))];
+      d.points!.push(point); setRoute(d.points!.slice());
+    }
+    else if (d.kind === 'pan') setView({ ...d.view!, x: d.view!.x + e.clientX - d.px[0], y: d.view!.y + e.clientY - d.px[1] });
     else if (d.kind === 'pose' || d.kind === 'rotate') setPivot(poseDrag(d,p));
     else if (d.kind === 'stamp') previewStamp(d, p);
-    else if (d.kind === 'paint') { const all = e.nativeEvent.getCoalescedEvents?.() || []; for (const q of all.length ? all : [e.nativeEvent]) { const v = toDoc(q); d.painter!.to(v[0], v[1]); } paint(); }
+    else if (d.kind === 'paint') {
+      const all = e.nativeEvent.getCoalescedEvents?.() || [];
+      const points=all.length?all:[e.nativeEvent];
+      for (const [index,q] of points.entries()) {
+        const point=toDoc(q);
+        const v=d.points && !doc.pixel ? stabilize(d.points[d.points.length-1],point,smooth,view.z) : point;
+        d.points?.push(v);
+        d.painter!.to(v[0],v[1],index===points.length-1);
+      }
+      paint();
+    }
     else if (d.kind === 'shape') setShape({ a: d.start, b: e.shiftKey ? square(d.start, p) : p });
     else if (d.kind === 'lasso') setPath(x => [...(x || []), p]);
     else if (d.kind === 'rect') setSel(rectSel(d.start, p, doc));
@@ -284,12 +348,25 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
     const d = drag.current, p = toDoc(e);
     drag.current = null;
     if (!d) return;
+    if (d.kind==='route') {
+      trace(false);
+      const end:Pt=[Math.max(0,Math.min(doc.w,p[0])),Math.max(0,Math.min(doc.h,p[1]))];
+      setRoute(d.points!.length===1 && end[0]===d.start[0] && end[1]===d.start[1]?null:[...d.points!,end]);
+      return;
+    }
     if (d.kind === 'pose' || d.kind === 'rotate') {
       const joint = poseDrag(d,p);
       setPivot(null);
       if (joint) void act([{op:'set_joint',layer:layer.id,joint}],{label:t('Tạo tư thế')});
     }
-    else if (d.kind === 'paint') void commit(d.painter!.out, d.painter!.dirty(), tool === 'erase' ? t('Tẩy') : t('Vẽ'));
+    else if (d.kind === 'paint') {
+      if(d.points) {
+        d.painter!.to(...p);
+        d.points.push(p);
+        if (tool==='brush' && !mirror && !sel) setGhost(suggest(d.points,doc.w,doc.h,hint,doc.pixel));
+      }
+      void commit(d.painter!.out, d.painter!.dirty(), tool === 'erase' ? t('Tẩy') : t('Vẽ'));
+    }
     else if (d.kind === 'stamp') void overlay(d.stamp!.to(p), t('Đóng dấu'));
     else if (d.kind === 'shape' && tool === 'gradient') {
       const end = e.shiftKey ? square(d.start, p) : p;
@@ -318,12 +395,27 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
     return () => el.removeEventListener('wheel', f);
   }, []);
 
+  const acceptGhost=useCallback(()=>{
+    if(!ghost.length || !editable || play) return;
+    const id=F.cels[layer.id], l=live.current;
+    const base=l && l.frame===F.id && l.layer===layer.id ? l.canvas : id ? get(id) : undefined;
+    if(id && !base) return;
+    const stroke=new StrokePainter(clone(base,doc.w,doc.h),{size,color,opacity,soft,erase:false,pixel:doc.pixel,mirror:false},null);
+    ghost.forEach(([x,y],i)=>stroke.to(x,y,i===ghost.length-1));
+    setGhost([]);
+    void commit(stroke.out,stroke.dirty(),t('Gợi ý nét vẽ'));
+  },[ghost,editable,play,F,layer.id,get,doc,size,color,opacity,soft,commit]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (typing(e) || drag.current || holding.current || document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+      if(creative && readOnly && mod && (k==='z'||k==='y')) {e.preventDefault();return;}
       let used = true;
-      if (mod && k === 'z' && !e.shiftKey) {
+      if (ghost.length && (k==='tab' || k==='escape') && !e.shiftKey && !mod && !e.altKey &&
+          (e.target===document.body || e.target===host.current)) {
+        if(k==='tab') acceptGhost(); else setGhost([]);
+      } else if (mod && k === 'z' && !e.shiftKey) {
+        setGhost([]);
         if (selectionUndo) selectionUndo(); else void call(id => api().undo(id));
       } else if (mod && (k === 'y' || k === 'z')) {
         if (selectionRedo) selectionRedo(); else void call(id => api().redo(id));
@@ -332,7 +424,7 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
       else if (mod && k === 'd') setSel(null);
       else if (mod || e.altKey) used = false;
       else if (k === ' ') setSpace(true);
-      else if (k === 'escape') setSel(null);
+      else if (k === 'escape') {setSel(null);trace(false);setRoute(null);setGhost([]);}
       else if (k === 'delete' || k === 'backspace') { if (editable && !play) void pixelOp({ op: 'clear' }, t('Xoá')); }
       else if (k === '[') setSize(s => Math.max(1, s - (s > 20 ? 4 : 1)));
       else if (k === ']') setSize(s => Math.min(256, s + (s >= 20 ? 4 : 1)));
@@ -340,14 +432,14 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
       else if (k === 'enter') togglePlay();
       else if (k === ',' || k === 'arrowleft') step(-1);
       else if (k === '.' || k === 'arrowright') step(1);
-      else { const x = TOOLS.find(y => y.key.toLowerCase() === k); if (x) setTool(x.id); else used = false; }
+      else { const x = TOOLS.find(y => y.key.toLowerCase() === k); if (x && !(creative && ['gradient','text','stamp','wand'].includes(x.id))) setTool(x.id); else used = false; }
       if (used) { e.preventDefault(); e.stopPropagation(); }
     };
     const off = (e: KeyboardEvent) => { if (e.key === ' ') setSpace(false); };
     window.addEventListener('keydown', key);
     window.addEventListener('keyup', off);
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('keyup', off); };
-  }, [call, doc, editable, fit, play, step, togglePlay, pixelOp, selectionUndo, selectionRedo]);
+  }, [call, doc, editable, fit, play, step, togglePlay, pixelOp, selectionUndo, selectionRedo,creative,ghost,acceptGhost,readOnly]);
 
   const addImage = useCallback(async (f: File) => {
     try {
@@ -359,14 +451,20 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
   useEffect(() => {
     const f = (e: ClipboardEvent) => {
       const el = e.target as HTMLElement | null, x = [...(e.clipboardData?.files || [])].find(y => y.type.startsWith('image/'));
-      if (readOnly || !x || (el && /^(INPUT|TEXTAREA)$/.test(el.tagName))) return;
+      if (guest || readOnly || !x || (el && /^(INPUT|TEXTAREA)$/.test(el.tagName))) return;
       e.preventDefault();
       void addImage(x);
     };
     window.addEventListener('paste', f);
     return () => window.removeEventListener('paste', f);
-  }, [addImage, readOnly]);
+  }, [addImage, readOnly,guest]);
   const shot = useCallback(() => { const c = make(doc.w, doc.h); compose(ctx2(c), doc, frame, get); return c.toDataURL('image/png'); }, [doc, frame, get]);
+  const snapshot=async(index:number)=>{
+    if (Object.values(doc.frames[index].cels).some(id=>!get(id)) || doc.layers.some(l=>l.mask && !get(l.mask))) throw new Error(t('Thiếu dữ liệu ảnh.'));
+    const c=make(doc.w,doc.h);
+    compose(ctx2(c),doc,index,get);
+    return (await api().putImage(await png(c))).blob;
+  };
   const bind = useCallback((f: (s: string) => void) => { ask.current = f; }, []);
   const g = doc.grid, brush = tool === 'brush' || tool === 'erase', drawn = tool === 'line' || tool === 'box' || tool === 'oval';
   const cells = useMemo(() => { if (!grid || !g) return ''; const d: string[] = []; for (let x = g.w; x < doc.w; x += g.w) d.push(`M${x} 0V${doc.h}`); for (let y = g.h; y < doc.h; y += g.h) d.push(`M0 ${y}H${doc.w}`); return d.join(''); }, [grid, g, doc.w, doc.h]);
@@ -375,11 +473,16 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
   return (
     <EditorFrame snap={snap} selectionUndo={selectionUndo} selectionRedo={selectionRedo} exports={catalog.exports.image} which={which} setWhich={setWhich} call={call} rename={n => void act([{ op: 'set_meta', name: n }], { label: t('Đổi tên') })} onBack={onBack} onError={onError} notify={notify}
       partName={id => doc.layers.find(l => l.id === id)?.name || id} onIssue={() => {}} askAi={s => ask.current(s)}
-      tools={<div className="st-group st-image-tools">{TOOLS.map(x => <button key={x.id} type="button" className={`st-tool ${tool === x.id ? 'on' : ''}`} title={`${t(x.label)} (${x.key})`} aria-label={t(x.label)} aria-pressed={tool === x.id} onClick={() => setTool(x.id)}>{x.icon}</button>)}
-        <Image3D type={doc.type === 'sprite' ? 'character' : 'prop'} style="lowpoly" disabled={!catalog.blender} onOpen={onOpen} onError={onError} notify={notify}
-          source={{asset:snap.id,which,frame:F.id,name:doc.name}} />
+      creative={creative ? {
+        guest,rail:<DrawingRail tools={TOOLS} tool={tool} choose={v=>{trace(false);setTool(v);}} mirror={mirror} reflect={()=>setMirror(!mirror)} add={guest?undefined:addImage} blocked={readOnly}/>,
+        panel:<CreativePanel key={guest?'guest':'owner'} {...props} pad={pad} guest={guest} previous={handoff?.last} {...{doc,layer,transport,sel,setLayer,snapshot,color,setColor,launch,route,setRoute,tracing,trace}}
+          clear={()=>setSel(null)} mask={maskBlob} pose={()=>setTool('pose')}
+          offer={points=>{if(!drag.current){setTool('brush');setGhost(points);(document.activeElement as HTMLElement|null)?.blur?.();}}}/>,
+      }:undefined}
+      tools={creative ? <>{pad.status&&<span className="co-usb-badge">{pad.status.online?'USB ON':'USB...'}</span>}<Handoff id={snap.id} guest={guest} blocked={drafting} change={on=>{transport.stop();trace(false);setRoute(null);setGhost([]);setTool('brush');setHandoff(on?{id:snap.id,last:snap.chat.at(-1)?.id}:null);}}/>{!guest&&<Mode creative change={switchMode}/>}</> : <div className="st-group st-image-tools">{TOOLS.map(x => <button key={x.id} type="button" className={`st-tool ${tool === x.id ? 'on' : ''}`} title={`${t(x.label)} (${x.key})`} aria-label={t(x.label)} aria-pressed={tool === x.id} onClick={() => setTool(x.id)}>{x.icon}</button>)}
       </div>}
       workbench={<>
+        <Mode creative={false} change={switchMode}/>
         <World onOpen={onOpen} blender={catalog.blender} initial={doc.world}/><VFX onOpen={onOpen}/>
         <button className="st-tool" disabled={readOnly} onClick={()=>launch('rig')}><Bone size={14}/> Rig & Mesh</button>
         <button className="st-tool" disabled={readOnly} onClick={()=>launch('poses')}>Pose Studio</button>
@@ -409,17 +512,20 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
         </div>
         <ImagePanels doc={doc} catalog={catalog} act={act} pixelOp={pixelOp} readOnly={readOnly} layer={layer} frame={F} setLayer={setLayer} color={color} hasSel={!!sel} onAddImage={addImage} onError={onError} />
       </>}
-      bottom={<Frames doc={doc} get={get} transport={transport} act={act} readOnly={readOnly} layer={layer} setLayer={setLayer}
+      bottom={creative ? <InkBar {...{color,setColor,size,setSize,top,smooth,setSmooth,guide,setGuide,hint,setHint,paper,setPaper}} palette={doc.palette} pixel={doc.pixel}
+        accept={ghost.length?acceptGhost:undefined} dismiss={()=>setGhost([])}/> : <Frames doc={doc} get={get} transport={transport} act={act} readOnly={readOnly} layer={layer} setLayer={setLayer}
         selection={sel?.rect} showBox={showBox} setShowBox={setShowBox} drawBox={() => { setTool('rect'); setSel(null); }} />}>
       {lab==='poses'&&!readOnly&&<PoseLibrary doc={doc} act={act} transport={transport} get={get} close={()=>openLab('')}/>}
       {lab==='Director'&&<Director doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')} />}
       {lab==='Game'&&<Game doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')} />}
       {lab==='rig'&&<Rig doc={doc} act={act} transport={transport} get={get} layer={layer} selection={sel} setLayer={setLayer} close={()=>openLab('')}/>}
-      <div className={`st-stage st-canvas tool-${space ? 'pan' : tool}`} ref={host} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setCur(null)}
-        onPointerCancel={() => { drag.current = null; live.current = null; setPivot(null); setShape(null); setPath(null); paint(); }}
-        onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/')); if (f && !readOnly) { e.preventDefault(); void addImage(f); } }}>
+      <div className={`st-stage st-canvas tool-${space ? 'pan' : tool}${creative && paper?' co-white':''}`} ref={host} onPointerDown={down} onPointerMove={e=>{if(e.isPrimary)move(e);}} onPointerUp={e=>{if(e.isPrimary)up(e);}} onPointerLeave={() => setCur(null)}
+        onPointerCancel={e => { if(!e.isPrimary)return; if(drag.current?.kind==='route'){trace(false);setRoute(null);} drag.current = null; live.current = null; setPivot(null); setShape(null); setPath(null); paint(); }}
+        onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if(guest){e.preventDefault();return;} const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/')); if (f && !readOnly) { e.preventDefault(); void addImage(f); } }}>
         <div className="st-paper" style={{ left: view.x - (tiled ? doc.w * view.z : 0), top: view.y - (tiled ? doc.h * view.z : 0), width: doc.w * view.z * (tiled ? 3 : 1), height: doc.h * view.z * (tiled ? 3 : 1) }}><canvas ref={cv} className={view.z > 1.01 && (doc.pixel || view.z >= 4) ? 'px' : ''} /></div>
         <svg className="st-over" style={{ left: view.x, top: view.y, width: doc.w * view.z, height: doc.h * view.z }} viewBox={`0 0 ${doc.w} ${doc.h}`} preserveAspectRatio="none">
+          {creative && !play && <Guides w={doc.w} h={doc.h} z={view.z} guide={guide} ghost={ghost} size={size}/>}
+          {creative && route && !play && !drafting && <polyline points={route.map(p=>p.join(',')).join(' ')} stroke="#238bea" strokeWidth={3/view.z} fill="none" strokeDasharray={7/view.z+' '+4/view.z}/>}
           {showBox && F.hitbox && <rect x={F.hitbox.x} y={F.hitbox.y} width={F.hitbox.w} height={F.hitbox.h} fill="#f5b34220" stroke="#ffb948" strokeWidth={2/view.z} />}
           {rig.map(point=>{
             const parent=rig.find(p=>p.id===point.parent);
@@ -468,8 +574,8 @@ export function ImageEditor({ snap, catalog, act, call, onBack, onError, notify,
           {(activeClip || F.event) && <div className="st-sprite-status">{activeClip}{F.event && <span>{F.event}</span>}</div>}
           <div className="st-group right">
           {doc.layers.some(l=>l.joint) && toggle(showRig,setShowRig,t('Hiện khớp các lớp'),<Bone size={14}/>)}
-          {toggle(mirror, setMirror, t('Vẽ đối xứng trái phải'), <FlipHorizontal2 size={14} />)}
-          {toggle(tiled, setTiled, t('Xem lặp 3 × 3'), <LayoutGrid size={14} />)}
+          {!creative && toggle(mirror, setMirror, t('Vẽ đối xứng trái phải'), <FlipHorizontal2 size={14} />)}
+          {!creative && toggle(tiled, setTiled, t('Xem lặp 3 × 3'), <LayoutGrid size={14} />)}
           {g && toggle(grid, setGrid, t('Lưới ô'), <Grid3x3 size={14} />)}
           <button type="button" className="st-tool" title={`${t('Vừa khung nhìn')} (F)`} aria-label={t('Vừa khung nhìn')} onClick={fit}><Focus size={14} /></button>
         </div></div>

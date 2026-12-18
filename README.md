@@ -37,7 +37,15 @@ Open **Project** in the sidebar to group local folders and chats, choose a prima
 
 **Use several folders in one project.** In **Project → Folders**, choose **Add folder** and tick the folders you need (up to 8, including the primary folder). Chat, Agent and CLI can read, search and edit files in every ticked folder. Files in an extra folder look like `api:/src/server.ts` and are pinned with `@api:/src/server.ts`. The Git and Terminal panels have a folder selector. Agent sessions running in their own worktree can only read the extra folders.
 
-**Amee Studio** opens from the **Work / Studio** switch at the top. 3D work needs [Blender](https://www.blender.org/download/) installed, 2D works without it. Every change can be undone, files reach your project only when you export, and exports can be checked in Godot when it is installed. FBX for Unity and Unreal has been checked by reading it back in Blender, not in those engines yet. Turning a picture into a 3D model is experimental: it runs [TripoSG](https://github.com/VAST-AI-Research/TripoSG) on your own NVIDIA GPU and you have to install that separately.
+**Amee Studio** opens from the **Work / Studio** switch at the top. 3D work needs [Blender](https://www.blender.org/download/) installed, 2D works without it. Studio supports undo, exports files to your project on request and checks exports in Godot when it is installed. FBX files for Unity and Unreal have been reopened in Blender. Testing in the two engines is pending. For 3D models based on drawings, use the 3D tab in **Draw with Amee**. TripoSG conversion is currently unavailable.
+
+**Studio → Create with AI** shows three previews before building an asset. Select one, describe any changes and choose **Revise design**. Compare versions, revise again or choose **Approve and build**. Cancel to leave your library unchanged. Generating previews and requesting revisions each use a CLI turn.
+
+Choose **Music → Turn on** in the top bar to make the interface respond to Windows playback, including YouTube and other apps. Adjust the intensity or turn the effect off from the same menu. Amee processes audio locally without using the microphone or saving a recording.
+
+### Draw with Amee
+
+Open **Studio → Draw with Amee** to sketch, accept stroke suggestions, ask AI to edit a selection, and preview motion. Switch to **Advanced** to work on the same drawing with the full toolset. Choose a CLI profile, model, context mode and turn limit, then select **Hand over** for a simplified drawing screen. For Android, connect a data cable, enable USB debugging and choose **Tablet → Find USB devices** on a computer with ADB installed. Studio routes AI tasks through the chosen CLI only.
 
 ### 2D game animation
 

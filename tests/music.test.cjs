@@ -1,0 +1,46 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+
+const source = fs.readFileSync(path.join(__dirname, '../src/music/audio.ts'), 'utf8');
+const js = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const music = {};
+new Function('exports', js)(music);
+
+test('music separates bass, mids and treble at common sample rates', () => {
+  for (const rate of [44100, 48000, 96000]) {
+    for (const [hz, expected] of [[90, 'bass'], [600, 'mid'], [8000, 'high']]) {
+      const bins = new Float32Array(1024).fill(-Infinity);
+      bins[Math.round(hz * 2048 / rate)] = -24;
+      const frame = music.createSpectrum(rate, 2048)(bins, 50, 1, false);
+      for (const band of ['bass', 'mid', 'high']) {
+        if (band === expected) assert.ok(frame[band] > .5);
+        else assert.equal(frame[band], 0);
+      }
+      assert.ok(frame.phase > 0);
+    }
+  }
+});
+
+test('music settles in silence, respects reduced motion and resumes without a phase jump', () => {
+  const sample = music.createSpectrum(48000, 2048);
+  const bins = new Float32Array(1024).fill(-100);
+  assert.equal(sample(bins, 33, 1, false).phase, 0);
+  bins[4] = -18;
+  assert.equal(sample(bins, 33, 1, true).phase, 0);
+  assert.ok(sample(bins, 33, 1, false).bass > .8);
+  bins.fill(-Infinity);
+  let frame = sample(bins, 33, 1, false);
+  assert.ok(frame.bass > 0);
+  for (let i = 0; i < 20; i++) frame = sample(bins, 33, 1, false);
+  assert.ok(frame.bands.every(n => n === 0));
+  const phase = frame.phase;
+  assert.equal(sample(bins, 33, 1, false).phase, phase);
+  bins[4] = -18;
+  assert.ok(sample(bins, 33, 1, false).phase > phase);
+});

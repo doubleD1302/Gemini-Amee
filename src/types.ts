@@ -430,6 +430,7 @@ export interface RemoteApi { info(): Promise<RemoteInfo>; rotate(): Promise<Remo
 
 export interface StudioApi {
   integratedTitlebar?: boolean;
+  systemAudio?: boolean;
   cli: CliApi;
   asset?: import('./studio/types').StudioApi;
   remote: RemoteApi;

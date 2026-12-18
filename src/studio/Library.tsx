@@ -5,11 +5,13 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { ArrowUp, Library as LibraryIcon, LayoutGrid, List, Sparkles, X, Box, ChevronDown, Copy, FolderInput, Image as ImageIcon, Loader2, MoreHorizontal, Plus, Search, Trash2, TriangleAlert } from 'lucide-react';
 import { getUiLanguage, t } from '../i18n';
 import { BrainPicker, type Brain } from './Brain';
+import { useConcepts } from './Concepts';
 import { BlobImg, Menu, type Notify } from './EditorFrame';
-import { Image3D } from './Image3D';
 import { readImageFile } from './Inspector';
 import { BatchPanel, PlanEditor, type Plan } from './Batch';
 import { StyleMaker } from './StyleMaker';
+import { PencilLine } from 'lucide-react';
+import { rememberMode } from './creative/drawing';
 import { api, errText, type AssetRow, type Catalog } from './types';
 
 type Kind = 'model' | 'image';
@@ -47,21 +49,38 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
   const pick = (patch: Partial<Choice>) => { const n = { ...choice, ...patch }; setChoice(n); try { localStorage.setItem(LAST, JSON.stringify(n)); } catch { /* chỉ nhớ trong lần mở này */ } };
   const run = useCallback(async (f: () => Promise<void>) => { if (busy) return; setBusy(true); try { await f(); } catch (e) { onError(errText(e)); } finally { setBusy(false); } }, [busy,onError]);
   const size: Size = dimensions || type.size || [64,64];
+  const concepts = useConcepts();
   const image = kind === 'image';
+  const sketch = () => run(async () => {
+    const s = await api().create({kind:'image', type:'sprite', style:'cartoon', pixel:false,
+      w:768, h:768, name:t('Phác thảo')});
+    rememberMode(s.id, true);
+    onOpen(s.id);
+  });
   const create = (ai: boolean) => run(async () => {
     if (!ai && image && !validSize(size)) return;
     show(active);
-    const s = await api().create({ kind, type: type.id, style: style.id, name: ai ? nameOf(text) : label.trim() || undefined,
-      ...(!ai && image ? {w:size[0],h:size[1]} : {}) });
-    if (!ai) {
-      const ops = initialOps(size,fill,shape,image);
-      if (ops.length) await api().apply(s.id,ops,{label:t('Tạo mới')});
+    const spec = { kind, type: type.id, style: style.id };
+    if (ai) {
+      const pick = await concepts({ target: 'chat', id: null, options: {
+        create: { ...spec, name: nameOf(text) }, text: text.trim(), brain: brain.choice!, images: refs, mode: 'build',
+      } });
+      if (pick) onOpen((await api().chat(null, { pick })).id);
+      return;
     }
-    if (ai) await api().chat(s.id, { text: text.trim(), brain: brain.choice!, images: refs, mode: 'build' });
+    const s = await api().create({ ...spec, name: label.trim() || undefined, ...(image ? {w:size[0],h:size[1]} : {}) });
+    const ops = initialOps(size,fill,shape,image);
+    if (ops.length) await api().apply(s.id,ops,{label:t('Tạo mới')});
     onOpen(s.id);
   });
-  const planSet = () => run(async () => { const p = await api().batchPlan({ text: text.trim(), kind, style: style.id, brain: brain.choice }); setPlan({ ...p, brief: text.trim(), kind, style: style.id, refs }); });
-  const restyle = (id: string) => run(async () => { await api().batchRestyle({ ids: shown.map(r => r.id).slice(0, 24), style: id, brain: brain.choice }); });
+  const planSet = () => run(async () => {
+    const pick = await concepts({ target: 'set', options: { text: text.trim(), kind, style: style.id, refs, brain: brain.choice } });
+    if (pick) setPlan({ ...await api().batchPlan({ pick }), brief: text.trim(), kind, style: style.id, refs });
+  });
+  const restyle = (id: string) => run(async () => {
+    const pick = await concepts({ target: 'restyle', options: { ids: shown.map(r => r.id).slice(0, 24), style: id, brain: brain.choice } });
+    if (pick) await api().batchRestyle({ pick });
+  });
   const submit = () => (whole ? planSet() : create(true));
   const importFiles = () => run(async () => {
     const r = await api().importFiles();
@@ -133,6 +152,7 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
         <div className="rail-stack">
           {!!rows.length && <button type="button" aria-pressed={active==='library'} onClick={()=>show('library')}><LibraryIcon/>{t('Thư viện asset')}</button>}
           <button type="button" aria-pressed={active==='new'} onClick={()=>show('new')}><Plus/>{t('Tạo mới')}</button>
+          <button type="button" disabled={busy} onClick={()=>void sketch()}><PencilLine/>{t('Vẽ cùng Amee')}</button>
           <button type="button" aria-pressed={active==='ai'} onClick={()=>show('ai')}><Sparkles/>{t('Tạo bằng AI')}</button>
           <button type="button" disabled={busy} onClick={()=>void importFiles()}><FolderInput/>{t('Nhập tệp…')}</button>
         </div>
@@ -157,7 +177,6 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
           {image ? <Dimensions size={size} setSize={setDimensions} fill={fill} setFill={setFill}/> : <Geometry shape={shape} choose={chooseShape}/>}
           {setup}
           <div className="draft-actions">
-            {!image && <Image3D type={type.id} style={style.id} disabled={noBlender} onOpen={onOpen} onError={onError} notify={notify} />}
             <button className="st-btn cta" type="button" disabled={busy||noBlender||(image&&!validSize(size))} onClick={()=>void create(false)}>
               {busy?<Loader2 className="spin" size={16}/>:<Plus size={16}/>}
               {image?t('Tạo ảnh'):shape==='empty'?t('Model trống'):t('Tạo mô hình')}
@@ -179,10 +198,11 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
             <button type="button" className="st-tool" title={t('Thêm ảnh mẫu (tối đa 3)')} aria-label={t('Thêm ảnh mẫu (tối đa 3)')} disabled={refs.length >= 3} onClick={() => img.current?.click()}><ImageIcon size={14} /></button>
             <span className="grow" />
             <BrainPicker brain={brain} align="right" />
-            <button type="submit" className="st-send" title={whole ? t('Lập danh sách') : t('Tạo bằng AI')} aria-label={whole ? t('Lập danh sách') : t('Tạo bằng AI')} disabled={blocked}>{busy ? <Loader2 size={14} className="spin" /> : <ArrowUp size={15} />}</button>
+            <button type="submit" className="st-send" title={t('Xem 3 mẫu')} aria-label={t('Xem 3 mẫu')} disabled={blocked}>{busy ? <Loader2 size={14} className="spin" /> : <ArrowUp size={15} />}</button>
           </div>
           <input ref={img} type="file" accept="image/*" multiple hidden onChange={e => { const f = [...(e.target.files || [])]; e.target.value = ''; void addRefs(f); }} />
         </form>
+        <p className="st-hint">{t('AI vẽ 3 mẫu để bạn chọn và chỉnh sửa. Chốt mẫu để bắt đầu tạo asset.')}</p>
         {setup}
         {brain.problem && <p className="st-hint warn">{brain.problem}</p>}
         {plan && <PlanEditor plan={plan} catalog={catalog} brain={brain} onChange={setPlan} onClose={() => setPlan(null)} onError={onError} />}

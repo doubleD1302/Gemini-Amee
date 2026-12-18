@@ -46,6 +46,7 @@ function agentApi(sid) {
 
 contextBridge.exposeInMainWorld('studio', {
   integratedTitlebar: process.platform === 'win32',
+  systemAudio: process.platform === 'win32',
   chatHistory: {
     load: () => ipcRenderer.sendSync('history:chats'),
     save: (ids, changed) => ipcRenderer.sendSync('history:save-chats', ids, changed)
@@ -246,6 +247,16 @@ contextBridge.exposeInMainWorld('studio', {
     open: id => invoke('asset:open', id),
     close: id => invoke('asset:close', id),
     chat: (id, opts) => invoke('asset:chat', id, opts),
+    conceptPreview: (key, request, revision) => invoke('asset:concept-preview', key, request, revision),
+    conceptDrop: key => invoke('asset:concept-drop', key),
+    tabletList: () => invoke('asset:tablet-list'),
+    tabletConnect:(id,serial,english)=>invoke('asset:tablet-connect',id,serial,english),
+    tabletStatus:()=>invoke('asset:tablet-status'),
+    tabletStop:session=>invoke('asset:tablet-stop',session),
+    tabletFrame:(session,frame)=>invoke('asset:tablet-frame',session,frame),
+    tabletAck:(session,seq,ok)=>invoke('asset:tablet-ack',session,seq,ok),
+    cliControl: (id,cmd) => invoke('asset:cli-control',id,cmd),
+    drawingAdvice: (id,frame,question,brain,english) => invoke('asset:drawing-advice',id,frame,question,brain,english),
     stop: id => invoke('asset:stop', id),
     previewOps: (id, ops) => invoke('asset:preview-ops', id, ops),
     apply: (id, ops, opts) => invoke('asset:apply', id, ops, opts),

@@ -1,6 +1,7 @@
 import { Globe2 } from 'lucide-react';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BrainContext } from '../context';
+import { useConcepts } from '../Concepts';
 import { BrainPicker } from '../Brain';
 import { api, type WorldMap, type Op } from '../types';
 import { make, ctx2 } from '../canvas';
@@ -102,6 +103,7 @@ function Editor({
   blender: boolean;
 }) {
   const [w, set] = useState<WorldMap>(() => initial || { seed: 51, hour: 12, biome: 0, cells: terrain(51) });
+  const concepts = useConcepts();
   const [brush, B] = useState(1),
     [play, P] = useState(false),
     [brief, F] = useState(''),
@@ -162,18 +164,19 @@ function Editor({
           blob: await upload(art[i]),
         });
       }
-    const s = await api().create({
+    const create = {
       name,
       set: name,
       ...(model
-        ? { kind: 'model', type: 'terrain', style: 'lowpoly' }
-        : { kind: 'image', type: 'background', style: 'pixel', w: W, h: H }),
-    });
-    await api().apply(s.id, ops, { label: 'World' });
+        ? { kind: 'model' as const, type: 'terrain', style: 'lowpoly' }
+        : { kind: 'image' as const, type: 'background', style: 'pixel', w: W, h: H }),
+    };
+    let s;
     if (ai) {
       const c = make(W, H);
       art.forEach((layer) => ctx2(c).drawImage(layer, 0, 0));
-      await api().chat(s.id, {
+      const pick = await concepts({ target: 'chat', id: null, options: {
+        create, initialOps: ops,
         text:
           brief +
           '\nDesign this 2D level in pixel art. Keep the tile grid, playable platforms, parallax layers, time of day and palette. Add scenery in separate layers.',
@@ -182,7 +185,12 @@ function Editor({
         review: true,
         auto: false,
         brain: brain.choice!,
-      });
+      } });
+      if (!pick) return;
+      s = await api().chat(null, { pick });
+    } else {
+      s = await api().create(create);
+      await api().apply(s.id, ops, { label: 'World' });
     }
     close();
     onOpen(s.id);

@@ -7,7 +7,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { CliSession, isQuotaError } = require('../cli-runner.cjs');
+const { CliSession } = require('../cli-runner.cjs');
 const { planDelivery } = require('../delivery.cjs');
 const proto = require('../agent-protocol.cjs');
 const P = require('./prompts.cjs');
@@ -25,10 +25,14 @@ function mcpFor(kind, url, token) {
 }
 
 class CliBrain {
-  constructor({ dir, profiles, mcp, env, spawnImpl, profileId, model = '', effort = '', label = '', active = new Set(), onCliEnd = () => {} }) {
-    Object.assign(this, { dir, profiles, mcp, profileId, model, effort, label, active });
+  constructor({ control, dir, profiles, mcp, env, spawnImpl, profileId, model = '', effort = '', label = '', active = new Set(), onCliEnd = () => {} }) {
+    Object.assign(this, { control, dir, profiles, mcp, profileId, model, effort, label, active });
     this.extras = null;
-    this.session = new CliSession({ id: 'studio', profiles, getRoot: () => dir, attachDir: path.join(dir, '.tep'), env, spawnImpl, getExtras: profile => this._extras(profile) });
+    this.session = new CliSession({ windowOf:control?.windowOf, beforeSend: (profile,model) => {
+      if(!control)return;
+      if(profiles.describe?.(profile)?.loggedIn===false)throw new Error('Chưa chọn AI.');
+      control.charge({kind:'cli',profileId:profile.id,model});
+    }, id: 'studio', profiles, getRoot: () => dir, attachDir: path.join(dir, '.tep'), env, spawnImpl, getExtras: profile => this._extras(profile) });
     this.done = null;
     this.session.on('finished', ev => { onCliEnd(ev); if (ev.status !== 'failover' && ev.status !== 'interrupted' && this.done) this.done(ev); });
   }
@@ -48,33 +52,24 @@ class CliBrain {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, JSON.stringify(config));
   }
-  async turn({ prompt, images = [], run, tools = true, rebuild = null, onText = () => {}, tried = [] }) {
+  async turn({ prompt, images = [], run, tools = true, onText = () => {} }) {
     if (run.stopped) throw stopped();
     fs.mkdirSync(this.dir, { recursive: true });
     const token = tools ? this.mcp.grant(run) : '';
-    let again = false;
-    this.grant = tools ? { token, url: await this.mcp.start() } : null;
-    const s = this.session, fresh = this.fresh();
+    const s = this.session;
     const said = () => { const list = s.state.items; let i = list.length; while (i && list[i - 1].role !== 'user') i--; return list.slice(i).filter(x => x.role === 'assistant' && x.text).map(x => x.text); };
     const watch = () => { const t = said().pop(); if (t) onText(t); };
     s.on('update', watch);
     this.active.add(s);
     try {
+      this.grant = tools ? { token, url: await this.mcp.start() } : null;
+      if (run.stopped || run.signal?.aborted) throw stopped();
       const end = new Promise(resolve => { this.done = resolve; });
-      s.send(prompt, { profileId: this.profileId, autoFailover: fresh, model: this.model, effort: this.effort, attachments: images.map((b, i) => ({ name: `anh-${i + 1}.png`, base64: b.toString('base64') })) });
+      s.send(prompt, { profileId: this.profileId, autoFailover: false, model: this.model, effort: this.effort, attachments: images.map((b, i) => ({ name: `anh-${i + 1}.png`, base64: b.toString('base64') })) });
       const ev = await end;
-      // Hết hạn mức: CliSession đã tự sang tài khoản khác cùng loại; các lượt sau ở lại tài khoản đó.
-      if (ev.profileId) this.profileId = ev.profileId;
       if (run.stopped || ev.status === 'cancelled') throw stopped();
-      if (ev.status !== 'done') {
-        const error = s.state.error || 'CLI báo lỗi.';
-        // Hết hạn mức giữa hội thoại: tài khoản khác không có hội thoại này nên phải gửi lại đủ ngữ cảnh.
-        const next = !fresh && rebuild && isQuotaError(error) && this.profiles.list().find(p => p.kind === ev.kind && p.loggedIn && p.id !== this.profileId && !tried.includes(p.id));
-        if (!next) throw new Error(error);
-        tried = [...tried, this.profileId];
-        this.profileId = next.id;
-        again = true;
-      } else return { text: said().pop() || '' };
+      if (ev.status !== 'done') throw new Error(s.state.error || 'CLI báo lỗi.');
+      return { text: said().pop() || '' };
     } finally {
       this.done = null;
       this.active.delete(s);
@@ -82,9 +77,7 @@ class CliBrain {
       if (token) this.mcp.revoke(token);
       this.grant = null;
       this._agy(null);
-      if (again) run.switched = this.profileId;
     }
-    return this.turn({ prompt: rebuild(), images, run, tools, rebuild, onText, tried });
   }
   stop() { this.session.cancel(); }
   dispose() { this.stop(); this.session.removeAllListeners(); this.done?.({ status: 'cancelled' }); }

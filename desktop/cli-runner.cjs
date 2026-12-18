@@ -714,6 +714,7 @@ class CliSession extends EventEmitter {
     this.baseEnv = deps.env || process.env;
     this.attachDir = deps.attachDir || '';   // thư mục tạm cho tệp đính kèm (NGOÀI project), xoá sau mỗi lượt
     this.onSave = deps.onSave;
+    this.beforeSend = deps.beforeSend;
     this.getExtras = deps.getExtras || null;   // Studio: máy chủ MCP riêng cho từng lượt → (profile) => { codexFlags, env }
     // Phiên của khung CLI: nhờ CLI lập kế hoạch, theo dõi file thay đổi. Studio có prompt và thư mục nháp riêng nên không bật.
     this.progress = deps.progress || null;   // { cache: FileCache, edits: Map } dùng chung giữa các phiên
@@ -919,6 +920,7 @@ class CliSession extends EventEmitter {
     // OpenCode chỉ nhận variant kèm model (provider/model#variant).
     const effort = opts.effort && EFFORT_RE.test(String(opts.effort)) && (profile.kind !== 'opencode' || model) ? String(opts.effort) : '';
     const speed = opts.speed === true;
+    this.beforeSend?.(profile,model);
     const st = this.state;
     this._activeRequest = opts._failoverState || {
       text,

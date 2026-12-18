@@ -759,21 +759,29 @@ test('two live main agents and a chat retry keep their own roots and events', as
   chosenFolders = [project];
 });
 
-test('an asset task finishes in its own library after switching folders', async () => {
+test('an asset task finishes in its own library after switching folders', async (t) => {
   const a = (await invoke('studio:init')).projects.active;
   const asset = await invoke('asset:create', { name: 'Alpha art', kind: 'image' });
-  await http('/v1/next');
-  await invoke('asset:chat', asset.id, { text: 'Check art', brain: { kind: 'gemini' } });
-  let job;
-  for (let i = 0; !job && i < 40; i++) {
-    job = (await http('/v1/next')).job;
-    if (!job) await sleep(20);
-  }
-  assert.ok(job);
+  await assert.rejects(async()=>invoke('asset:chat',asset.id,{text:'Check art',brain:{kind:'gemini'}}),/Chưa chọn AI/);
+  const {CliBrain}=require('../desktop/studio/brains.cjs');
+  const {CliProfileStore}=require('../desktop/cli-profiles.cjs');
+  const profile={id:'codex:asset-test',kind:'codex',name:'Test',loggedIn:true};
+  t.mock.method(CliProfileStore.prototype,'get',()=>profile);
+  t.mock.method(CliProfileStore.prototype,'describe',()=>profile);
+  let answer;
+  const {initial} = require('./helpers/concept-art.cjs');
+  t.mock.method(CliBrain.prototype,'turn',({tools})=>tools===false?Promise.resolve({text:initial}):new Promise(resolve=>{answer=resolve}));
+  const key = require('node:crypto').randomUUID();
+  const options={text:'Check art',brain:{kind:'cli',profileId:profile.id},mode:'build'};
+  await assert.rejects(async () => invoke('asset:chat',asset.id,options),/chốt/);
+  await invoke('asset:concept-preview',key,{target:'chat',id:asset.id,options});
+  assert.equal((await invoke('asset:open',asset.id)).draft,null);
+  await invoke('asset:chat',asset.id,{pick:{key,index:1}});
+  for(let i=0;i<80&&!answer;i++)await sleep(20);
+  assert.ok(answer);
   await invoke('studio:choose-folder');
   assert.ok(!(await invoke('asset:list')).some(item => item.id === asset.id));
-  const fence = String.fromCharCode(96).repeat(3);
-  await http('/v1/result', 'POST', { id: job.id, status: 'final', text: fence + 'gps-tool\ntool: finish\n---\n{"note":"Studio finished"}\n' + fence });
+  answer({text:'Studio finished'});
   for (let i = 0; i < 100 && (await invoke('studio:init')).activity.roots.includes(a.root); i++) await sleep(20);
   await invoke('projects:open', a.projectId, a.root);
   assert.equal((await invoke('asset:open', asset.id)).chat.at(-1).text, 'Studio finished');

@@ -35,16 +35,19 @@ class StudioBatch {
   _clean(o) {
     const kind = o.kind === 'image' ? 'image' : 'model', brain = b => (b && typeof b === 'object' ? { kind: b.kind === 'gemini' ? 'gemini' : 'cli', profileId: str(b.profileId, 80), model: str(b.model, 120), effort: str(b.effort, 40) } : null);
     const items = (Array.isArray(o.items) ? o.items : []).slice(0, MAX_ITEMS).map(x => ({ name: str(x.name, 80), type: C.typeOf(x.type, kind).id, text: str(x.text, 2000), ...(Number(x.w) && Number(x.h) ? { w: Math.round(Math.min(4096, Math.max(8, x.w))), h: Math.round(Math.min(4096, Math.max(8, x.h))) } : {}), from: /^[0-9a-f]{16}$/.test(x.from) ? x.from : '', asset: '', state: 'wait', score: null, pass: false, left: [], error: '', engine: null })).filter(x => x.name || x.text);
-    return { set: str(o.set, 80) || 'Bộ mới', brief: str(o.brief, 4000), kind, style: C.styleOf(o.style, kind, this.svc.customStyles).id, brain: brain(o.brain), judge: brain(o.judge), parallel: Math.min(3, Math.max(1, Number(o.parallel) || 2)), refs: (Array.isArray(o.refs) ? o.refs : []).filter(b => this.svc.store.hasBlob(b)).slice(0, 2), items, status: 'running', verdict: null, why: '', root: this.svc.getRoot() || null };
+    const concept = o.concept && this.svc.store.hasBlob(o.concept.blob)
+      ? { blob: o.concept.blob, detail: str(o.concept.detail, 3600) } : null;
+    return { set: str(o.set, 80) || 'Bộ mới', brief: str(o.brief, 4000), kind, style: C.styleOf(o.style, kind, this.svc.customStyles).id, brain: brain(o.brain), judge: brain(o.judge), parallel: Math.min(3, Math.max(1, Number(o.parallel) || 2)), refs: (Array.isArray(o.refs) ? o.refs : []).filter(b => this.svc.store.hasBlob(b)).slice(0, 2), concept, items, status: 'running', verdict: null, why: '', root: this.svc.getRoot() || null };
   }
   get() { const s = this.state; return s && s.root === (this.svc.getRoot() || null) ? s : null; }
   _save() { try { if (this.state) writeAtomic(this.file, JSON.stringify(this.state)); else fs.rmSync(this.file, { force: true }); } catch { /* vẫn chạy tiếp, chỉ mất khả năng tiếp tục sau khi đóng app */ } this.emit('batch', this.get()); }
 
   /** Nhờ AI chia một câu thành danh sách asset. Không tạo gì cả: người dùng xem và sửa trước. */
-  async plan({ text, kind, style, brain }) {
+  async plan({ text, kind, style, brain, concept }) {
     text = str(text, 4000);
     if (!text) throw new Error('Hãy viết bạn muốn bộ gì.');
-    const ask = again => this.agent.ask(brain, P.planSet({ text, kind: kind === 'image' ? 'image' : 'model', style, styles: this.svc.customStyles }) + (again ? '\n\nReturn only the JSON object.' : ''));
+    if (concept) text += '\nFollow the approved set design in the attached picture. ' + concept.detail;
+    const ask = again => this.agent.ask(brain, P.planSet({ text, kind: kind === 'image' ? 'image' : 'model', style, styles: this.svc.customStyles }) + (again ? '\n\nReturn only the JSON object.' : ''), concept ? [this.svc.store.getBlob(concept.blob)] : []);
     const r = P.parseSet(await ask(false), kind) || P.parseSet(await ask(true), kind);
     if (!r) throw new Error('AI không trả về danh sách đọc được. Hãy thử lại hoặc viết cụ thể hơn.');
     return r;
@@ -61,12 +64,12 @@ class StudioBatch {
     return this.get();
   }
   /** Làm lại cả bộ theo phong cách khác, bản cũ giữ nguyên. */
-  restyle({ ids, style, set, brain, judge, parallel }) {
+  restyle({ ids, style, set, brain, judge, parallel, concept }) {
     const docs = (Array.isArray(ids) ? ids : []).slice(0, MAX_ITEMS).map(id => this.svc.store.load(this.svc.lib(), String(id)));
     if (!docs.length) throw new Error('Chưa chọn asset nào.');
     const kind = docs[0].kind, S = C.styleOf(style, kind, this.svc.customStyles);
     if (docs.some(d => d.kind !== kind)) throw new Error('Chỉ đổi phong cách được cho các asset cùng loại 3D hoặc 2D.');
-    return this.start({ set: str(set, 60) || `${docs[0].set || docs[0].name} · ${S.name}`, brief: `Đổi sang phong cách ${S.name}`, kind, style: S.id, brain, judge, parallel, items: docs.map(d => ({ name: d.name, type: d.type, from: d.id, text: 'Restyle this asset to the style described above. Keep what it is: same idea, proportions, size, separate pieces and their names. Change shapes, edges, shading, colours and textures as far as the style needs.' })) });
+    return this.start({ set: str(set, 60) || `${docs[0].set || docs[0].name} · ${S.name}`, brief: `Đổi sang phong cách ${S.name}`, kind, style: S.id, brain, judge, parallel, concept, items: docs.map(d => ({ name: d.name, type: d.type, from: d.id, text: 'Restyle this asset to the style described above. Keep what it is: same idea, proportions, size, separate pieces and their names. Change shapes, edges, shading, colours and textures as far as the style needs.' })) });
   }
   async stop(why = '') {
     const s = this.get();
@@ -141,7 +144,7 @@ class StudioBatch {
       const build = !fix && !it.from && !it.again, text = fix ? `Make this piece match the rest of its set: ${fix}` : it.again ? `${it.text}\n\nImprove the present version until it is right.` : it.text || it.name;
       delete it.again;
       this.active.set(i, it.asset);
-      this.agent.start(it.asset, { text, brain: s.brain, judge: s.judge, images: [...(anchor ? [anchor.blob] : []), ...s.refs], auto: true, mode: build ? 'build' : 'edit', review: true, context, quiet: true });
+      this.agent.start(it.asset, { text, brain: s.brain, judge: s.judge, concept: s.concept, images: [...(anchor ? [anchor.blob] : []), ...s.refs], auto: true, mode: build ? 'build' : 'edit', review: true, context, quiet: true });
       const r = await this.agent.runs.get(it.asset).done;
       if (!r || r.status === 'stopped') { it.state = 'wait'; if (fix) it.fix = fix; return; }
       if (r.status === 'error') {

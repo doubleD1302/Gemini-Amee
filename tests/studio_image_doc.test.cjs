@@ -18,6 +18,40 @@ const run = (doc, ops, opt = {}) => M.applyImageOps(doc, ops, { io, ...opt }).do
 const px = (img, x, y) => [...img.data.slice((y * img.w + x) * 4, (y * img.w + x) * 4 + 4)];
 const flat = (d, f) => M.flatten(d, f, io);
 
+test('creative mode keeps a reference through edits, packaging and draft merges', () => {
+  const blank = M.createImage({w:12,h:12});
+  assert.throws(()=>run(blank,[{op:'capture_design'}]),/trống/);
+  const d=run(blank,[{op:'flood',x:1,y:1,color:'#123456'},{op:'capture_design',traits:'Blue hat'}]);
+  const edited=run(d,[{op:'clear'},{op:'set_meta',notes:'Please review the hat'}]);
+  assert.deepEqual(edited.design.palette,['#123456']);
+  assert.deepEqual(px(io.get(edited.design.blob),1,1),[18,52,86,255]);
+  assert.throws(()=>run(d,[{op:'release_design'}],{actor:'agent'}),/người dùng/);
+  const other=new StudioStore(path.join(dir,'reviewer'));
+  const copy=other.unpack(store.pack(edited));
+  assert.notEqual(copy.id,d.id);
+  assert.deepEqual(copy.design,d.design);
+  assert.ok(other.hasBlob(copy.design.blob));
+  assert.equal(copy.notes,edited.notes);
+  const current=run(d,[{op:'release_design'}]);
+  assert.equal(M.mergeImageDraft(d,current,edited).doc.design,undefined);
+});
+
+test('creative edits enforce the selected frame, layer and freehand mask', () => {
+  const d=run(M.createImage({w:12,h:12}),[{op:'flood',x:1,y:1,color:'#865432'},{op:'add_frame',copy:'f1',id:'f2'},{op:'add_layer',id:'front'}]);
+  const mask=I.create(12,12);
+  for(let i=0;i<12;i++) mask.data[4*(i*12+i)+3]=255;
+  const scope={region:{x:2,y:2,w:6,h:6},layers:['lop-1'],mask:io.put(mask),frame:'f2'};
+  const edit=op=>run(d,[op],{scope,actor:'agent'});
+  const out=edit({op:'clear'});
+  assert.deepEqual(out.frames[0],d.frames[0]);
+  assert.equal(px(flat(out,'f2'),4,4)[3],0);
+  assert.equal(px(flat(out,'f2'),5,4)[3],255);
+  assert.equal(px(flat(out,'f2'),9,9)[3],255);
+  for(const op of [{op:'clear',frame:'all'},{op:'clear',frame:'f1'},{op:'clear',layer:'front'},
+    {op:'set_cel',frame:'f2',layer:'lop-1',blob:null},{op:'add_layer',copy:'lop-1'},{op:'remove_layer',layer:'lop-1'}])
+    assert.throws(()=>edit(op),/phạm vi/);
+});
+
 test('vẽ hình: pixel không răng cưa mềm, ảnh thường có; path, chuyển màu, xoá', () => {
   const p = run(M.createImage({ w: 16, h: 16 }), [{ op: 'draw', shapes: [{ shape: 'ellipse', x: 8, y: 8, rx: 6, fill: '#ff0000' }] }]);
   const a = flat(p);

@@ -34,7 +34,7 @@ let prompt='';process.stdin.on('data',d=>prompt+=d);process.stdin.on('end',async
   try{${script}}catch(e){say('LỖI CLI GIẢ: '+e.stack)}
   out({type:'turn.completed',usage:{input_tokens:1,output_tokens:1}});
 });`;
-function make(t, { script = '', bridge = null, check = null, received = null, jobWait } = {}) {
+function make(t, { control,script = '', bridge = null, check = null, received = null, jobWait } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gps-studio-ag-')), file = path.join(dir, 'cli.js');
   fs.writeFileSync(file, CLI(script));
   for (const n of ['main', 'phu']) { fs.mkdirSync(path.join(dir, `.codex-${n}`)); fs.writeFileSync(path.join(dir, `.codex-${n}`, 'auth.json'), '{}'); }
@@ -43,11 +43,68 @@ function make(t, { script = '', bridge = null, check = null, received = null, jo
   const profiles = new CliProfileStore(path.join(dir, 'ud', 'cli.json'), { home: dir });
   const spawnImpl = (_e, args, o) => { const child = spawn(process.execPath, [file, ...args], { ...o, env: { ...process.env, AMEE_STUDIO_TOKEN: o.env.AMEE_STUDIO_TOKEN || '' } }); const c = { args, stdin: '', cwd: o.cwd, env: o.env }; const end = child.stdin.end.bind(child.stdin); child.stdin.end = x => { c.stdin = String(x || ''); return end(x); }; calls.push(c); return child; };
   const ended = [];
-  const agent = new StudioAgent({ svc, dir: path.join(dir, 'agent'), profiles, bridge, received, env: { PATH: '', GPS_CODEX_EXE: process.execPath }, spawnImpl, onFinished: r => ended.push(r), jobWait });
+  const agent = new StudioAgent({ svc, control, dir: path.join(dir, 'agent'), profiles, bridge, received, env: { PATH: '', GPS_CODEX_EXE: process.execPath }, spawnImpl, onFinished: r => ended.push(r), jobWait });
   t.after(async () => { await agent.dispose(); svc.closeAll(); for (let i = 0; i < 20; i++) { try { fs.rmSync(dir, { recursive: true, force: true }); return; } catch { await new Promise(r => setTimeout(r, 100)); } } });
   const go = async (id, o) => { agent.start(id, { brain: { kind: 'cli', profileId: 'codex:main' }, ...o }); const run = agent.runs.get(id); return run.done; };
   return { dir, svc, agent, calls, events, ended, go };
 }
+
+test('Studio retains drawing context preferences after reopening and never restores forgotten instructions',()=>{
+  const {StudioCliControl}=require('../desktop/studio/cli-control.cjs');
+  const saved=new Map(),opts={load:id=>saved.get(id),save:(id,v)=>saved.set(id,v)};
+  const chat=[{id:'old',at:10,role:'user',text:'old text'}];
+  const agent={svc:{session:()=>({chat})},brains:new Map(),running:()=>false,forget:()=>{}};
+  const first=new StudioCliControl(opts);
+  first.manage(agent,'a',{action:'reset'});
+  first.manage(agent,'b',{action:'mode',mode:'drawing'});
+  const next=new StudioCliControl(opts);
+  chat.push({id:'new',at:15,role:'user',text:'new text'});
+  assert.deepEqual(next.history('a',chat),chat.slice(-1));
+  assert.deepEqual(next.history('a',chat.slice(-1)),chat.slice(-1));
+  assert.deepEqual(next.history('b',chat),[]);
+  assert.deepEqual(next.history('c',chat),chat);
+});
+
+test('Studio CLI enforces session budget, context and fixed profile at the process boundary', async t=>{
+  const {StudioCliControl}=require('../desktop/studio/cli-control.cjs');
+  let exhausted=false;
+  const control=new StudioCliControl({isOut:()=>exhausted});
+  const {svc,agent,calls,go}=make(t,{control,script:"say(resumed?'resumed':'fresh')"});
+  const id=svc.create({kind:'image'}).id;
+  const spec={kind:'cli',profileId:'codex:main',model:'test-model',effort:'high'};
+  const manage=cmd=>control.manage(agent,id,cmd);
+  assert.throws(()=>agent.start(id,{brain:{kind:'gemini'},text:'web'}),/Chưa chọn AI/);
+  assert.equal(agent.tools.list({id,variants:1}).some(t=>['image_edit','image_generate'].includes(t.name)),false);
+  manage({action:'limit',limit:3});
+  await go(id,{brain:spec,text:'remember-sea-green'});
+  await go(id,{brain:spec,text:'second'});
+  assert.ok(calls[1].args.includes('resume'));
+  assert.ok(calls[0].args.includes('test-model'));
+  agent.brains.get(id).brain.session.state.context={used:85,window:100};
+  await go(id,{brain:spec,text:'third'});
+  assert.equal(calls[2].args.includes('resume'),false);
+  assert.match(calls[2].stdin,/remember-sea-green/);
+  assert.equal(manage().renewed,true);
+  assert.equal(manage().used,3);
+  await assert.rejects(agent.ask(spec,'tip'),/hết lượt/);
+  assert.equal(calls.length,3);
+  manage({action:'restart'});
+  manage({action:'reset'});
+  await go(id,{brain:spec,text:'new-art'});
+  assert.doesNotMatch(calls[3].stdin,/remember-sea-green/);
+  manage({action:'mode',mode:'drawing'});
+  await go(id,{brain:spec,text:'solo'});
+  await go(id,{brain:spec,text:'solo-again'});
+  assert.doesNotMatch(calls[5].stdin,/new-art/);
+  assert.equal(calls[5].args.includes('resume'),false);
+  manage({action:'limit',limit:0});
+  exhausted=true;
+  await assert.rejects(agent.ask(spec,'tip'),/hết hạn mức/);
+  assert.equal(calls.length,6);
+  exhausted=false;
+  assert.equal(await agent.ask(spec,'tip'),'fresh');
+  assert.equal(manage().used,4);
+});
 const box = (id, x = {}) => ({ op: 'add_part', id, name: id, src: { kind: 'box', size: [1, 1, 1] }, ...x });
 const last = svc => id => svc.session(id).chat.filter(m => m.role === 'agent').pop();
 
@@ -201,18 +258,17 @@ test('nhiều phương án: mỗi phương án dựng từ bản gốc, chọn m
   assert.equal(svc.session(id).doc.parts.length, 1);
 });
 
-test('hết hạn mức giữa hội thoại: sang tài khoản khác cùng loại và gửi lại đủ hướng dẫn', async t => {
+test('Studio stops at the chosen profile when its provider reports a quota error', async t => {
   const { svc, calls, go } = make(t, { script: `
     if(resumed){out({type:'turn.failed',error:{message:'You have hit your usage limit.'}});process.exit(1);}
     await tool('apply_ops',{ops:[{op:'add_part',id:'p'+(prompt.includes('lượt hai')?2:1),src:{kind:'box'}}]});await tool('finish',{note:'Xong.'});` });
   const { id } = svc.create({});
   await go(id, { text: 'lượt một', auto: true });
   const r = await go(id, { text: 'lượt hai', auto: true });
-  assert.equal(r.status, 'done', r.error);
-  assert.deepEqual(svc.session(id).doc.parts.map(p => p.id), ['p1', 'p2']);
-  assert.equal(calls.length, 3);
-  assert.match(calls[2].stdin, /# Reference/);
-  assert.ok(svc.session(id).chat.some(m => m.role === 'info' && /hết hạn mức/.test(m.text)));
+  assert.equal(r.status, 'error');
+  assert.match(r.error,/usage limit|hạn mức/i);
+  assert.deepEqual(svc.session(id).doc.parts.map(p => p.id), ['p1']);
+  assert.equal(calls.length, 2);
 });
 
 const TICK = '`'.repeat(3), gem = (tool, body) => `${TICK}gps-tool\ntool: ${tool}\n---\n${JSON.stringify(body)}\n${TICK}`;
@@ -229,6 +285,26 @@ function gemini(script) {
   return { bridge, jobs };
 }
 const G = { brain: { kind: 'gemini' } };
+
+test('creative prompts attach the approved design and edit only the displayed frame', async t => {
+  const {bridge,jobs}=gemini((_job,i)=>i===0 ?
+    gem('apply_ops',{ops:[{op:'clear'}]}) : gem('finish',{note:'Edited.'}));
+  const {svc,go,agent}=make(t,{bridge});
+  const {id}=svc.create({kind:'image',type:'sprite',style:'cartoon',w:24,h:24});
+  const doc=svc.apply(id,[{op:'flood',color:'#405566',x:1,y:1},{op:'capture_design',traits:'Blue jacket'},
+    {op:'add_frame',id:'pose2',copy:'f1'}]).doc;
+  const r=await go(id,{text:'Clear here',mode:'edit',scope:{frame:'pose2',layers:['lop-1'],region:{x:1,y:1,w:4,h:5}},...G});
+  assert.equal(r.status,'done');
+  assert.match(jobs[0].prompt,/Blue jacket/);
+  assert.match(jobs[0].prompt,/ONLY pixels in frame pose2/);
+  assert.ok(jobs[0].attachments.length>=2);
+  const draft=svc.docOf(id,'draft');
+  assert.deepEqual(draft.frames[0],doc.frames[0]);
+  assert.notDeepEqual(draft.frames[1],doc.frames[1]);
+  assert.deepEqual(draft.design,doc.design);
+  assert.deepEqual(svc.docOf(id,'doc'),doc);
+  assert.throws(()=>agent._scope(doc,{frame:'missing'}),/phạm vi/);
+});
 
 test('Gemini Web: gọi công cụ bằng khối văn bản, JSON hỏng thì được báo lại, ảnh xem trước đi kèm tin sau', async t => {
   const { bridge, jobs } = gemini((job, i) => [

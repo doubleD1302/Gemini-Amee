@@ -1,5 +1,22 @@
 /** Bản tiếng Anh của Amee Studio. tests/studio_english.test.cjs kiểm tra mọi chữ trên giao diện Studio đều có ở đây hoặc ở i18n.en.ts. */
 export const en: Record<string, string> = {
+  'Chọn mẫu thiết kế': 'Choose a design',
+  'Mẫu {n}': 'Concept {n}',
+  'Yêu cầu chỉnh mẫu': 'Describe a revision',
+  'Muốn thay đổi gì ở mẫu này?': 'What would you change in this design?',
+  'Chỉnh mẫu': 'Revise design',
+  'Đang chỉnh mẫu…': 'Revising design…',
+  'AI đang vẽ 3 mẫu…': 'Drawing 3 concepts…',
+  'Thử lại': 'Try again',
+  'Chỉnh mẫu hoặc xóa yêu cầu trước khi chốt.': 'Apply or clear your revision before approval.',
+  'Chưa có thay đổi nào trong thư viện.': 'Your library is unchanged.',
+  'Chốt mẫu và lập danh sách': 'Approve and plan set',
+  'Chốt mẫu và tạo asset': 'Approve and build',
+  'Xem 3 mẫu': 'Preview 3 designs',
+  'AI vẽ 3 mẫu để bạn chọn và chỉnh sửa. Chốt mẫu để bắt đầu tạo asset.': 'Choose and revise one of 3 designs. Approve it to start building.',
+  'Vẽ cùng Amee': 'Draw with Amee', 'Phác thảo': 'Sketch', 'Chuyên sâu': 'Advanced',
+  'Sáng tạo': 'Creative', 'Gợi ý nét vẽ': 'Stroke suggestion',
+  'Xem trước chuyển động': 'Motion preview',
   'Thư viện asset': 'Asset library', 'Sắp xếp': 'Sort', 'Mới nhất': 'Newest', 'Tên A–Z': 'Name A–Z',
   'Dạng lưới': 'Grid view', 'Dạng danh sách': 'List view', 'Xoá bộ lọc': 'Clear filters',
   'Tạo mới': 'Create', 'Tạo ảnh': 'Create image', 'Tạo mô hình': 'Create model',
@@ -99,6 +116,8 @@ export const en: Record<string, string> = {
   /* khung chat */
   'Gemini Web chưa kết nối. Mở Gemini trong Chrome có extension Amee, hoặc chọn một CLI.': 'Gemini Web is not connected. Open Gemini in Chrome with the Amee extension, or pick a CLI.',
   '{name} chưa đăng nhập. Đăng nhập ở khung CLI.': '{name} is not signed in. Sign in from the CLI panel.',
+  'Đăng nhập ở khung CLI rồi chọn tài khoản cho Studio.': 'Sign in from the CLI panel and choose an account for Studio.',
+  'Cập nhật model và hạn mức': 'Refresh models and quota',
   'Chọn AI': 'Choose AI', 'AI nhận việc': 'AI to use', 'Mặc định của CLI': 'CLI default', 'Đang đọc…': 'Reading…', 'Mức suy nghĩ': 'Thinking level',
   'Mô tả thứ bạn muốn làm. AI dựng, tự xem lại và sửa đến khi đạt.': 'Describe what you want. The AI builds it, looks at it and fixes it until it passes.',
   'Nói điều muốn sửa. Chọn bộ phận trước để AI chỉ sửa đúng chỗ đó.': 'Say what to change. Select a part first to limit the AI to it.',
@@ -208,6 +227,9 @@ export const en: Record<string, string> = {
 
 /** Thông báo từ tiến trình chính và Blender. Chỉ thay ngôn ngữ khi hiển thị. */
 export const diagnostics: Record<string, string> = {
+  'Hãy chọn và chốt một mẫu trước khi tạo asset.': 'Select and approve a design before building an asset.',
+  'AI chưa vẽ được đủ mẫu khác nhau. Hãy thử lại.': 'The AI did not return enough distinct designs. Please try again.',
+  'Asset đã thay đổi. Hãy tạo lại mẫu.': 'The asset changed. Please generate new designs.',
   'Chỉ có thể sửa thư viện tư thế và tạo đoạn mới khi được giao toàn bộ ảnh.': 'Editing the pose library or adding clips requires access to the entire image.',
   'Dự án đã thay đổi. Hãy quét lại.': 'The project has changed. Scan again.',
   'Asset đã thay đổi hoặc có bản nháp. Hãy mở lại Game Kit.': 'Asset changed or has a draft. Reopen Game Kit.',
@@ -258,6 +280,10 @@ export const diagnostics: Record<string, string> = {
   "Hàng đợi đã đầy.": "The queue is full.",
   "Yêu cầu quá dài cho AI này. Hãy viết ngắn hơn hoặc chọn AI khác.": "This request is too long. Shorten it or choose another AI.",
   "Thêm ít nhất một ảnh mẫu.": "Add at least one reference image.",
+  "Đã hết lượt AI của buổi vẽ. Hãy mở phần Lượt AI để điều chỉnh.": "Session limit reached. Open AI turns to change it.",
+  "Tài khoản đã hết hạn mức. Chọn tài khoản khác hoặc đợi cấp lại.": "This profile is out of quota. Choose another profile or wait for a reset.",
+  "Đợi AI hoàn tất rồi thử lại.": "Wait for the AI to finish, then try again.",
+  "Nhập số lượt từ 0 đến 9999.": "Enter a limit from 0 to 9999.",
   "Chưa chọn AI.": "Choose an AI first.",
   "Không đọc được kết quả chấm.": "Could not read the review.",
   "Khung cuối không khớp khung đầu nên vòng lặp bị giật.": "The last and first frames differ, causing a jump at the loop boundary.",

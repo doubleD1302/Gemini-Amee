@@ -60,19 +60,19 @@ export class StrokePainter {
   private box: Rect | null = null;
   private last: [number, number] | null = null;
   constructor(private base: HTMLCanvasElement, private s: Stroke, private sel: Selection | null) { this.over = make(base.width, base.height); this.out = clone(base, base.width, base.height); }
-  to(x: number, y: number) {
+  to(x: number, y: number, render = true, pressure = 1) {
     const g = ctx2(this.over), { size, pixel, color, mirror, soft } = this.s, w = this.base.width, from = this.last || [x, y];
     const seg = (a: number[], b: number[]) => {
       g.fillStyle = g.strokeStyle = color;
       if (pixel) { const o = Math.floor(size / 2); for (const [px, py] of line(Math.floor(a[0]), Math.floor(a[1]), Math.floor(b[0]), Math.floor(b[1]))) g.fillRect(px - o, py - o, size, size); }
-      else { g.lineCap = g.lineJoin = 'round'; g.lineWidth = size; g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0] + (a[0] === b[0] && a[1] === b[1] ? .01 : 0), b[1]); g.stroke(); }
+      else { g.lineCap = g.lineJoin = 'round'; g.lineWidth = Math.max(.5,size*(.25+.75*pressure)); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(b[0] + (a[0] === b[0] && a[1] === b[1] ? .01 : 0), b[1]); g.stroke(); }
       const pad = size / 2 + (pixel ? 1 : soft * size * 1.5 + 2);
       this.box = union(this.box, { x: Math.min(a[0], b[0]) - pad, y: Math.min(a[1], b[1]) - pad, w: Math.abs(a[0] - b[0]) + pad * 2, h: Math.abs(a[1] - b[1]) + pad * 2 });
     };
     seg(from, [x, y]);
     if (mirror) { const m = (v: number) => (pixel ? w - 1 - Math.floor(v) : w - v); seg([m(from[0]), from[1]], [m(x), y]); }
     this.last = [x, y];
-    this.render();
+    if (render) this.render();
   }
   private render() {
     const { s } = this, g = ctx2(this.out);

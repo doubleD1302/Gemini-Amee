@@ -4,6 +4,7 @@ import { addEnglish, t } from '../i18n';
 import type { BridgeConnection } from '../types';
 import { useBrain } from './Brain';
 import { BrainContext, ProjectControls } from './context';
+import { ConceptProvider } from './Concepts';
 import type { Notify } from './EditorFrame';
 import { en } from './en';
 import { Library, type LibraryPosition } from './Library';
@@ -48,6 +49,7 @@ export default function Studio({ connection, ...workspace }: { connection: Bridg
   return (
     <BrainContext.Provider value={ctx}>
       <div className="studio">
+        <ConceptProvider>
         <GameProject id={openId} {...workspace} open={open} notify={notify} onError={onError}>
           {(folders, tools) => !catalog ? <div className="st-loading" aria-busy="true" /> : openId ?
             <ProjectControls.Provider value={{folders, tools}}>
@@ -55,6 +57,7 @@ export default function Studio({ connection, ...workspace }: { connection: Bridg
             </ProjectControls.Provider> :
             <Library position={position} key={workspace.library.active?.root} folders={folders} tools={tools} catalog={catalog} onCatalog={setCatalog} onOpen={open} onError={onError} notify={notify} brain={brain} />}
         </GameProject>
+        </ConceptProvider>
         <div className="st-toasts" aria-live="polite">{toasts.map(x => <div key={x.id} className={`st-toast ${x.error ? 'error' : ''}`} role={x.error ? 'alert' : undefined}><span>{t(x.text)}</span>{x.actions?.map(a => <button key={a.label} type="button" onClick={() => { drop(x.id); a.run(); }}>{a.label}</button>)}<button type="button" className="st-icon" aria-label={t('Đóng')} onClick={() => drop(x.id)}><X size={12} /></button></div>)}</div>
       </div>
     </BrainContext.Provider>

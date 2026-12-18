@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { CliBrain, GeminiBrain, GeminiLink } = require('./brains.cjs');
 const { StudioTools, VIEW } = require('./tools.cjs');
 const { StudioMcp } = require('./mcp.cjs');
+const { pairedRefs } = require('./concepts.cjs');
 const P = require('./prompts.cjs');
 
 const MAX_ROUNDS = 5;
@@ -22,8 +23,9 @@ class StudioAgent {
     this.onFinished = deps.onFinished || (() => {});
     this.onCliEnd = deps.onCliEnd || (() => {});   // một lượt CLI vừa xong: đọc lại hạn mức tài khoản đó
     this.cliActive = new Set();                    // phiên CLI đang làm việc cho Studio
+    this.control = deps.control;
     this.link = new GeminiLink({ bridge: deps.bridge, received: deps.received, delivery: deps.delivery });
-    this.tools = new StudioTools(this.svc, { art: () => (this.link.ready() ? o => this.link.draw(o) : null), jobWait: deps.jobWait });
+    this.tools = new StudioTools(this.svc, { art: () => (!this.control && this.link.ready() ? o => this.link.draw(o) : null), jobWait: deps.jobWait });
     this.mcp = new StudioMcp({ list: run => this.tools.list(run), call: (n, a, run) => this.tools.call(n, a, run) }, { version: deps.version });
     this.runs = new Map();
     this.asking = new Set();
@@ -35,13 +37,15 @@ class StudioAgent {
 
   /** Chọn AI: { kind:'gemini' } hoặc { kind:'cli', profileId, model, effort }. */
   _make(id, b, sub = '') {
+    this.control?.assertAvailable(b);
     if (b.kind === 'gemini') return new GeminiBrain({ link: this.link, tools: this.tools });
     const p = this.profiles.get(String(b.profileId || ''));
-    return new CliBrain({ dir: path.join(this.dir, id + sub), profiles: this.profiles, mcp: this.mcp, env: this.env, spawnImpl: this.spawnImpl, active: this.cliActive, onCliEnd: ev => this.onCliEnd(ev), profileId: p.id, model: b.model, effort: b.effort, label: p.name ? `${{ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }[p.kind] || p.kind} · ${p.name}` : p.id });
+    return new CliBrain({ control:this.control,dir: path.join(this.dir, id + sub), profiles: this.profiles, mcp: this.mcp, env: this.env, spawnImpl: this.spawnImpl, active: this.cliActive, onCliEnd: ev => this.onCliEnd(ev), profileId: p.id, model: b.model, effort: b.effort, label: p.name ? `${{ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' }[p.kind] || p.kind} · ${p.name}` : p.id });
   }
-  _brain(id, b) {
+  _brain(id, b, starting = false) {
+    if(this.control && this.profiles.describe?.(this.profiles.get(b.profileId))?.loggedIn===false)throw new Error('Chưa chọn AI.');
     const key = JSON.stringify([b.kind, b.kind === 'gemini' ? '' : b.profileId, b.model || '', b.effort || '']), old = this.brains.get(id);
-    if (old && old.key === key) return old.brain;
+    if (old && old.key === key && !(starting && this.control?.shouldRenew(id,old.brain))) return old.brain;
     old?.brain.dispose();
     const brain = this._make(id, b);
     this.brains.set(id, { key, brain });
@@ -58,6 +62,18 @@ class StudioAgent {
     const s = this.svc.session(id), doc = s.draft ? s.draft.doc : s.doc;
     if (doc.kind === 'model' && !this.svc.worker.available()) throw new Error('Chưa tìm thấy Blender nên chưa dựng được model.');
     const job = { ...opt, text, scope: this._scope(doc, opt.scope), variants: Math.min(6, Math.max(1, Number(opt.variants) || 1)), images: (opt.images || []).filter(b => this.svc.store.hasBlob(b)).slice(0, 3) };
+    if (job.concept) {
+      if (!this.svc.store.hasBlob(job.concept.blob)) throw new Error('Hãy chọn và chốt một mẫu trước khi tạo asset.');
+      const refs = job.images.filter(b => b !== job.concept.blob);
+      if (refs.length > 2) {
+        const [, sheet] = pairedRefs(refs.map(b => this.svc.store.getBlob(b)));
+        refs.splice(1, refs.length - 1, this.svc.store.putBlob(sheet));
+      }
+      job.images = [...refs, job.concept.blob];
+      job.variants = 1;
+    }
+    this.control?.assertAvailable(job.brain);
+    if (job.judge) this.control?.assertAvailable(job.judge);
     const cur = this.runs.get(id);
     if (cur) {
       if (cur.queue.length >= 20) throw new Error('Hàng đợi đã đầy.');
@@ -65,7 +81,7 @@ class StudioAgent {
       cur.queue.push(job);
       return this.svc.snapshot(id);
     }
-    this._brain(id, job.brain);   // báo lỗi chọn AI trước khi ghi gì vào chat
+    this._brain(id, job.brain, true);   // báo lỗi chọn AI trước khi ghi gì vào chat
     this._launch(id, job, []);
     return this.svc.snapshot(id);
   }
@@ -80,6 +96,11 @@ class StudioAgent {
     } else {
       const layers = (scope.layers || []).filter(l => doc.layers.some(x => x.id === l));
       if (layers.length) out.layers = layers;
+      if (scope.frame !== undefined) {
+        if (!doc.frames.some(f=>f.id===scope.frame) || (scope.mask && !this.svc.store.hasBlob(scope.mask)) ||
+            (scope.layers?.length && !layers.length)) throw new Error('Vùng sửa nằm ngoài phạm vi được giao.');
+        out.frame=scope.frame;
+      }
       if (scope.region) out.region = this.tools._box(doc, scope.region);
       if (scope.mask && this.svc.store.hasBlob(scope.mask)) out.mask = scope.mask;
     }
@@ -137,7 +158,7 @@ class StudioAgent {
     const system = () => P.system(doc(), { lang: this.lang(), styles: svc.customStyles }) + (job.brain.kind === 'gemini' ? `\n\n${P.gemTools(this.tools.list(run))}` : '');
     // Ngữ cảnh cho hội thoại mới: hướng dẫn + trạng thái hiện tại + vài tin gần nhất. Hội thoại đang có: chỉ trạng thái + yêu cầu.
     return full => {
-      const sys = full ? system() : '', chat = svc.session(run.id).chat.filter(m => m.id !== run.msg), hist = full ? P.chatHistory(chat.slice(0, -1), brain.maxPrompt() < 40_000 ? 2500 : 6000) : '';
+      const sys = full ? system() : '', chat = svc.session(run.id).chat.filter(m => m.id !== run.msg && m.status !== 'queued' && m.status !== 'dropped'), hist = full ? P.chatHistory((this.control?.history(run.id,chat) || chat).slice(0, -1), brain.maxPrompt() < 40_000 ? 2500 : 6000) : '';
       const room = brain.maxPrompt() - sys.length - job.text.length - hist.length - 3500;
       if (room < 2500) throw new Error('Yêu cầu quá dài cho AI này. Hãy viết ngắn hơn hoặc chọn AI khác.');
       return [sys, build(doc(), Math.min(60_000, room), hist)].filter(Boolean).join('\n\n');
@@ -145,28 +166,34 @@ class StudioAgent {
   }
   async _turn(run, brain, build, images = []) {
     const make = this._prompts(run, brain, build), r = await brain.turn({ prompt: make(brain.fresh()), images, run, rebuild: () => make(true), onText: t => this._say(run, t) });
-    if (run.switched) { this._note(run, `Đã chuyển sang tài khoản ${run.switched} vì tài khoản trước hết hạn mức.`); run.switched = ''; }
     return r;
   }
-  _note(run, text) { this.svc.addChat(run.id, { role: 'info', text }); }
   _check(run) { return this.svc.check(run.id, 'draft'); }
 
   async _go(run) {
-    const { id, job } = run, svc = this.svc, brain = this._brain(id, job.brain), base = svc.docOf(id, 'draft');
+    const { id, job } = run, svc = this.svc, brain = this._brain(id, job.brain, !!job.msg), base = svc.docOf(id, 'draft');
     run.name = base.name;
     svc.session(id).draft.by = brain.label;
     svc.patchChat(id, run.msg, { meta: brain.label });
     if (run.mode === 'build' && !base.brief) svc.applyDraft(id, [{ op: 'set_meta', brief: job.text }], 'Ghi yêu cầu');
     const start = svc.docOf(id, 'draft');
     const images = job.images.map(b => svc.store.getBlob(b)), extra = [job.images.length ? `${job.images.length} reference picture(s) from the user are attached.` : '', job.context || ''];
+    if (job.concept) extra.push(`Picture ${job.images.length} is the exact concept approved by the user. Build the editable asset to match its silhouette, proportions, colors and specific details. For a set, build only the requested item. Respect the approved revisions over the initial brief. Design notes: ${JSON.stringify(job.concept.detail)}`);
     if (svc.games) extra.push(svc.games.context(id));
+    if (start.kind==='image' && start.design) {
+      let index=job.images.indexOf(start.design.blob);
+      if(index<0 && images.length<3) index=images.push(svc.store.getBlob(start.design.blob))-1;
+      extra.push((index<0?'':'Picture '+(index+1)+' is the approved character design. ')+
+        'Preserve the identity, proportions and palette '+start.design.palette.join(' ')+'. Identity details: '+start.design.traits);
+    }
+    const referenceCount=images.length;
     if (job.scope?.region || job.scope?.parts || !job.mode || job.mode === 'edit') {
       // Chỉnh sửa: cho AI thấy hiện trạng ngay từ đầu.
       const empty = start.kind === 'model' ? !start.parts.length : !start.frames.some(f => Object.keys(f.cels).length);
       if (!empty && images.length < 3) { try { images.push(await svc.sheet(start, { size: 320, views: [VIEW.three_quarter, VIEW.front, VIEW.right, VIEW.three_quarter_back].map((v, i) => ({ ...v, label: `goc ${i + 1}` })) })); extra.push('The last attached picture shows the current state.'); } catch { /* AI tự gọi render_view */ } }
     }
     const refs = (svc.customStyles[start.style]?.refs || []).filter(b => svc.store.hasBlob(b)).slice(0, Math.max(0, 3 - images.length));
-    if (refs.length && brain.fresh()) { images.splice(job.images.length, 0, ...refs.map(b => svc.store.getBlob(b))); extra.splice(1, 0, `${job.images.length ? 'After those, the next' : 'The first'} ${refs.length} attached picture(s) only show the art style to match, not what to make.`); }
+    if (refs.length && brain.fresh()) { images.splice(referenceCount, 0, ...refs.map(b => svc.store.getBlob(b))); extra.push('Style references only: picture(s) '+refs.map((_,i)=>referenceCount+i+1).join(', ')+'.'); }
     const before = run.mode === 'build' || !svc.worker.available() && start.kind === 'model' ? [] : errors(await this._check(run).catch(() => ({ issues: [] })));
     const first = await this._turn(run, brain, (doc, max, history) => P.task({ doc, text: job.text, scope: job.scope, faces: job.faces, mode: run.mode, variants: run.variants, history, max, extra: extra.filter(Boolean).join(' ') }), images);
     run.reply = run.note || first.text;
@@ -218,16 +245,22 @@ class StudioAgent {
     return P.parseStyle(await this.ask(spec, P.styleFrom(kind, blobs.length), blobs.map(b => this.svc.store.getBlob(b))));
   }
   /** Hỏi một câu trong phiên mới, không công cụ, không đụng asset nào. */
-  async ask(spec, prompt, images = []) {
+  async ask(spec, prompt, images = [], signal) {
     if (!spec) throw new Error('Chưa chọn AI.');
+    signal?.throwIfAborted();
     const id = `hoi-${crypto.randomBytes(5).toString('hex')}`, abort = new AbortController(), brain = this._make(id, spec), q = { brain, abort };
     this.asking.add(q);
-    try { return (await brain.turn({ prompt, images, run: { id, signal: abort.signal }, rebuild: () => prompt, tools: false })).text; } finally { this.asking.delete(q); brain.dispose(); }
+    const cancel = () => { abort.abort(); brain.stop(); };
+    signal?.addEventListener('abort', cancel, { once: true });
+    try { return (await brain.turn({ prompt, images, run: { id, signal: abort.signal }, rebuild: () => prompt, tools: false })).text; }
+    finally { signal?.removeEventListener('abort', cancel); this.asking.delete(q); brain.dispose(); }
   }
   async _judge(run, doc, issues, round) {
-    const brief = doc.brief || run.job.text, spec = run.job.judge || run.job.brain;
+    const concept = run.job.concept, spec = run.job.judge || run.job.brain;
+    const brief = concept ? run.job.text + '\nMatch the approved design in the last picture. ' + concept.detail : doc.brief || run.job.text;
     const pics = [await this.svc.sheet(doc, { size: 384 })];
     if (doc.kind === 'model') pics.push(await this.svc.sheet(doc, { size: 320, mode: 'clay', views: [{ ...VIEW.three_quarter, label: 'goc 1' }, { ...VIEW.three_quarter_back, label: 'goc 2' }, { ...VIEW.above, label: 'tren' }] }));
+    if (concept) pics.push(this.svc.store.getBlob(concept.blob));
     const ask = async again => {
       const judge = run.judge = this._make(run.id, spec, '-cham');   // phiên mới: không bị lời của người làm ảnh hưởng
       try { return P.parseVerdict((await judge.turn({ prompt: P.judge({ doc, brief, issues, round, styles: this.svc.customStyles }) + (again ? '\n\nReturn only the JSON object.' : ''), images: pics, run, tools: false })).text); } finally { run.judge = null; judge.dispose(); }

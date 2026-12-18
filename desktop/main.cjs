@@ -1,5 +1,6 @@
 'use strict';
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const { app, BrowserWindow, dialog, ipcMain, shell, clipboard, Notification, powerMonitor, nativeImage } = require('electron');
 const { Notifier } = require('./notify.cjs');
@@ -394,6 +395,19 @@ function createWindow() {
     }
   });
   if (process.platform !== 'darwin') mainWindow.removeMenu();
+  if (process.platform === 'win32') {
+    const contents = mainWindow.webContents;
+    const appUrl = process.env.GPS_DEV_URL ? new URL(process.env.GPS_DEV_URL).href
+      : pathToFileURL(path.join(__dirname, '../dist/index.html')).href;
+    // getDisplayMedia needs a video source. Limit it to Amee's own frame, never the desktop.
+    // Only a click in the trusted renderer may start Windows output analysis.
+    contents.session?.setDisplayMediaRequestHandler((request, grant) => {
+      const { frame, userGesture, audioRequested, videoRequested } = request;
+      if (!userGesture || !audioRequested || !videoRequested || !frame || contents.isDestroyed() ||
+          frame !== contents.mainFrame || frame.url !== appUrl) return grant({});
+      grant({ video: frame, audio: 'loopback' });
+    });
+  }
   // Start maximized and keep the Windows taskbar accessible.
   mainWindow.once('ready-to-show', () => { mainWindow.maximize(); mainWindow.show(); });
   // Quay lại cửa sổ: số liệu hạn mức cũ hơn 30 giây được đọc lại ngay.
@@ -510,8 +524,8 @@ app.whenReady().then(async () => {
   const cliTurnEnded = info => { cli.invalidateQuota(info.profileId); cliHistory.addTokens(info.profileId, info.usage); void cliWatch.refresh(info.profileId); };
   studio = registerStudio({ onActivity: publishActivity, onCliEnd: cliTurnEnded, ipcMain, dialog, shell, nativeImage, getWindow: () => mainWindow, send, dir: path.join(userData, 'asset-studio'), getRoot: () => currentRoot,
     writeTarget: (root, rel) => workspace.resolveWriteTarget(root, rel, { image: true }).dest, downloads: () => app.getPath('downloads'),
-    profiles: cliProfiles, bridge, received, version: APP_VERSION, lang: () => settingsStore.get().replyLanguage,
-    delivery: () => { const c = settingsStore.get(); return { mode: c.promptDelivery, threshold: c.fileDeliveryThreshold }; },
+    profiles: cliProfiles, version: APP_VERSION, lang: () => settingsStore.get().replyLanguage,
+    isOut: (id, model) => cli.switcher.isOut(id, model), windowOf: (id, model) => cli._contextWindow(id, model),
     onFinished: r => notifier.notify({ kind: 'agent', key: `studio:${r.id}`, title: r.status === 'done' ? 'Studio đã làm xong' : r.status === 'error' ? 'Studio gặp lỗi' : 'Studio đã dừng', body: r.error || r.name || '' }) });
   cliHistory = new UsageHistory({ file: path.join(userData, 'cli-usage.json'), parseWindows: parseCodexRateLimits });
   cliWatch = new CliWatcher({

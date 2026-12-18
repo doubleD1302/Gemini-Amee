@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import type { Brain } from './Brain';
 import { api, errText, type Batch, type BatchItem, type Catalog } from './types';
 
-export interface Plan { set: string; brief: string; kind: 'model' | 'image'; style: string; refs: string[]; items: { name: string; type: string; text: string }[] }
+export interface Plan { ticket: string; set: string; brief: string; kind: 'model' | 'image'; style: string; refs: string[]; items: { name: string; type: string; text: string }[] }
 /** Danh sách AI đề xuất: sửa, bỏ, thêm rồi mới bắt đầu. */
 export function PlanEditor({ plan, catalog, brain, onChange, onClose, onError }: { plan: Plan; catalog: Catalog; brain: Brain; onChange: (p: Plan) => void; onClose: () => void; onError: (s: string) => void }) {
   const [busy, setBusy] = useState(false), types = catalog.types.filter(x => x.kind === plan.kind);

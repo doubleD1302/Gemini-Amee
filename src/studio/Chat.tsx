@@ -5,7 +5,8 @@ import { t } from '../i18n';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { useConfirm } from '../components/ConfirmDialog';
 import { BrainContext } from './context';
-import { BrainPicker } from './Brain';
+import { useConcepts } from './Concepts';
+import {CliPanel,useUsage} from './creative/CliPanel';
 import { BlobImg, Menu } from './EditorFrame';
 import { readImageFile } from './Inspector';
 import { api, errText, type Catalog, type ChatMsg, type ImageDoc, type ModelDoc, type Snapshot } from './types';
@@ -27,19 +28,25 @@ export function Chat({ snap, call, onError, selection, faces = null, region = nu
   const [review, setReview] = useState(() => flag('gps.studio.review', false)), [auto, setAuto] = useState(() => flag('gps.studio.autoKeep', false));
   const list = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null), box = useRef<HTMLTextAreaElement>(null), stick = useRef(true);
   const running = snap.draft?.state === 'running', doc = snap.draft?.doc || snap.doc, fresh = empty(doc), model = doc.kind === 'model';
+  const usage=useUsage(snap.id,running);
+  const concepts = useConcepts();
+  const preview = fresh || (!selection.length && !region);
   useEffect(() => { drafts.set(snap.id, text); }, [snap.id, text]);
   useEffect(() => { const el = list.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [snap.chat]);
   useEffect(() => { const el = box.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(200, el.scrollHeight)}px`; } }, [text]);
 
   const send = async (body: string) => {
     const value = body.trim();
-    if (!value || sending || !brain.choice) return;
+    if (!value || sending || usage.full || !brain.choice || brain.problem) return;
     setSending(true);
     stick.current = true;
     try {
       const sel = selection.map(s => s.id), m = region && mask ? await mask() : null;
       const scope = fresh ? null : model ? (sel.length ? { parts: sel } : null) : sel.length || region ? { ...(sel.length ? { layers: sel } : {}), ...(region ? { region } : {}), ...(m ? { mask: m } : {}) } : null;
-      const s = await call(id => api().chat(id, { text: value, brain: brain.choice!, scope, faces, images, variants, auto, review, mode: fresh ? 'build' : 'edit' }));
+      const options = { text: value, brain: brain.choice, scope, faces, images, variants, auto, review, mode: fresh ? 'build' as const : 'edit' as const };
+      const pick = preview ? await concepts({ target: 'chat', id: snap.id, options }) : null;
+      if (preview && !pick) return;
+      const s = await call(id => api().chat(id, pick ? { pick } : options));
       if (s) { setText(''); setImages([]); setVariants(1); }
     } finally { setSending(false); }
   };
@@ -54,6 +61,7 @@ export function Chat({ snap, call, onError, selection, faces = null, region = nu
   const opts = [review, auto].filter(Boolean).length;
   return (
     <div className="st-chat" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); void addFiles(e.dataTransfer.files); } }}>
+      <CliPanel brain={brain} usage={usage}/>
       <div className="st-msgs" ref={list} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
         {snap.chat.map(m => <Message key={m.id} m={m} />)}
       </div>
@@ -66,20 +74,19 @@ export function Chat({ snap, call, onError, selection, faces = null, region = nu
           onPaste={e => { const f = [...e.clipboardData.files].filter(x => x.type.startsWith('image/')); if (f.length) { e.preventDefault(); void addFiles(f); } }}
           onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(text); } }} />
         <div className="st-composer-bar">
-          <BrainPicker brain={brain} />
           <button type="button" className="st-tool" title={t('Thêm ảnh mẫu (tối đa 3)')} aria-label={t('Thêm ảnh mẫu (tối đa 3)')} disabled={images.length >= 3} onClick={() => file.current?.click()}><ImagePlus size={14} /></button>
           {!fresh && <button type="button" className="st-tool" title={t('Kèm góc nhìn đang xem')} aria-label={t('Kèm góc nhìn đang xem')} disabled={images.length >= 3} onClick={() => void addShot()}><Camera size={14} /></button>}
-          <Menu title={t('Cách làm')} align="right" button={<><Settings2 size={14} />{opts + (variants > 1 ? 1 : 0) > 0 && <i className="st-badge" />}</>}>{() => <div className="st-opts">
-            <label><span>{t('Số phương án')}</span><select value={variants} onChange={e => setVariants(Number(e.target.value))}>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n}</option>)}</select></label>
+          <Menu title={t('Cách làm')} align="right" button={<><Settings2 size={14} />{(opts > 0 || (!preview && variants > 1)) && <i className="st-badge" />}</>}>{() => <div className="st-opts">
+            {preview ? <p className="st-hint">{t('AI vẽ 3 mẫu để bạn chọn và chỉnh sửa. Chốt mẫu để bắt đầu tạo asset.')}</p> :
+              <label><span>{t('Số phương án')}</span><select value={variants} onChange={e => setVariants(Number(e.target.value))}>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n}</option>)}</select></label>}
             {!fresh && <label><span>{t('Tự chấm và sửa lại')}<em>{t('Một phiên AI khác xem ảnh và góp ý. Lâu hơn, tốn thêm lượt.')}</em></span><input type="checkbox" checked={review} onChange={e => { setReview(e.target.checked); save('gps.studio.review', e.target.checked); }} /></label>}
             <label><span>{t('Tự giữ kết quả')}<em>{t('Không hỏi Giữ / Bỏ. Vẫn hoàn tác được.')}</em></span><input type="checkbox" checked={auto} onChange={e => { setAuto(e.target.checked); save('gps.studio.autoKeep', e.target.checked); }} /></label>
             {snap.chat.length > 0 && <button type="button" className="st-link" disabled={running} onClick={async () => { if (await confirm('Xoá đoạn chat', t('AI sẽ quên các yêu cầu trước của asset này. Model và ảnh giữ nguyên.'), true)) void call(id => api().clearChat(id)); }}><Trash2 size={12} /> {t('Xoá đoạn chat')}</button>}
           </div>}</Menu>
           <span className="grow" />
           {running && !text.trim() ? <button type="button" className="st-send" title={t('Dừng')} aria-label={t('Dừng')} onClick={() => void call(id => api().stop(id))}><Square size={12} /></button>
-            : <button type="submit" className="st-send" title={running ? t('Xếp hàng') : t('Gửi')} aria-label={running ? t('Xếp hàng') : t('Gửi')} disabled={!text.trim() || sending || !!brain.problem}>{sending ? <Loader2 size={14} className="spin" /> : <ArrowUp size={15} />}</button>}
+            : <button type="submit" className="st-send" title={running ? t('Xếp hàng') : t('Gửi')} aria-label={running ? t('Xếp hàng') : t('Gửi')} disabled={!text.trim() || sending || usage.full || !brain.choice || !!brain.problem}>{sending ? <Loader2 size={14} className="spin" /> : <ArrowUp size={15} />}</button>}
         </div>
-        {brain.problem && <p className="st-hint warn">{brain.problem}</p>}
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={e => { const f = [...(e.target.files || [])]; e.target.value = ''; void addFiles(f); }} />
       </form>
     </div>
