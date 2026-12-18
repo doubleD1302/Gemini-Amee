@@ -121,6 +121,14 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await switchLevel('low', 'Thấp');
   await switchLevel('high', 'Cao');
   await switchLevel('max', 'Max');
+  await expect(field).toHaveCSS('opacity', '1');
+  const originalField = await field.elementHandle();
+  await volume(0);
+  await page.waitForTimeout(800);
+  await volume(.08);
+  await expect.poll(level).toBeGreaterThan(.4);
+  assert.equal(await field.evaluate((el, original) => el === original, originalField), true);
+  await originalField.dispose();
   const frames = await page.evaluate(async () => {
     const t = performance.now();
     let n = 0;

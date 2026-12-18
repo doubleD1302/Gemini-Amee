@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Feather, Keyboard, MousePointerClick, Orbit, Pause, Play, Power, Sparkles, X } from 'lucide-react';
 import { t } from '../i18n';
 import type { WorkspaceActivity } from '../types';
-import { listenForFeedback } from './feedback';
+import { listenForClicks } from './feedback';
 import './effects.css';
 
 type Phase = NonNullable<WorkspaceActivity['phase']>;
@@ -31,7 +31,7 @@ function read(): Preferences {
 }
 
 export const TypingEdge = memo(function TypingEdge() {
-  return <span className="typing-edge" aria-hidden="true"><i /><i /><i /></span>;
+  return <span className="typing-edge" aria-hidden="true"><i /></span>;
 });
 
 function Trail({ phase }: { phase: Phase }) {
@@ -52,11 +52,8 @@ function Preview({ enabled, tasks }: { enabled: boolean; tasks: boolean }) {
     return () => panel.removeEventListener('toggle', close);
   }, []);
   useEffect(() => {
-    if (!playing) return;
-    if (!tasks) { setPlaying(false); return; }
-    const timer = window.setTimeout(() => setPlaying(false), 4000);
-    return () => clearTimeout(timer);
-  }, [playing, tasks]);
+    if (!tasks) setPlaying(false);
+  }, [tasks]);
 
   return <div className="work-preview" ref={preview}>
     <div className="work-sky" aria-hidden="true">
@@ -117,12 +114,17 @@ export const WorkEffects = memo(function WorkEffects({ phase }: { phase: Phase }
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.workEffects = live ? level : 'off';
+    if (live && typing) root.dataset.workTyping = 'on';
     if (live && tasks) root.dataset.workTasks = 'on';
-    return () => { delete root.dataset.workEffects; delete root.dataset.workTasks; };
-  }, [live, level, tasks]);
+    return () => {
+      delete root.dataset.workEffects;
+      delete root.dataset.workTyping;
+      delete root.dataset.workTasks;
+    };
+  }, [live, level, typing, tasks]);
   useEffect(() => {
-    if (live && !reduce && (typing || clicks)) return listenForFeedback(typing, clicks, level === 'vivid');
-  }, [live, reduce, typing, clicks, level]);
+    if (live && !reduce && clicks) return listenForClicks(level === 'vivid');
+  }, [live, reduce, clicks, level]);
 
   function change(patch: Partial<Preferences>) {
     const next = { ...prefs, ...patch };

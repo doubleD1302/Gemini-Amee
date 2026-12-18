@@ -28,7 +28,7 @@ function ink(ctx: Ctx, w: number) {
 
 function drawWave(ctx: Ctx, w: number, h: number, s: Spectrum) {
   const { bass, mid, high, phase, bands } = s;
-  const max = document.documentElement.dataset.music === 'max' && !s.reduced && !!(bass || mid || high);
+  const max = document.documentElement.dataset.music === 'max' && !s.reduced && s.visibility > 0;
   const r = Math.min(h * .236, w * .092);
   const amp = h * (.16 + bass * .08 + (max ? .065 * s.pulse : 0));
   const color = ink(ctx, w);
@@ -106,13 +106,13 @@ function drawWave(ctx: Ctx, w: number, h: number, s: Spectrum) {
       const rx = r * (1.72 + j * .42 + s.pulse * .26), ry = r * (1.08 + j * .18);
       const a = phase * (.52 + j * .13) + j * 2;
       ctx.strokeStyle = ctx.fillStyle = ['#cdff80', '#6dfbed', '#bcabff'][j];
-      ctx.globalAlpha = .23;
+      ctx.globalAlpha = .23 * s.visibility;
       ctx.lineWidth = .8;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, tau);
       ctx.stroke();
       for (let i = 0; i < 16; i++) {
-        ctx.globalAlpha = (1 - i / 16) ** 2;
+        ctx.globalAlpha = s.visibility * (1 - i / 16) ** 2;
         ctx.beginPath();
         ctx.arc(Math.cos(a - i * .036) * rx, Math.sin(a - i * .036) * ry, i ? 1 : 1.9 + high * 1.6, 0, tau);
         ctx.fill();
@@ -131,8 +131,9 @@ function drawWave(ctx: Ctx, w: number, h: number, s: Spectrum) {
   ctx.stroke();
 }
 
-function drawStrip(ctx: Ctx, w: number, h: number, { bands, bass, mid, high }: Spectrum) {
-  if (!(bass || mid || high)) return;
+function drawStrip(ctx: Ctx, w: number, h: number, { bands, visibility }: Spectrum) {
+  if (!visibility) return;
+  ctx.globalAlpha = visibility;
   ctx.fillStyle = ink(ctx, w);
   const n = Math.min(96, Math.floor(w / 8));
   for (let i = 0; i < n; i++) {
@@ -169,7 +170,11 @@ export function MusicField({ level }: { level: MusicLevel }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     let draw: ReturnType<typeof createField> | undefined;
-    const paint = () => { if (!document.hidden) draw?.(sound); };
+    const paint = () => {
+      if (document.hidden) return;
+      canvas.style.opacity = String(sound.visibility * (sound.reduced ? .52 : 1));
+      draw?.(sound);
+    };
     const size = new ResizeObserver(([{ contentRect: { width, height } }]) => {
       if (!width || !height) return;
       const pixels = level === 'low' ? 780000 : 2100000;
@@ -231,7 +236,10 @@ export function MusicRim() {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const rim = ref.current!;
-    const paint = () => { rim.style.opacity = String(sound.bass * .7 + sound.mid * .2 + sound.high * .1); };
+    const paint = () => {
+      const energy = sound.bass * .7 + sound.mid * .2 + sound.high * .1;
+      rim.style.opacity = String(sound.visibility * (.08 + .92 * energy));
+    };
     paints.add(paint);
     paint();
     return () => { paints.delete(paint); };

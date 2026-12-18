@@ -9,7 +9,7 @@ import type { MusicLevel } from './field';
 const levels = [
   { id: 'low', title: 'Thấp', icon: Waves, hint: 'Viền sáng nhẹ và sóng âm quanh logo.' },
   { id: 'high', title: 'Cao', icon: Sparkles, hint: 'Dải sáng chuyển động, phổ âm hai bên và bụi sáng.' },
-  { id: 'max', title: 'Max', icon: Orbit, hint: 'Cực quang, quỹ đạo và hạt sáng bùng theo nhịp trống.' },
+  { id: 'max', title: 'Max', icon: Orbit, hint: 'Cực quang, quỹ đạo và hạt sáng chuyển động theo nhạc.' },
 ] as const;
 
 function preference(key: string) {

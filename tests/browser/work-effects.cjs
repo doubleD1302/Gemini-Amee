@@ -54,8 +54,19 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await expect.poll(trails).toBe(1);
   await phase('idle');
   assert.deepEqual(await page.evaluate(() => window.studio.terminal.list()), []);
-  await panel.locator('input[type=text],input:not([type])').fill('Xin chào');
+  const sample = panel.getByRole('textbox');
+  await sample.fill('Xin chào');
   assert.equal(await waves(), 1);
+  const glide = await sample.evaluateHandle(el => el.parentElement.querySelector('.typing-edge i').getAnimations()[0]);
+  await sample.pressSequentially(' Amee', { delay: 120 });
+  await page.waitForTimeout(4100);
+  await expect(panel.getByRole('button', { name: 'Dừng thử' })).toBeVisible();
+  assert.equal(await sample.evaluate((el, animation) => {
+    const edge = el.parentElement.querySelector('.typing-edge');
+    return animation && animation === edge.firstElementChild.getAnimations()[0] &&
+      animation.playState === 'running' && getComputedStyle(edge).opacity === '1';
+  }, glide), true);
+  await glide.dispose();
   await page.keyboard.press('Escape');
   await expect.poll(trails).toBe(0);
   await page.setViewportSize({ width: 1360, height: 850 });
@@ -63,11 +74,28 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await phase('running');
   await expect.poll(trails).toBe(1);
   await input.pressSequentially('Amee', { delay: 66 });
-  assert.ok(await waves() > 0 && await waves() <= 2);
+  assert.equal(await waves(), 1);
   await capture('gentle');
   await button.click();
   await choose('Rực rỡ');
   await expect.poll(trails).toBe(2);
+  // Sample both turnarounds as well as the middle of each pass.
+  const visible = await page.locator('.top-actions > .work-trail').evaluate(track => {
+    const bounds = track.getBoundingClientRect();
+    return [...track.children].every(light => {
+      const drift = light.getAnimations().find(a => a.animationName === 'work-drift');
+      const duration = drift.effect.getTiming().duration;
+      const time = drift.currentTime;
+      try {
+        return [0, .5, .999, 1, 1.001, 1.5, 2].every(step => {
+          drift.currentTime = duration * step;
+          const rect = light.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+        });
+      } finally { drift.currentTime = time; }
+    });
+  });
+  assert.equal(visible, true);
   const toggle = key => panel.getByRole('switch', { name: key }).click();
   await toggle('Khi có tác vụ');
   await expect.poll(trails).toBe(0);
@@ -116,12 +144,13 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await page.keyboard.press('Escape');
   await page.locator('.workspace-switch button').first().click();
   await input.pressSequentially('12345678901234567890', { delay: 12 });
-  const count = await waves();
-  assert.ok(count <= 3 && count > 0);
+  assert.equal(await waves(), 1);
   await stop();
   await phase('idle');
-  await expect.poll(waves).toBe(0);
   await expect.poll(trails).toBe(0);
+  assert.equal(await waves(), 1);
+  await input.blur();
+  await expect.poll(waves).toBe(0);
   await expect(page.locator('.music-button')).toHaveAttribute('data-state', 'off');
   await button.click();
   const clicks = panel.getByRole('switch', { name: 'Khi bấm nút' });
@@ -129,6 +158,8 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
     a.effect?.target?.matches('.work-sample button') && a.effect.getKeyframes().some(k => k.scale)).length);
   await choose('Chạy thử');
   assert.equal(await pressCount(), 1);
+  assert.equal(await panel.locator('.work-sample button').evaluate(el =>
+    el.getAnimations().some(a => a.effect.getKeyframes().some(k => 'opacity' in k))), false);
   await clicks.click();
   await choose('Dừng thử');
   assert.equal(await pressCount(), 0);

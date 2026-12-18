@@ -23,7 +23,7 @@ export const en: Record<string, string> = {
   "Cao": "High",
   "Viền sáng nhẹ và sóng âm quanh logo.": "Soft edge lighting and waves around the logo.",
   "Dải sáng chuyển động, phổ âm hai bên và bụi sáng.": "Flowing ribbons, side spectrums and drifting sparks.",
-  "Cực quang, quỹ đạo và hạt sáng bùng theo nhịp trống.": "Auroras, orbital trails and bursts of light on the beat.",
+  "Cực quang, quỹ đạo và hạt sáng chuyển động theo nhạc.": "Auroras, orbits and particles that move with the music.",
   "Hiệu ứng theo nhạc": "Music visualizer",
   "Đang tắt": "Off",
   "Đang kết nối…": "Connecting…",

@@ -101,23 +101,24 @@ function ribbons(c: Ctx, w: number, h: number, s: Spectrum, max: boolean, top: b
   c.restore();
 }
 
-function sparks(c: Ctx, w: number, h: number, pulse: number) {
-  if (pulse < .025) return;
+function sparks(c: Ctx, w: number, h: number, { phase, pulse }: Spectrum) {
   const radius = Math.min(w * .16, h * .29);
-  const flight = 1 - Math.sqrt(pulse);
+  // Each spark travels continuously. Beats brighten it without resetting its path.
   for (const side of [-1, 1]) {
     const base = w * (.5 + .41 * side);
     c.beginPath();
     for (let i = 0; i < 28; i++) {
       const p = dust[i];
+      const flight = (p.y + phase * (.14 + .08 * p.speed)) % 1;
       const a = p.x * Math.PI + .08;
       const length = radius * (.18 + .82 * p.depth) * flight;
       const x = base + Math.cos(a) * length;
       const y = h - 8 - Math.sin(a) * length;
+      const tail = Math.sin(Math.PI * flight) * p.speed * 14;
       c.moveTo(x, y);
-      c.lineTo(x + Math.cos(a) * p.speed * 14, y - Math.sin(a) * p.speed * 14);
+      c.lineTo(x + Math.cos(a) * tail, y - Math.sin(a) * tail);
     }
-    c.globalAlpha = .72 * Math.sqrt(pulse);
+    c.globalAlpha = .26 + .32 * pulse;
     c.lineWidth = 1.35;
     c.stroke();
   }
@@ -150,8 +151,8 @@ export function createField(c: Ctx, w: number, h: number, level: MusicLevel) {
   const center = glow('#40e6dd'), ice = glow('#81bbff');
   return (s: Spectrum) => {
     c.clearRect(0, 0, w, h);
-    const power = Math.max(s.bass, s.mid, s.high);
-    if (!power) return;
+    if (!s.visibility) return;
+    const power = .24 + .76 * Math.max(s.bass, s.mid, s.high);
     c.save();
     // Exclude the editable drawing, 3D camera and design swatches from the tint.
     const surface = document.querySelector('.studio .st-stage, .studio .draft-view, .studio .draft-3d, .studio .st-assets:not([hidden])');
@@ -188,7 +189,7 @@ export function createField(c: Ctx, w: number, h: number, level: MusicLevel) {
       ribbons(c, w, h, s, max, false);
       if (max) {
         ribbons(c, w, h, s, true, true);
-        sparks(c, w, h, s.pulse);
+        sparks(c, w, h, s);
       }
       stars(c, w, h, s, max);
       spectrum(c, w, h, s, max);
@@ -202,7 +203,7 @@ export function createField(c: Ctx, w: number, h: number, level: MusicLevel) {
     for (const side of [-1, 1]) {
       const x = w * (.5 + side * flight * .5);
       lamp(side < 0 ? left : ice, x, 43, 105, 5 + 16 * s.pulse, Math.sin(flight * Math.PI) * .84);
-      if (max) lamp(center, w - x, h - 2, 200, 16 + 36 * s.pulse, .61);
+      if (max) lamp(center, w - x, h - 2, 200, 16 + 36 * s.pulse, .61 * Math.sin(flight * Math.PI));
     }
     c.restore();
   };

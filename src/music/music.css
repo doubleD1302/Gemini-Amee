@@ -122,4 +122,3 @@
 :root:is([data-music=max],[data-music=high]) :is(.workspace-switch .on, .st-rail button[aria-pressed=true], .co-rail button[aria-pressed=true]) { box-shadow: inset 0 -1px 0 #74efd680; }
 :root:is([data-music=max],[data-music=high]) .brand svg { filter: drop-shadow(0 0 7px #c0ff7380); }
 :root[data-music=max] .st-composer.big { border-color: #8cc8b56b; box-shadow: -12px 6px 35px -15px #99ef5655, 12px 6px 35px -15px #80b6ff66; }
-@media(prefers-reduced-motion: reduce) { .music-field { opacity: .52; } }

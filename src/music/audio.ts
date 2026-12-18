@@ -1,12 +1,12 @@
 export function quietSpectrum() {
-  return { bass: 0, mid: 0, high: 0, phase: 0, pulse: 0, reduced: false, bands: new Float32Array(48) };
+  return { bass: 0, mid: 0, high: 0, phase: 0, pulse: 0, visibility: 0, reduced: false, bands: new Float32Array(48) };
 }
 export type Spectrum = ReturnType<typeof quietSpectrum>;
 
 // Peak levels in logarithmic bands, with a fast attack and gentler release.
 export function createSpectrum(sampleRate: number, fftSize: number) {
   const frame = quietSpectrum();
-  let floor = 0, cooldown = 0;
+  let floor = 0, cooldown = 0, silence = 0, beat = 0;
   const { bands } = frame;
   const edges = Array.from({ length: bands.length + 1 }, (_, i) =>
     Math.max(1, Math.round(40 * 350 ** (i / bands.length) * fftSize / sampleRate)));
@@ -18,22 +18,28 @@ export function createSpectrum(sampleRate: number, fftSize: number) {
       for (let k = edges[i]; k < end; k++) peak = Math.max(peak, db[k]);
       // Compensate for quieter upper harmonics. Suppress the noise floor.
       const level = Math.min(1, (Math.max(0, peak + 84) / (66 - i * .23)) ** 1.6 * intensity);
-      const value = level + (bands[i] - level) * Math.exp(-dt / (level > bands[i] ? 25 : 125));
+      const value = level + (bands[i] - level) * Math.exp(-dt / (level > bands[i] ? 38 : 150));
       bands[i] = value < .015 ? 0 : value;
       if (i < 12) frame.bass = Math.max(frame.bass, bands[i]);
       else if (i < 32) frame.mid = Math.max(frame.mid, bands[i]);
       else frame.high = Math.max(frame.high, bands[i]);
     }
     frame.reduced = reduce;
+    // Bridge rests between notes. Fade the whole scene only on sustained silence.
+    const audible = !!(frame.bass || frame.mid || frame.high);
+    silence = audible ? 0 : silence + dt;
+    if (audible) frame.visibility = Math.min(1, frame.visibility + dt / 320);
+    else if (silence > 550) frame.visibility = Math.max(0, frame.visibility - dt / 550);
     const level = .7 * frame.bass + .3 * frame.mid;
     cooldown -= dt;
     // Detect attacks against the recent energy of this track. Sustained notes
     // must not trigger a continuous succession of beats.
-    if (reduce || !(frame.bass || frame.mid || frame.high)) frame.pulse = 0;
+    if (reduce || !audible) beat = 0;
     else if (cooldown <= 0 && level > floor * 1.22 + .09) {
-      frame.pulse = Math.min(1, (level - floor) * 2);
+      beat = Math.min(1, (level - floor) * 2);
       cooldown = 260;
-    } else frame.pulse *= Math.exp(-dt / 185);
+    } else beat *= Math.exp(-dt / 185);
+    frame.pulse = reduce ? 0 : beat + (frame.pulse - beat) * Math.exp(-dt / 42);
     floor += (level - floor) * (1 - Math.exp(-dt / 410));
     if (!reduce) frame.phase += dt * (.003 * frame.bass + .0016 * frame.mid + .001 * frame.high);
     return frame;
@@ -97,8 +103,8 @@ export async function listen(
     }
     previous = now;
     analyser.getFloatFrequencyData(db);
-    const frame = sample(db, Math.min(dt, 150), intensity() * (reduced.matches ? .45 : 1), reduced.matches);
-    const active = !!(frame.bass || frame.mid || frame.high);
+    const frame = sample(db, Math.min(dt, playing ? 150 : 32), intensity() * (reduced.matches ? .45 : 1), reduced.matches);
+    const active = frame.visibility > 0;
     if (active || playing) {
       const start = performance.now();
       paint(frame);
