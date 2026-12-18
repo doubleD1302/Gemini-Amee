@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, AudioLines, Power, X, Waves, Orbit, Sparkles } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowUpRight, AudioLines, Power, X, Waves, Orbit, Sparkles, Check, Wind } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
-import { listen, type MusicStatus } from './audio';
-import { MusicArt, MusicCanvas, MusicField, paintMusic } from './MusicArt';
-import type { MusicLevel } from './field';
+import { ambient, listen, type MusicStatus } from './audio';
+import { MusicArt, MusicCanvas, ThemeTile, configureMusic, paintMusic } from './MusicArt';
+import { themeIds, themes, type MusicLevel, type Theme } from './scenes';
+
+type Mode = 'audio' | 'ambient';
 
 const levels = [
-  { id: 'low', title: 'Thấp', icon: Waves, hint: 'Viền sáng nhẹ và sóng âm quanh logo.' },
-  { id: 'high', title: 'Cao', icon: Sparkles, hint: 'Dải sáng chuyển động, phổ âm hai bên và bụi sáng.' },
-  { id: 'max', title: 'Max', icon: Orbit, hint: 'Cực quang, quỹ đạo và hạt sáng chuyển động theo nhạc.' },
+  { id: 'low', title: 'Thấp', icon: Waves },
+  { id: 'high', title: 'Cao', icon: Sparkles },
+  { id: 'max', title: 'Max', icon: Orbit },
 ] as const;
 
 function preference(key: string) {
@@ -35,18 +37,30 @@ export function MusicControl() {
     const stored = preference('level');
     return stored === 'low' || stored === 'max' ? stored : 'high';
   });
+  const [theme, setTheme] = useState<Theme>(() => {
+    const stored = preference('theme');
+    return themeIds.find(id => id === stored) ?? 'aurora';
+  });
+  const [mode, setMode] = useState<Mode>(() => preference('mode') === 'ambient' ? 'ambient' : 'audio');
   const intensity = useRef(strength / 100);
   const session = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const system = window.studio.systemAudio;
-  const available = system !== false && !!navigator.mediaDevices?.getDisplayMedia;
+  const audioAvailable = system !== false && !!navigator.mediaDevices?.getDisplayMedia;
   const active = state === 'playing' || state === 'waiting' || state === 'starting';
   const problem = state === 'no-audio' || state === 'error';
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
+    root.dataset.musicTheme = theme;
     if (state === 'playing') root.dataset.music = level;
-    return () => { delete root.dataset.music; };
-  }, [level, state]);
+    themes[theme].colors.forEach((color, i) => root.style.setProperty('--music-' + i, color));
+    return () => {
+      delete root.dataset.music;
+      delete root.dataset.musicTheme;
+      themes[theme].colors.forEach((_, i) => root.style.removeProperty('--music-' + i));
+    };
+  }, [level, theme, state]);
+  useLayoutEffect(() => configureMusic(theme, level, strength / 100), [theme, level, strength]);
 
   function stop(next: MusicStatus = 'off') {
     session.current?.abort();
@@ -64,10 +78,15 @@ export function MusicControl() {
     return () => { visibility.disconnect(); window.removeEventListener('pagehide', leave); session.current?.abort(); };
   }, []);
 
-  async function toggle() {
-    if (session.current) return stop();
+  async function start(source: Mode) {
     const controller = new AbortController();
     session.current = controller;
+    if (source === 'ambient') {
+      controller.signal.addEventListener('abort', () => paintMusic(), { once: true });
+      ambient(controller.signal, () => intensity.current, paintMusic);
+      setState('playing');
+      return;
+    }
     setState('starting');
     try {
       await listen(controller.signal, () => intensity.current, paintMusic, next => {
@@ -82,23 +101,48 @@ export function MusicControl() {
     }
   }
 
-  const status = !available ? t('Tính năng này cần Amee trên Windows hoặc trình duyệt hỗ trợ chia sẻ âm thanh.')
+  function switchMode(next: Mode) {
+    if (mode === next) return;
+    setMode(next);
+    save('mode', next);
+    stop();
+    if (active && next === 'ambient') void start(next);
+  }
+
+  const available = mode === 'ambient' || audioAvailable;
+  const status = mode === 'ambient' && active ? t('Đang tự chạy') : !available ? t('Tính năng này cần Amee trên Windows hoặc trình duyệt hỗ trợ chia sẻ âm thanh.')
     : system && state === 'no-audio' ? t(messages.error) : t(messages[state]);
   return <>
-    {state === 'playing' && createPortal(<MusicField level={level} />, document.body)}
+    {state === 'playing' && createPortal(<MusicCanvas kind="field" level={level} theme={theme} />, document.body)}
     <button ref={trigger} type="button" className="music-button" data-state={state} popoverTarget="music-options"
-      title={t('Hiệu ứng theo nhạc') + ' · ' + status} aria-label={t('Nhịp nhạc')} aria-haspopup="dialog">
+      title={t('Hiệu ứng chuyển động') + ' · ' + t(themes[theme].name) + ' · ' + status} aria-label={t('Nhịp nhạc')} aria-haspopup="dialog">
       <MusicCanvas kind="meter" />
       <span>{t('Nhịp nhạc')}</span>
     </button>
     <div popover="auto" id="music-options" className="music-panel" role="dialog" aria-labelledby="music-title">
       <div className="music-head">
         <AudioLines size={17} />
-        <strong id="music-title">{t('Hiệu ứng theo nhạc')}</strong>
+        <strong id="music-title">{t('Hiệu ứng chuyển động')}</strong>
+        {!problem && available && <span role="status" className={'music-status' + (active ? ' on' : '')}>{status}</span>}
         <button type="button" aria-label={t('Đóng')} popoverTarget="music-options" popoverTargetAction="hide"><X size={16} /></button>
       </div>
-      <MusicArt />
-      <div role="status" className={'music-status' + (problem ? ' problem' : active ? ' on' : '')}>{status}</div>
+      <div className="music-preview">
+        <MusicArt preview={state !== 'playing'} />
+        {state !== 'playing' && <small>{t('Xem thử')}</small>}
+      </div>
+      <div className="music-themes" role="group" aria-label={t('Chủ đề')}>
+        {themeIds.map(id => <button key={id} type="button" aria-pressed={id === theme}
+          onClick={() => { setTheme(id); save('theme', id); }}>
+          <ThemeTile theme={id} />
+          <span>{t(themes[id].name)}</span>
+          {id === theme && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+        </button>)}
+      </div>
+      <div className="music-modes" role="group" aria-label={t('Chế độ chuyển động')}>
+        <button type="button" aria-pressed={mode === 'audio'} onClick={() => switchMode('audio')}><AudioLines size={15} />{t('Theo nhạc')}</button>
+        <button type="button" aria-pressed={mode === 'ambient'} onClick={() => switchMode('ambient')}><Wind size={15} />{t('Tự chạy')}</button>
+      </div>
+      {(problem || !available) && <div role="status" className="music-status problem">{status}</div>}
       {available && <>
         <div className="music-levels" role="group" aria-label={t('Mức hiệu ứng')}>
           {levels.map(({ id, title, icon: Icon }) =>
@@ -106,7 +150,6 @@ export function MusicControl() {
               setLevel(id); save('level', id);
             }}><Icon size={15} />{t(title)}</button>)}
         </div>
-        <div className="music-hint">{t(levels.find(x => x.id === level)!.hint)}</div>
         <label className="music-strength">
           {t('Cường độ')}
           <input type="range" min="20" max="160" step="5" value={strength} onChange={e => {
@@ -117,14 +160,14 @@ export function MusicControl() {
           }} />
           <span>{strength}%</span>
         </label>
-        <p>{system
-          ? t('Phát nhạc trên YouTube hoặc ứng dụng khác. Amee phân tích âm thanh hệ thống ngay trên máy, không dùng mic hay lưu âm thanh.')
-          : t('Chọn thẻ YouTube và bật chia sẻ âm thanh của thẻ. Amee chỉ phân tích âm thanh ngay trên máy.')}</p>
+        <p>{mode === 'ambient' ? t('Chuyển động liên tục, không cần phát nhạc hay chia sẻ âm thanh.')
+          : system ? t('Theo âm thanh Windows. Không dùng mic hay lưu bản ghi.')
+          : t('Chọn thẻ YouTube và bật chia sẻ âm thanh của thẻ.')}</p>
         <div className="music-actions">
-          <button type="button" className={active ? 'active' : ''} onClick={toggle}>
+          <button type="button" className={active ? 'active' : ''} onClick={() => session.current ? stop() : void start(mode)}>
             <Power size={14} />{t(active ? 'Tắt hiệu ứng' : 'Bật hiệu ứng')}
           </button>
-          <a href="https://www.youtube.com/" target="_blank" rel="noreferrer">{t('Mở YouTube')}<ArrowUpRight size={15} /></a>
+          {mode === 'audio' && <a href="https://www.youtube.com/" target="_blank" rel="noreferrer">{t('Mở YouTube')}<ArrowUpRight size={15} /></a>}
         </div>
       </>}
     </div>

@@ -1,11 +1,16 @@
 /* The layers stay on the prompt edge and title bar. Only transform and opacity move. */
 .topbar, .agent-composer, .co-composer, .st-composer { position: relative; }
+:root[data-music] {
+  --work-start: var(--music-0);
+  --work-mid: var(--music-1);
+  --work-end: var(--music-3);
+}
 .typing-edge {
   position: absolute; pointer-events: none; user-select: none; z-index: 2;
   left: 8px; right: 8px; top: -23px; height: 30px; overflow: clip;
   display: none; opacity: 0;
   transition: opacity .42s ease .16s, display .58s allow-discrete;
-  background: linear-gradient(90deg, transparent, #c8f67b88, #71f6d788, transparent) 50% 22px / 100% 1px no-repeat;
+  background: linear-gradient(90deg, transparent, var(--work-start, #c8f67b88), var(--work-end, #71f6d788), transparent) 50% 22px / 100% 1px no-repeat;
 }
 /* Keep one timeline for the entire draft, including pauses between keystrokes. */
 :root[data-work-typing] .typing-edge:has(~ :is(textarea, input):focus:not(:placeholder-shown)) {
@@ -13,7 +18,7 @@
   @starting-style { opacity: 0; }
 }
 .typing-edge i {
-  --spark: #9df6ad;
+  --spark: var(--work-mid, #9df6ad);
   position: absolute; width: 58%; height: 100%; left: 21%; top: 0;
   animation: typing-glide 4.2s ease-in-out infinite alternate;
   background:
@@ -28,20 +33,20 @@
 .typing-edge i::before { left: 9%; transform: rotate(-2deg); }
 .typing-edge i::after { right: 9%; transform: rotate(2deg); }
 :root[data-work-effects=vivid] .typing-edge i {
-  --spark: #71f6d7;
+  --spark: var(--work-mid, #71f6d7);
   background:
     radial-gradient(circle at 18% 45%, var(--spark) 1px, transparent 1.5px),
     radial-gradient(circle at 35% 15%, #fff 1px, transparent 1.8px),
     radial-gradient(circle at 42% 33%, var(--spark) 1px, transparent 1.6px),
     radial-gradient(circle at 61% 47%, #fff 1px, transparent 1.5px),
-    radial-gradient(circle at 72% 27%, #be9bff 1.4px, transparent 2px),
+    radial-gradient(circle at 72% 27%, var(--work-end, #be9bff) 1.4px, transparent 2px),
     radial-gradient(circle at 85% 51%, var(--spark) 1px, transparent 1.4px),
     radial-gradient(ellipse 50% 45% at 50% 75%, color-mix(in srgb, var(--spark) 54%, transparent), transparent),
-    linear-gradient(90deg, transparent, #c8f67b 27%, white, var(--spark) 64%, #be9bff 80%, transparent) 50% 21px / 100% 2px no-repeat;
+    linear-gradient(90deg, transparent, var(--work-start, #c8f67b) 27%, white, var(--spark) 64%, var(--work-end, #be9bff) 80%, transparent) 50% 21px / 100% 2px no-repeat;
 }
 .work-trail {
   position: absolute; bottom: -1px; left: 0; width: 100%; height: 8px; pointer-events: none; overflow: clip;
-  background: linear-gradient(90deg, transparent, #cef97499, #65f6dfaa, transparent) bottom / 100% 1px no-repeat;
+  background: linear-gradient(90deg, transparent, var(--work-start, #cef97499), var(--work-mid, #65f6dfaa), transparent) bottom / 100% 1px no-repeat;
   transition: opacity .35s ease;
 }
 .work-trail[data-phase=idle] {
@@ -59,7 +64,7 @@
   transition: opacity .35s ease;
   background:
     radial-gradient(ellipse 46% 94% at 56% 100%, #98ffb16b, transparent),
-    linear-gradient(90deg, transparent, #ccf875, #eeffd9 56%, #82f8f7, transparent) bottom / 100% 2px no-repeat;
+    linear-gradient(90deg, transparent, var(--work-start, #ccf875), #eeffd9 56%, var(--work-mid, #82f8f7), transparent) bottom / 100% 2px no-repeat;
   animation: work-drift 6s ease-in-out infinite alternate;
 }
 .work-trail[data-phase=running] i:first-child { display: block; }
@@ -68,7 +73,7 @@
   animation: work-drift 5s ease-in-out infinite alternate-reverse;
   background:
     radial-gradient(ellipse 42% 97% at 47% 100%, #9189ffb3, transparent),
-    linear-gradient(90deg, transparent, #70f4fa, white 47%, #cd86ff, transparent) bottom / 100% 2px no-repeat;
+    linear-gradient(90deg, transparent, var(--work-mid, #70f4fa), white 47%, var(--work-end, #cd86ff), transparent) bottom / 100% 2px no-repeat;
 }
 /* 32% wide, so 212.5% of its own width reaches the far edge without leaving the bar. */
 @keyframes work-drift { from { transform: translateX(0); } to { transform: translateX(212.5%); } }

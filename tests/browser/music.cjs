@@ -7,7 +7,7 @@ const path = require('node:path');
 const { _electron, expect } = require('@playwright/test');
 const { ProjectStore } = require('../../desktop/projects.cjs');
 
-test('music graphics respond to audio, settle on pause, and release capture', { timeout: 45000 }, async t => {
+test('music graphics respond to audio, settle on pause, and release capture', { timeout: 75000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-music-'));
   const profile = path.join(dir, 'profile'), project = path.join(dir, 'Aurora');
   fs.mkdirSync(project);
@@ -25,6 +25,20 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   const page = await app.firstWindow();
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
+  // Read back a copy so repeated pixel checks never change the acceleration
+  // mode of the live surface. Exercise the DOM canvas fallback separately.
+  await page.addInitScript(disable => {
+    if (disable) window.OffscreenCanvas = undefined;
+    window.readScene = (canvas, x, y, width, height) => {
+      const copy = document.createElement('canvas');
+      copy.width = width;
+      copy.height = height;
+      const ctx = copy.getContext('2d');
+      ctx.drawImage(canvas, -x, -y);
+      return ctx.getImageData(0, 0, width, height).data;
+    };
+  }, !!process.env.AMEE_TEST_CANVAS_FALLBACK);
+  await page.reload();
   page.setDefaultTimeout(6000);
   const trigger = page.locator('.music-button');
   const panel = page.locator('.music-panel');
@@ -46,6 +60,73 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect(panel).toBeHidden();
   await page.setViewportSize({ width: 1360, height: 850 });
   await capture('idle');
+
+  // Ambient scenes must work even when system audio capture is unavailable.
+  await page.evaluate(() => {
+    window.captureRequests = 0;
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      window.captureRequests++;
+      throw new Error('unexpected capture');
+    };
+  });
+  const select = name => panel.getByRole('button', { name, exact: true }).click();
+  const scene = page.locator('.music-field');
+  await trigger.click();
+  await select('Tự chạy');
+  await toggle.click();
+  await state('playing');
+  const fieldHandle = await scene.elementHandle();
+  const scenes = [['aurora','Cực quang'], ['galaxy','Ngân hà'], ['tide','Thủy triều'],
+    ['sunset','Hoàng hôn'], ['neon','Phố neon'], ['blossom','Hoa đào']];
+  for (const [id, name] of scenes) {
+    await select(name);
+    await expect(scene).toHaveAttribute('data-theme', id);
+    assert.ok(await scene.evaluate((el, original) => el === original, fieldHandle));
+    await page.keyboard.press('Escape');
+    // Sample the transition, not just the final scene. An empty frame between
+    // two moving scenes would otherwise pass the animation check below.
+    const continuous = await scene.evaluate(async canvas => {
+      const copy = document.createElement('canvas');
+      copy.width = 136;
+      copy.height = 85;
+      const ctx = copy.getContext('2d', { willReadFrequently: true });
+      const start = performance.now();
+      do {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        ctx.clearRect(0, 0, copy.width, copy.height);
+        ctx.drawImage(canvas, 0, 0, copy.width, copy.height);
+        if (!Number(getComputedStyle(canvas).opacity) ||
+            !ctx.getImageData(0, 0, copy.width, copy.height).data.some(v => v !== 0)) return false;
+      } while (performance.now() - start < 350);
+      return true;
+    });
+    assert.ok(continuous, id + ' should stay visible throughout the transition');
+    await capture('theme-' + id);
+    const moving = await scene.evaluate(async canvas => {
+      const pixels = () => window.readScene(canvas,0,canvas.height-120,240,120);
+      const a = pixels();
+      await new Promise(resolve => setTimeout(resolve,160));
+      const b = pixels();
+      return a.some((v,i) => Math.abs(v-b[i]) > 6);
+    });
+    assert.ok(moving, id + ' should animate without music');
+    await trigger.click();
+  }
+  await fieldHandle.dispose();
+  await capture('themes-ambient');
+  assert.equal(await page.evaluate(() => window.captureRequests), 0);
+  await toggle.click();
+  await state('off');
+  await expect(scene).toHaveCount(0);
+  await page.reload();
+  await state('off');
+  await trigger.click();
+  for (const name of ['Tự chạy','Hoa đào']) {
+    await expect(panel.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true');
+  }
+  await select('Theo nhạc');
+  await select('Cực quang');
+  await page.keyboard.press('Escape');
 
   // Only opt into the actual Windows device in a dedicated local smoke test.
   if (process.env.AMEE_TEST_SYSTEM_AUDIO) {
@@ -108,8 +189,7 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
     await expect(field).toHaveAttribute('data-level', level);
     await expect(field).toHaveCSS('pointer-events', 'none');
     await expect.poll(() => field.evaluate(c => {
-      const ctx = c.getContext('2d');
-      return ctx.getImageData(0, c.height - 60, 100, 60).data.some(x => x !== 0);
+      return window.readScene(c,0,c.height-60,100,60).some(x => x !== 0);
     })).toBe(true);
     await capture('music-controls-' + level);
     await page.keyboard.press('Escape');
@@ -121,6 +201,13 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await switchLevel('low', 'Thấp');
   await switchLevel('high', 'Cao');
   await switchLevel('max', 'Max');
+  await page.evaluate(() => { window.firstStream = window.testAudio.stream; });
+  await trigger.click();
+  await select('Ngân hà');
+  await expect(field).toHaveAttribute('data-theme', 'galaxy');
+  await select('Cực quang');
+  assert.equal(await page.evaluate(() => window.firstStream === window.testAudio.stream), true);
+  await page.keyboard.press('Escape');
   await expect(field).toHaveCSS('opacity', '1');
   const originalField = await field.elementHandle();
   await volume(0);
@@ -218,8 +305,8 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect.poll(() => field.evaluate(c => {
     const r = document.querySelector('.st-stage').getBoundingClientRect();
     const x = c.width / window.innerWidth, y = c.height / window.innerHeight;
-    const pixels = c.getContext('2d').getImageData((r.x+4)*x, (r.y+4)*y, (r.width-8)*x, (r.height-8)*y);
-    return pixels.data.some(v => v !== 0);
+    const pixels = window.readScene(c,(r.x+4)*x,(r.y+4)*y,(r.width-8)*x,(r.height-8)*y);
+    return pixels.some(v => v !== 0);
   })).toBe(false);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => level()).toBeLessThan(.8);

@@ -45,6 +45,18 @@ test('music settles in silence, respects reduced motion and resumes without a ph
   assert.ok(sample(bins, 33, 1, false).phase > phase);
 });
 
+test('quiet sustained audio keeps motion at fast display refresh rates', () => {
+  const bins = new Float32Array(1024).fill(-Infinity);
+  bins[4] = -76;
+  for (const dt of [12, 16, 33]) {
+    const sample = music.createSpectrum(48000, 2048);
+    for (let elapsed = 0; elapsed < 1000; elapsed += dt) sample(bins, dt, 1, false);
+    const frame = sample(bins, dt, 1, false);
+    assert.equal(frame.visibility, 1);
+    assert.ok(frame.phase > 1.3);
+  }
+});
+
 test('brief rests keep the scene lit and longer silence fades it gradually', () => {
   const sample = music.createSpectrum(48000, 2048);
   const bins = new Float32Array(1024).fill(-Infinity);

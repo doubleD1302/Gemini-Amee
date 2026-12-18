@@ -41,7 +41,9 @@ Open **Project** in the sidebar to group local folders and chats, choose a prima
 
 **Studio → Create with AI** queues each request in the background. Check progress in **Queue** and choose **Review designs** when the three previews are ready. Select one, describe any changes and choose **Revise design**. Compare versions, revise again or choose **Approve and build**. Cancel to leave your library unchanged. Generating previews and requesting revisions each use a CLI turn.
 
-Choose **Music → Turn on** in the top bar to make the interface respond to Windows playback, including YouTube and other apps. Choose **Low**, **High** or **Max** and adjust the intensity. Amee remembers these settings and processes audio locally without using the microphone or saving a recording.
+Open **Music** in the top bar to preview **Aurora**, **Galaxy**, **Tide**, **Sunset**, **Blossom** or **Neon city**. You can switch themes during playback.
+
+Choose **Ambient → Turn on** for continuous motion without audio capture. Choose **With music → Turn on** to follow Windows playback, including YouTube. Amee processes sound locally without using the microphone or saving a recording. It remembers your theme, mode, level (**Low**, **High** or **Max**) and intensity. Effects start off each time you open Amee.
 
 Open **Effects** (the sparkle icon next to **Music**) to preview and toggle typing, button and task feedback individually. **Gentle** is the default. Choose **Vivid** for more color and sparks or **Off** to disable all three. A light beneath the top bar moves while any project has work running, turns amber when only approvals remain and fades when idle. These effects work independently of music. With reduced motion enabled in Windows, only a static task indicator appears.
 
