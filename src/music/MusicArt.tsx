@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { AmeeLogo } from '../components/AmeeLogo';
 import { ambient, quietSpectrum, type Spectrum } from './audio';
-import { drawScene, gradient, themes, type MusicLevel, type Theme } from './scenes';
+import { gradient, themes, type MusicLevel, type Theme } from './art';
+import { drawScene } from './scenes';
 import { createPainter } from './field';
 import './music.css';
 
@@ -9,14 +9,14 @@ import './music.css';
 const idle = quietSpectrum();
 const paints = new Set<() => void>();
 let sound = idle;
-let style: { theme: Theme; level: MusicLevel; intensity: number } = { theme: 'aurora', level: 'high', intensity: 1 };
+let style = { theme: 'aurora' as Theme, level: 'high' as MusicLevel, intensity: 1, expanded: false };
 export function paintMusic(frame: Spectrum = idle) {
   sound = frame;
   for (const paint of paints) paint();
 }
 
-export function configureMusic(theme: Theme, level: MusicLevel, intensity: number) {
-  style = { theme, level, intensity };
+export function configureMusic(theme: Theme, level: MusicLevel, intensity: number, expanded: boolean) {
+  style = { theme, level, intensity, expanded };
   paintMusic(sound);
 }
 
@@ -64,15 +64,20 @@ export function MusicCanvas({ kind, preview = false, level, theme }: { kind: Kin
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const scene = isScene ? createPainter(ctx, kind === 'field') : undefined;
+    const inPanel = !!canvas.closest('.music-preview');
     let w = 0, h = 0, dpi = 1;
     let demo: AbortController | undefined;
+    let target = 0, pan = 0;
+    const move = (event: PointerEvent) => { target = 2*event.clientX/innerWidth - 1; };
+    const center = () => { target = 0; };
     let sample = idle, visible = false, previewing = false;
     const paint = () => {
-      if (!visible || !w || !h || document.hidden) return;
+      if (!visible || !w || !h || document.hidden || (style.expanded && !inPanel)) return;
       const s = previewing ? sample : sound;
       const { level, theme } = style;
       if (scene) {
-        scene(w, h, level, theme, s);
+        pan = s.reduced || !s.visibility ? 0 : pan + (target-pan)*.067;
+        scene(w, h, level, theme, s, pan);
         if (kind === 'field') {
           const opacity = (level === 'low' ? .52 : level === 'high' ? .82 : 1)
             * (s.reduced ? .52 : 1) * Math.min(1, .22 + .78*style.intensity);
@@ -89,8 +94,7 @@ export function MusicCanvas({ kind, preview = false, level, theme }: { kind: Kin
       w = contentRect.width;
       h = contentRect.height;
       if (!w || !h) return;
-      dpi = kind === 'field' ? Math.min(1.25, devicePixelRatio, Math.sqrt(1280000 / (w*h)))
-        : Math.min(devicePixelRatio, 2);
+      dpi = Math.min(kind === 'field' ? 1.25 : 2, devicePixelRatio, Math.sqrt(1280000 / (w*h)));
       canvas.width = Math.max(1, Math.round(w*dpi));
       canvas.height = Math.max(1, Math.round(h*dpi));
       ctx.setTransform(canvas.width/w, 0, 0, canvas.height/h, 0, 0);
@@ -113,7 +117,13 @@ export function MusicCanvas({ kind, preview = false, level, theme }: { kind: Kin
     });
     size.observe(canvas);
     observer.observe(canvas);
+    if (scene) {
+      window.addEventListener('pointermove', move, { passive: true });
+      window.addEventListener('blur', center);
+    }
     return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('blur', center);
       visible = false;
       previewControl.current = null;
       demo?.abort();
@@ -129,7 +139,6 @@ export function MusicCanvas({ kind, preview = false, level, theme }: { kind: Kin
 export function MusicArt({ preview = false }: { preview?: boolean }) {
   return <div className="music-art" aria-hidden="true">
     <MusicCanvas kind="wave" preview={preview} />
-    <AmeeLogo className="music-mark" size={56} />
   </div>;
 }
 

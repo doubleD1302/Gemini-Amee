@@ -92,3 +92,20 @@ test('drum attacks trigger pulses while sustained notes and reduced motion do no
   assert.ok(sample(bins, 50, 1, false).pulse > .6);
   assert.equal(sample(bins, 50, 1, true).pulse, 0);
 });
+
+test('a kick launches one ripple that finishes across a rest and stops with reduced motion', () => {
+  const sample = music.createSpectrum(48000, 2048);
+  const bins = new Float32Array(1024).fill(-Infinity);
+  bins[4] = -18;
+  const frame = sample(bins, 50, 1, false);
+  assert.equal(frame.ripple, 0);
+  assert.ok(frame.impact > .8);
+  bins[4] = -Infinity;
+  for (let i = 0; i < 8; i++) sample(bins, 50, 1, false);
+  assert.ok(frame.ripple > .45 && frame.ripple < .5);
+  for (let i = 0; i < 13; i++) sample(bins, 50, 1, false);
+  assert.equal(frame.ripple, 1);
+  bins[4] = -18;
+  assert.equal(sample(bins, 50, 1, false).ripple, 0);
+  assert.equal(sample(bins, 50, 1, true).ripple, 1);
+});

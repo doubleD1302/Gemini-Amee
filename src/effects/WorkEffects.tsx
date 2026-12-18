@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { Feather, Keyboard, MousePointerClick, Orbit, Pause, Play, Power, Sparkles, X } from 'lucide-react';
 import { t } from '../i18n';
 import type { WorkspaceActivity } from '../types';
-import { listenForClicks } from './feedback';
+import { listenForClicks, listenForTyping } from './feedback';
 import './effects.css';
 
 type Phase = NonNullable<WorkspaceActivity['phase']>;
@@ -31,7 +31,7 @@ function read(): Preferences {
 }
 
 export const TypingEdge = memo(function TypingEdge() {
-  return <span className="typing-edge" aria-hidden="true"><i /></span>;
+  return <span className="typing-edge" aria-hidden="true"><i /><canvas /></span>;
 });
 
 function Trail({ phase }: { phase: Phase }) {
@@ -56,25 +56,7 @@ function Preview({ enabled, tasks }: { enabled: boolean; tasks: boolean }) {
   }, [tasks]);
 
   return <div className="work-preview" ref={preview}>
-    <div className="work-sky" aria-hidden="true">
-      <svg className="work-ribbons" viewBox="0 0 320 64" fill="none">
-        <defs>
-          <linearGradient id="work-ink">
-            <stop stopColor="#c8f169" stopOpacity="0" /><stop offset=".25" stopColor="#c8f169" />
-            <stop offset=".7" stopColor="#72efda" /><stop offset="1" stopColor="#b699ff" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <g stroke="url(#work-ink)">
-          <circle cx="160" cy="32" r="21" strokeOpacity=".6" />
-          {[0, 1, 2, 3, 4, 5, 6].map(i => <path key={i} opacity={i ? .16 + i * .05 : .9}
-            d={`M0 34 Q34 ${12+i*7} 66 33 T134 32 M186 32 Q218 ${6+i*7} 254 31 T320 30`} />)}
-        </g>
-        <g fill="#ecffbe"><circle cx="55" cy="28" r="1.7" /><circle cx="116" cy="42" r="1.3" />
-          <circle cx="207" cy="21" r="1.5" /><circle cx="277" cy="38" r="1.5" /></g>
-      </svg>
-      <Sparkles size={22} strokeWidth={1.6} />
-      <Trail phase={tasks && playing ? 'running' : 'idle'} />
-    </div>
+    <Trail phase={tasks && playing ? 'running' : 'idle'} />
     <div className="work-sample">
       <div>
         <TypingEdge />
@@ -125,6 +107,10 @@ export const WorkEffects = memo(function WorkEffects({ phase }: { phase: Phase }
   useEffect(() => {
     if (live && !reduce && clicks) return listenForClicks(level === 'vivid');
   }, [live, reduce, clicks, level]);
+
+  useEffect(() => {
+    if (live && !reduce && typing) return listenForTyping(level === 'vivid');
+  }, [live, reduce, typing, level]);
 
   function change(patch: Partial<Preferences>) {
     const next = { ...prefs, ...patch };

@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, AudioLines, Power, X, Waves, Orbit, Sparkles, Check, Wind } from 'lucide-react';
+import { ArrowUpRight, AudioLines, Power, X, Waves, Orbit, Sparkles, Check, Wind, Maximize2, Minimize2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { ambient, listen, type MusicStatus } from './audio';
 import { MusicArt, MusicCanvas, ThemeTile, configureMusic, paintMusic } from './MusicArt';
-import { themeIds, themes, type MusicLevel, type Theme } from './scenes';
+import { themeIds, themes, type MusicLevel, type Theme } from './art';
 
 type Mode = 'audio' | 'ambient';
 
@@ -32,6 +32,7 @@ const messages = {
 
 export function MusicControl() {
   const [state, setState] = useState<MusicStatus>('off');
+  const [expanded, setExpanded] = useState(false);
   const [strength, setStrength] = useState(() => Math.min(160, Math.max(20, Number(preference('strength')) || 100)));
   const [level, setLevel] = useState<MusicLevel>(() => {
     const stored = preference('level');
@@ -45,6 +46,7 @@ export function MusicControl() {
   const intensity = useRef(strength / 100);
   const session = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const expand = useRef<HTMLButtonElement>(null);
   const system = window.studio.systemAudio;
   const audioAvailable = system !== false && !!navigator.mediaDevices?.getDisplayMedia;
   const active = state === 'playing' || state === 'waiting' || state === 'starting';
@@ -60,7 +62,16 @@ export function MusicControl() {
       themes[theme].colors.forEach((_, i) => root.style.removeProperty('--music-' + i));
     };
   }, [level, theme, state]);
-  useLayoutEffect(() => configureMusic(theme, level, strength / 100), [theme, level, strength]);
+  useLayoutEffect(() => configureMusic(theme, level, strength / 100, expanded), [theme, level, strength, expanded]);
+
+  function selectTheme(id: Theme) {
+    setTheme(id);
+    save('theme', id);
+  }
+
+  function stepTheme(direction: number) {
+    selectTheme(themeIds[(themeIds.indexOf(theme) + direction + themeIds.length) % themeIds.length]);
+  }
 
   function stop(next: MusicStatus = 'off') {
     session.current?.abort();
@@ -119,20 +130,55 @@ export function MusicControl() {
       <MusicCanvas kind="meter" />
       <span>{t('Nhịp nhạc')}</span>
     </button>
-    <div popover="auto" id="music-options" className="music-panel" role="dialog" aria-labelledby="music-title">
+    <div popover="auto" id="music-options" className="music-panel" role="dialog" aria-labelledby="music-title"
+      data-expanded={expanded}
+      onToggle={e => { if (e.newState === 'closed') setExpanded(false); }}
+      onKeyDown={e => {
+        if (!expanded) return;
+        if (e.key === 'Tab') {
+          // A popover is non-modal. Keep Tab out of the hidden workspace
+          // only while the scene covers the whole window.
+          const last = e.currentTarget.querySelector<HTMLButtonElement>('.music-navigation button:last-child');
+          if (e.target === (e.shiftKey ? expand.current : last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : expand.current)?.focus();
+          }
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepTheme(e.key === 'ArrowLeft' ? -1 : 1);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          expand.current?.focus();
+          setExpanded(false);
+        }
+      }}>
       <div className="music-head">
         <AudioLines size={17} />
         <strong id="music-title">{t('Hiệu ứng chuyển động')}</strong>
         {!problem && available && <span role="status" className={'music-status' + (active ? ' on' : '')}>{status}</span>}
         <button type="button" aria-label={t('Đóng')} popoverTarget="music-options" popoverTargetAction="hide"><X size={16} /></button>
       </div>
-      <div className="music-preview">
+      <div className="music-preview" onPointerDown={e => {
+        if (expanded && e.target === e.currentTarget) {
+          e.preventDefault();
+          expand.current?.focus();
+        }
+      }}>
         <MusicArt preview={state !== 'playing'} />
-        {state !== 'playing' && <small>{t('Xem thử')}</small>}
+        {!expanded && state !== 'playing' && <small>{t('Xem thử')}</small>}
+        <button type="button" ref={expand} className="music-expand" onClick={() => setExpanded(!expanded)}
+          title={t(expanded ? 'Thu nhỏ cảnh' : 'Phóng to cảnh')} aria-expanded={expanded}>
+          {expanded ? <Minimize2 size={18} /> : <Maximize2 size={15} />}
+        </button>
+        {expanded && <div className="music-navigation">
+          <button type="button" title={t('Chủ đề trước')} onClick={() => stepTheme(-1)}><ChevronLeft size={20} /></button>
+          <span aria-live="polite">{t(themes[theme].name)}</span>
+          <button type="button" title={t('Chủ đề sau')} onClick={() => stepTheme(1)}><ChevronRight size={20} /></button>
+        </div>}
       </div>
       <div className="music-themes" role="group" aria-label={t('Chủ đề')}>
         {themeIds.map(id => <button key={id} type="button" aria-pressed={id === theme}
-          onClick={() => { setTheme(id); save('theme', id); }}>
+          onClick={() => selectTheme(id)}>
           <ThemeTile theme={id} />
           <span>{t(themes[id].name)}</span>
           {id === theme && <Check size={14} strokeWidth={3} aria-hidden="true" />}

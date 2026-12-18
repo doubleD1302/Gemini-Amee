@@ -1,5 +1,6 @@
 export function quietSpectrum() {
-  return { bass: 0, mid: 0, high: 0, phase: 0, pulse: 0, visibility: 0, reduced: false, bands: new Float32Array(48) };
+  return { bass: 0, mid: 0, high: 0, phase: 0, pulse: 0, ripple: 1, impact: 0,
+    visibility: 0, reduced: false, bands: new Float32Array(48) };
 }
 export type Spectrum = ReturnType<typeof quietSpectrum>;
 
@@ -35,9 +36,14 @@ export function createSpectrum(sampleRate: number, fftSize: number) {
     cooldown -= dt;
     // Detect attacks against the recent energy of this track. Sustained notes
     // must not trigger a continuous succession of beats.
+    // Travel time is independent of pitch and volume. The first wave can
+    // finish crossing the water even after the kick itself falls silent.
+    frame.ripple = reduce ? 1 : Math.min(1, frame.ripple + dt / 820);
     if (reduce || !audible) beat = 0;
     else if (cooldown <= 0 && level > floor * 1.22 + .09) {
       beat = Math.min(1, (level - floor) * 2);
+      frame.impact = beat;
+      frame.ripple = 0;
       cooldown = 260;
     } else beat *= Math.exp(-dt / 185);
     frame.pulse = reduce ? 0 : beat + (frame.pulse - beat) * Math.exp(-dt / 42);
@@ -151,6 +157,8 @@ export function ambient(signal: AbortSignal, strength: () => number, paint: (s: 
     s.mid = (.52 + .23*Math.sin(s.phase*.9 + 1)) * amplitude;
     s.high = (.42 + .18*Math.cos(s.phase*1.8)) * amplitude;
     s.pulse = reduced ? 0 : .22 * (1 + Math.sin(s.phase*2.4)) * amplitude;
+    s.ripple = reduced ? 1 : (s.phase * .191) % 1;
+    s.impact = .61*amplitude;
     for (let i=0; i<s.bands.length; i++) {
       s.bands[i] = amplitude * (.38 + .16*Math.sin(s.phase*1.7+i*.41) + .17*Math.sin(i*2.73 - s.phase));
     }

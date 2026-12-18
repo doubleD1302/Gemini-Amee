@@ -56,6 +56,24 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect(page.locator('.brand')).toBeInViewport({ ratio: 1 });
   await expect(panel.locator('a')).toHaveAttribute('href', 'https://www.youtube.com/');
   await capture('options');
+  // An enlarged preview should stay local even with audio mode selected.
+  await panel.locator('.music-expand').click();
+  await expect(panel).toHaveAttribute('data-expanded', 'true');
+  await expect(panel.locator('.music-wave')).toHaveCSS('width', '960px');
+  await page.keyboard.press('Shift+Tab');
+  await expect(panel.locator('.music-navigation button').last()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(panel.locator('.music-expand')).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(panel.locator('.music-navigation')).toContainText('Phố neon');
+  await page.keyboard.press('ArrowRight');
+  await expect(panel.locator('.music-navigation')).toContainText('Cực quang');
+  await page.waitForTimeout(500);
+  await capture('expanded');
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveAttribute('data-expanded', 'false');
+  await expect(panel.locator('.music-expand')).toBeFocused();
+  await state('off');
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await page.setViewportSize({ width: 1360, height: 850 });
@@ -205,6 +223,10 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await trigger.click();
   await select('Ngân hà');
   await expect(field).toHaveAttribute('data-theme', 'galaxy');
+  await panel.locator('.music-expand').click();
+  await panel.locator('.music-navigation button').first().click();
+  await page.keyboard.press('Escape');
+  await expect(panel.locator('.music-expand')).toBeFocused();
   await select('Cực quang');
   assert.equal(await page.evaluate(() => window.firstStream === window.testAudio.stream), true);
   await page.keyboard.press('Escape');

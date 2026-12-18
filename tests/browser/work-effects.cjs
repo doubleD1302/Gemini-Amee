@@ -57,9 +57,13 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   const sample = panel.getByRole('textbox');
   await sample.fill('Xin chào');
   assert.equal(await waves(), 1);
+  const impulse = () => panel.locator('.typing-edge canvas').evaluate(c =>
+    c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(v => v !== 0));
+  await expect.poll(impulse, { intervals: [30, 60, 90] }).toBe(true);
   const glide = await sample.evaluateHandle(el => el.parentElement.querySelector('.typing-edge i').getAnimations()[0]);
   await sample.pressSequentially(' Amee', { delay: 120 });
   await page.waitForTimeout(4100);
+  assert.equal(await impulse(), false);
   await expect(panel.getByRole('button', { name: 'Dừng thử' })).toBeVisible();
   assert.equal(await sample.evaluate((el, animation) => {
     const edge = el.parentElement.querySelector('.typing-edge');

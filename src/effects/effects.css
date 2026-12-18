@@ -1,4 +1,4 @@
-/* The layers stay on the prompt edge and title bar. Only transform and opacity move. */
+/* The prompt wave and task trail never cover the input text. */
 .topbar, .agent-composer, .co-composer, .st-composer { position: relative; }
 :root[data-music] {
   --work-start: var(--music-0);
@@ -26,24 +26,8 @@
     linear-gradient(90deg, transparent, var(--spark) 36%, #f4ffdd, var(--spark) 64%, transparent) 50% 21.5px / 100% 1.5px no-repeat;
 }
 @keyframes typing-glide { from { transform: translateX(-34%); } to { transform: translateX(34%); } }
-.typing-edge i::before, .typing-edge i::after {
-  content: ''; position: absolute; width: 50%; height: 7px; top: 17px;
-  border-top: 1px solid var(--spark); border-radius: 50%; opacity: .7;
-}
-.typing-edge i::before { left: 9%; transform: rotate(-2deg); }
-.typing-edge i::after { right: 9%; transform: rotate(2deg); }
-:root[data-work-effects=vivid] .typing-edge i {
-  --spark: var(--work-mid, #71f6d7);
-  background:
-    radial-gradient(circle at 18% 45%, var(--spark) 1px, transparent 1.5px),
-    radial-gradient(circle at 35% 15%, #fff 1px, transparent 1.8px),
-    radial-gradient(circle at 42% 33%, var(--spark) 1px, transparent 1.6px),
-    radial-gradient(circle at 61% 47%, #fff 1px, transparent 1.5px),
-    radial-gradient(circle at 72% 27%, var(--work-end, #be9bff) 1.4px, transparent 2px),
-    radial-gradient(circle at 85% 51%, var(--spark) 1px, transparent 1.4px),
-    radial-gradient(ellipse 50% 45% at 50% 75%, color-mix(in srgb, var(--spark) 54%, transparent), transparent),
-    linear-gradient(90deg, transparent, var(--work-start, #c8f67b) 27%, white, var(--spark) 64%, var(--work-end, #be9bff) 80%, transparent) 50% 21px / 100% 2px no-repeat;
-}
+.typing-edge canvas { position: absolute; inset: 0; width: 100%; height: 30px; }
+:root[data-work-effects=vivid] .typing-edge i { --spark: var(--work-mid, #71f6d7); }
 .work-trail {
   position: absolute; bottom: -1px; left: 0; width: 100%; height: 8px; pointer-events: none; overflow: clip;
   background: linear-gradient(90deg, transparent, var(--work-start, #cef97499), var(--work-mid, #65f6dfaa), transparent) bottom / 100% 1px no-repeat;
@@ -65,16 +49,21 @@
   background:
     radial-gradient(ellipse 46% 94% at 56% 100%, #98ffb16b, transparent),
     linear-gradient(90deg, transparent, var(--work-start, #ccf875), #eeffd9 56%, var(--work-mid, #82f8f7), transparent) bottom / 100% 2px no-repeat;
-  animation: work-drift 6s ease-in-out infinite alternate;
+  animation: work-drift 4.6s cubic-bezier(.42,0,.35,1) infinite alternate;
 }
 .work-trail[data-phase=running] i:first-child { display: block; }
 :root[data-work-effects=vivid] .work-trail[data-phase=running] i:last-child { display: block; }
 .work-trail i:last-child {
-  animation: work-drift 5s ease-in-out infinite alternate-reverse;
+  animation: work-drift 3.2s cubic-bezier(.42,0,.35,1) infinite alternate-reverse;
   background:
     radial-gradient(ellipse 42% 97% at 47% 100%, #9189ffb3, transparent),
     linear-gradient(90deg, transparent, var(--work-mid, #70f4fa), white 47%, var(--work-end, #cd86ff), transparent) bottom / 100% 2px no-repeat;
 }
+.work-trail i::before {
+  content: ''; position: absolute; width: 12px; height: 3px; bottom: 0; left: 56%;
+  border-radius: 4px; background: #f3fff4; box-shadow: 0 0 8px 1px var(--work-mid, #c8f169);
+}
+.work-trail i:last-child::before { left: 47%; width: 6px; }
 /* 32% wide, so 212.5% of its own width reaches the far edge without leaving the bar. */
 @keyframes work-drift { from { transform: translateX(0); } to { transform: translateX(212.5%); } }
 .work-trail[data-phase=idle] i { transition: display .7s allow-discrete; }
@@ -114,21 +103,11 @@
 .work-heading button:hover, .work-levels button:hover { color: var(--text-main); background: var(--bg-elev-3); }
 .work-preview {
   background: var(--bg-surface); margin: 12px 0; border: 1px solid var(--border-medium); border-radius: 12px;
-  overflow: clip;
+  position: relative; overflow: clip;
 }
-.work-sky {
-  position: relative; height: 67px; display: flex; align-items: center; justify-content: center; gap: 16px;
-  color: #d8ff98;
-  background:
-    radial-gradient(ellipse at 50% 110%, #87fce72d, transparent 68%),
-    radial-gradient(ellipse at 12% 105%, #aafb6921, transparent 70%),
-    radial-gradient(ellipse at 90% 110%, #9a99fc24, transparent 60%);
-}
-.work-sky::before { content: ''; position: absolute; inset: 0; background: radial-gradient(#c5f8cc2b .8px, transparent 1px) center / 11px 11px; mask-image: linear-gradient(90deg, black, transparent 47%, transparent 53%, black); }
-.work-ribbons { position: absolute; inset: 0; width: 100%; height: 100%; }
-.work-sky .work-trail { bottom: 0; }
-.work-sky .work-trail i { animation-duration: 3.2s; }
-.work-sample { display: flex; align-items: center; padding: 12px; gap: 8px; }
+.work-preview .work-trail { bottom: auto; top: 0; transform: scaleY(-1); }
+.work-preview .work-trail i { animation-duration: 2.6s; }
+.work-sample { display: flex; align-items: center; padding: 24px 12px 14px; gap: 8px; }
 .work-sample > div { flex: 1; min-width: 0; position: relative; }
 .work-sample input { width: 100%; height: 34px; padding: 0 10px; border-radius: 8px; font-size: 12px; color: var(--text); background: var(--bg-surface-elevated); border: 1px solid var(--border-medium); }
 .work-sample input:focus { border-color: #c8f16988; outline: none; box-shadow: none; }

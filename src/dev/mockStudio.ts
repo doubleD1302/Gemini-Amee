@@ -365,6 +365,8 @@ const inboxSnap = (): InboxSnapshot => ({ items: mockInbox, unread: mockInbox.fi
 const inboxEmit = () => { const snap = inboxSnap(); inboxListeners.forEach(fn => fn(snap)); return snap; };
 
 const handlers: Record<string, unknown> = {
+  systemAudio: undefined,
+  onWindowHidden: (notify: (hidden: boolean) => void) => { notify(false); return noop; },
   cli,
   prepare: async (question: string) => ({ prompt: `[prompt giả] ${question}`, included: ['package.json', 'src/App.tsx'], totalFiles: files.length, truncated: false, characters: 1200 }),
   send: async (question: string, _p?: string, _f?: boolean, opts?: { tool?: string }) => {

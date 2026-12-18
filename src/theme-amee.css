@@ -203,7 +203,7 @@ body, .agent-composer { background: var(--bg-app); }
 /* Màn hình chào: lời chào ở giữa, một hàng trạng thái nhỏ, gợi ý dạng viên, danh sách gần đây gọn */
 .welcome.welcome-plain { width: min(640px, calc(100% - 48px)); margin: 0 auto; padding: 12px 0 28px; display: flex; flex-direction: column; align-items: center; text-align: center; flex: 1 0 auto; justify-content: center; }
 .wp-hero { display: flex; width: 100%; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 16px; }
-.wp-hero .music-art { width: min(850px, 98cqw); margin-bottom: -4px; }
+.wp-hero .music-art { width: min(1040px, 100cqw); height: clamp(154px, 25vh, 284px); margin-bottom: -4px; }
 .wp-greeting { margin: 0; font: 600 clamp(25px, 5cqw, 34px)/1.2 var(--font-display); letter-spacing: -0.03em; color: var(--text-main); }
 .wp-sub { margin: 0; font-size: 14px; color: var(--text-dim); }
 .wp-sub b { color: var(--text-muted); font-weight: 500; }
@@ -409,7 +409,7 @@ body, .agent-composer { background: var(--bg-app); }
   .wp-hero { gap: 7px; margin-bottom: 12px; }
   .wp-status { margin-bottom: 14px; }
   .wp-prompts button { padding-block: 9px; }
-  .wp-hero .music-art { height: 14vh; }
+  .wp-hero .music-art { height: 19vh; }
 }
 
 /* "Chạy Agent bằng": Gemini Web / Codex / Antigravity / OpenCode (khung nhập Agent và khung CLI) */

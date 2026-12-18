@@ -1,5 +1,6 @@
 import type { Spectrum } from './audio';
-import { context2d, drawScene, makeCanvas, type Ctx, type MusicLevel, type Theme } from './scenes';
+import { context2d, makeCanvas, type Ctx, type MusicLevel, type Theme } from './art';
+import { drawScene } from './scenes';
 
 const excluded = [
   '.studio .st-stage', '.studio .draft-view', '.studio .draft-3d', '.studio .st-assets:not([hidden])',
@@ -28,7 +29,7 @@ export function createPainter(ctx: CanvasRenderingContext2D, field: boolean) {
   let previous: ReturnType<typeof makeCanvas> | undefined;
   let changed = 0, lastTheme: Theme | undefined;
   let width = 0, height = 0;
-  return (w: number, h: number, level: MusicLevel, theme: Theme, sound: Spectrum) => {
+  return (w: number, h: number, level: MusicLevel, theme: Theme, sound: Spectrum, pan: number) => {
     if (width !== w || height !== h) {
       width = w; height = h;
       previous = undefined;
@@ -39,13 +40,13 @@ export function createPainter(ctx: CanvasRenderingContext2D, field: boolean) {
     }
     lastTheme = theme;
     ctx.clearRect(0, 0, w, h);
-    if (!field || sound.visibility) drawScene(ctx, w, h, sound, theme, level, field ? 'field' : 'hero');
+    if (!field || sound.visibility) drawScene(ctx, w, h, sound, theme, level, field ? 'field' : 'hero', pan);
     if (previous) {
-      const fade = (performance.now() - changed) / 280;
+      const fade = (performance.now() - changed) / 440;
       if (fade >= 1 || !sound.visibility || sound.reduced) previous = undefined;
       else {
         ctx.save();
-        ctx.globalAlpha = 1 - fade;
+        ctx.globalAlpha = 1 - fade*fade*(3 - 2*fade);
         // Blend premultiplied pixels without a brightness spike on overlap.
         ctx.globalCompositeOperation = 'destination-out';
         ctx.fillRect(0, 0, w, h);

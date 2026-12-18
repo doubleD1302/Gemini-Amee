@@ -45,11 +45,11 @@ Trong **Agent → Xem trước**, mở trang localhost, chọn ảnh mẫu PNG, 
 
 **Studio → Tạo bằng AI** đưa yêu cầu vào **Hàng chờ** để bạn tiếp tục làm việc. Theo dõi tiến trình rồi bấm **Xem mẫu** khi ba ảnh đã sẵn sàng. Chọn một ảnh, mô tả điều cần sửa rồi bấm **Chỉnh mẫu**. Bạn có thể so lại với bản cũ, sửa tiếp hoặc bấm **Chốt mẫu và tạo asset**. Hủy ở bước chọn mẫu sẽ giữ nguyên thư viện. Mỗi lần nhờ AI vẽ mẫu hoặc chỉnh mẫu đều dùng lượt CLI.
 
-Mở **Nhịp nhạc** trên thanh trên cùng và bấm vào một trong sáu chủ đề để xem thử chuyển động. Chọn **Cực quang**, **Ngân hà**, **Thủy triều**, **Hoàng hôn**, **Hoa đào** hoặc **Phố neon**. Bạn có thể đổi chủ đề ngay khi hiệu ứng đang chạy.
+Mở **Nhịp nhạc** trên thanh trên cùng để xem thử **Cực quang**, **Ngân hà**, **Thủy triều**, **Hoàng hôn**, **Hoa đào** hoặc **Phố neon**. Bấm **Phóng to cảnh** ở góc phải khung xem thử để xem trong toàn bộ cửa sổ. Di chuột để thay đổi góc nhìn, dùng **←** và **→** để chuyển cảnh, nhấn **Esc** để thu nhỏ. Bạn có thể đổi cảnh khi đang nghe nhạc.
 
 Chọn **Tự chạy → Bật hiệu ứng** để có chuyển động liên tục mà không cần phát nhạc. Chọn **Theo nhạc → Bật hiệu ứng** để đồng bộ với âm thanh trên Windows, kể cả YouTube. Amee phân tích âm thanh trên máy, không dùng mic hay lưu bản ghi. Ứng dụng ghi nhớ chủ đề, chế độ, mức **Thấp**, **Cao** hoặc **Max** và cường độ. Khi mở lại Amee, bạn chủ động bật hiệu ứng.
 
-**Hiệu ứng** (biểu tượng lấp lánh cạnh **Nhịp nhạc**) cho phép thử và bật riêng phản hồi khi gõ, khi bấm nút và khi có tác vụ. Amee mặc định dùng mức **Nhẹ**. Chọn **Rực rỡ** để thêm màu và hạt sáng hoặc **Tắt** để tắt cả ba. Dải sáng dưới thanh trên cùng chạy khi có việc đang xử lý ở bất kỳ dự án nào, chuyển vàng khi chỉ còn việc chờ duyệt và mờ đi khi không còn việc. Các hiệu ứng này hoạt động cả khi không phát nhạc. Nếu Windows bật giảm chuyển động, Amee chỉ hiện dải màu tĩnh cho tác vụ.
+**Hiệu ứng** (biểu tượng lấp lánh cạnh **Nhịp nhạc**) cho phép thử và bật riêng phản hồi khi gõ, khi bấm nút và khi có tác vụ. Sóng trên mép ô nhập cao dần khi bạn gõ nhanh. Amee mặc định dùng mức **Nhẹ**. Chọn **Rực rỡ** để sóng và độ nảy của nút rõ hơn hoặc **Tắt** để tắt cả ba. Dải sáng dưới thanh trên cùng chạy khi có việc đang xử lý ở bất kỳ dự án nào, chuyển vàng khi chỉ còn việc chờ duyệt và mờ đi khi không còn việc. Các hiệu ứng này hoạt động cả khi không phát nhạc. Nếu Windows bật giảm chuyển động, Amee chỉ hiện dải màu tĩnh cho tác vụ.
 
 ### Vẽ cùng Amee
 
