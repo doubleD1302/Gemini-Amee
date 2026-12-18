@@ -45,9 +45,9 @@ Open **Music → Scenes & music** in the top bar to preview **Aurora**, **Galaxy
 
 Choose **Ambient → Turn on** for continuous motion without audio capture. Choose **With music → Turn on** to follow Windows playback, including YouTube. Amee processes sound locally without using the microphone or saving a recording. It remembers your theme, mode, level (**Low**, **High** or **Max**) and intensity. Effects start off each time you open Amee.
 
-In **With music** mode, drum hits and other prominent attacks move the aurora, orbiting comets, ocean spray, sunbeams, petals or neon towers. The preview holds still while waiting for audio.
+When effects are on, the preview scene fills the window as a single background. In **With music** mode, bass moves the sea or aurora, midrange attacks light the lamps and treble brings out reflections or stars. The strip beneath the prompt shows the waveform and spectrum of the audio playing. The preview holds still while waiting for sound.
 
-Open **Music → Work effects** to preview and toggle typing, button and task feedback individually. Choose a theme here to change both the music scene and the feedback while you work. Try typing in the sample box. **Gentle** is the default. Choose **Vivid** for stronger motion or **Off** to disable all three. A light beneath the top bar moves while any project has work running, turns amber when only approvals remain and fades when idle. These effects work independently of music. With reduced motion enabled in Windows, only a static task indicator appears.
+Open **Music → Work effects** to preview and toggle typing, folder, click and task feedback individually. Press **Enter** in the sample box to see a sweep along the edge. Newly opened or added folders light up. Refresh the file list to pick up folders created outside Amee, including empty ones. Choose a theme here to change both the music scene and the feedback while you work. Try typing in the sample box. **Gentle** is the default. Choose **Vivid** for stronger motion or **Off** to disable all work effects. A light beneath the top bar moves while any project has work running, turns amber when only approvals remain and fades when idle. These effects work independently of music. With reduced motion enabled in Windows, only a static task indicator appears.
 
 ### Draw with Amee
 

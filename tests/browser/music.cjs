@@ -119,13 +119,33 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
       return true;
     });
     assert.ok(continuous, id + ' should stay visible throughout the transition');
+    await expect(page.locator('.wp-hero .music-wave')).toBeHidden();
+    await expect(scene).toHaveCSS('z-index','-1');
+    await page.waitForTimeout(165);
+    const covered = await scene.evaluate(canvas => {
+      const x = canvas.width, y = canvas.height;
+      return [[.5,.12],[.03,.71],[.5,.61],[.92,.82],[.5,.95]].every(([u,v]) =>
+        window.readScene(canvas,Math.floor(u*x),Math.floor(v*y),1,1)[3] > 245);
+    });
+    assert.ok(covered, id + ' should be continuous through the center and under the composer');
     await capture('theme-' + id);
     const moving = await scene.evaluate(async canvas => {
-      const pixels = () => window.readScene(canvas,0,canvas.height-120,240,120);
+      // Inspect motion across the whole composition. In particular the
+      // galaxy's moving disk is in the centre, far from the lower corners.
+      const copy = document.createElement('canvas');
+      copy.width = 340;
+      copy.height = 210;
+      const ctx = copy.getContext('2d', { willReadFrequently: true });
+      const pixels = () => {
+        ctx.drawImage(canvas,0,0,copy.width,copy.height);
+        return ctx.getImageData(0,0,copy.width,copy.height).data;
+      };
       const a = pixels();
       await new Promise(resolve => setTimeout(resolve,160));
       const b = pixels();
-      return a.some((v,i) => Math.abs(v-b[i]) > 6);
+      let changed = 0;
+      for (let i=0;i<a.length;i++) if (Math.abs(a[i]-b[i]) > 6) changed++;
+      return changed > 80;
     });
     assert.ok(moving, id + ' should animate without music');
     await trigger.click();
@@ -205,6 +225,32 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await state('playing');
   await expect.poll(level).toBeGreaterThan(.4);
   await expect.poll(stripVisible).toBe(true);
+  // Three short drum strokes above a quiet, held chord. The audio graph
+  // has no path to the speakers. Sample the visible response, not a timer.
+  const strokes = await page.evaluate(async () => {
+    const { ctx,gain } = window.testAudio;
+    const rim = document.querySelector('.music-rim');
+    const start = ctx.currentTime+.7;
+    gain.gain.value = .012;
+    for (let i=0;i<3;i++) {
+      const t = start+i*.5;
+      gain.gain.setValueAtTime(.105,t);
+      gain.gain.exponentialRampToValueAtTime(.012,t+.118);
+    }
+    const peaks = [0,0,0], rests = [1,1,1];
+    while (ctx.currentTime < start+1.47) {
+      await new Promise(requestAnimationFrame);
+      const time = ctx.currentTime-start;
+      if (time<0 || time>=1.5) continue;
+      const n = Math.floor(time/.5), opacity = Number(rim.style.opacity);
+      if (time% .5 < .25) peaks[n] = Math.max(peaks[n],opacity);
+      if (time% .5 > .32) rests[n] = Math.min(rests[n],opacity);
+    }
+    return peaks.map((v,i)=>Number((v-rests[i]).toFixed(2)));
+  });
+  t.diagnostic('Rim contrast for three 120 BPM strokes: '+strokes.join(', '));
+  assert.ok(strokes.every(v => v > .19));
+  await volume(.08);
   await page.mouse.move(50, 500);
   const field = page.locator('.music-field');
   const switchLevel = async (level, name) => {
@@ -327,19 +373,16 @@ test('music graphics respond to audio, settle on pause, and release capture', { 
   await expect(page.locator('.workspace-switch .music-strip')).toBeVisible();
   await expect(field).toHaveAttribute('data-level', 'max');
   await page.getByRole('button', { name: 'Tạo bằng AI', exact: true }).click();
-  await expect(page.locator('.st-new .music-art')).toBeVisible();
+  await expect(page.locator('.st-new .music-art')).toHaveCount(0);
+  await expect(field).toBeVisible();
+  await expect(page.locator('.studio')).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await expect.poll(() => page.locator('.st-new .music-rim').evaluate(el => Number(el.style.opacity))).toBeGreaterThan(.4);
   await page.locator('.st-new textarea').fill('Ngôi nhà gỗ bên hồ, ánh đèn vàng trong đêm');
   await page.evaluate(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations === 1).forEach(a => a.finish()));
   await capture('music-studio');
   await page.getByRole('button', { name: 'Vẽ cùng Amee', exact: true }).click();
   await expect(page.locator('.st-stage')).toBeVisible();
-  await expect.poll(() => field.evaluate(c => {
-    const r = document.querySelector('.st-stage').getBoundingClientRect();
-    const x = c.width / window.innerWidth, y = c.height / window.innerHeight;
-    const pixels = window.readScene(c,(r.x+4)*x,(r.y+4)*y,(r.width-8)*x,(r.height-8)*y);
-    return pixels.some(v => v !== 0);
-  })).toBe(false);
+  await expect(field).toBeHidden();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => level()).toBeLessThan(.8);
   await page.emulateMedia({ reducedMotion: 'no-preference' });

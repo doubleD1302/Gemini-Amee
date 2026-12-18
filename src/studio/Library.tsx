@@ -6,7 +6,7 @@ import { ArrowUp, Library as LibraryIcon, LayoutGrid, List, Sparkles, X, Box, Ch
 import { getUiLanguage, t } from '../i18n';
 import { BrainPicker, type Brain } from './Brain';
 import { useConcepts } from './Concepts';
-import { MusicArt, MusicRim } from '../music/MusicArt';
+import { MusicRim } from '../music/MusicArt';
 import { TypingEdge } from '../effects/WorkEffects';
 import { BlobImg, Menu, type Notify } from './EditorFrame';
 import { readImageFile } from './Inspector';
@@ -184,7 +184,6 @@ export function Library({ position, folders, tools, catalog, onCatalog, onOpen, 
         </div>
       </div>}
       {active==='ai' && <section className="st-new">
-        <MusicArt />
         <form className="st-composer big" onSubmit={e => { e.preventDefault(); if (!blocked) void submit(); }}>
           <MusicRim />
           <TypingEdge />

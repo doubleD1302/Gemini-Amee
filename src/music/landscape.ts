@@ -1,22 +1,23 @@
+import { clouds } from './atmosphere';
 import { disc, glow, noise, vertical, type Ctx, type Scene } from './art';
 
 const skies = {
   aurora: ['#03061b', '#09223e', '#17577c', '#84cbee'],
   galaxy: ['#040315', '#110e2c', '#32255b', '#9e78af'],
-  tide: ['#030d29', '#123776', '#488dc7', '#acdef4'],
+  tide: ['#050d2b', '#12396a', '#438caa', '#f7c9a0'],
   sunset: ['#311643', '#a33861', '#ff7850', '#ffce72'],
   blossom: ['#352346', '#98537a', '#fa91a2', '#ffe2b5'],
   neon: ['#060920', '#191148', '#682974', '#fd5791'],
 };
 
-export function sky({ c, w, h, unit, theme, horizon, tile }: Scene) {
+export function sky(scene: Scene) {
+  const { c, w, h, unit, theme, horizon, tile } = scene;
   c.fillStyle = vertical(c, 0, horizon, ...skies[theme]);
   c.fillRect(0, 0, w, h);
   const warm = theme === 'sunset' || theme === 'blossom';
-  const space = theme === 'galaxy';
   if (!warm) {
     // Two scales of stars, with a luminous band of interstellar dust.
-    const n = Math.min(4200, Math.ceil(w*h / (space ? 85 : 235)));
+    const n = Math.min(4200, Math.ceil(w*h / 226));
     c.fillStyle = '#ebf6ff';
     for (let i = 0; i < n; i++) {
       const x = noise(i * 7) * w, y = noise(i * 7 + 1) * horizon;
@@ -24,46 +25,28 @@ export function sky({ c, w, h, unit, theme, horizon, tile }: Scene) {
       c.globalAlpha = (.22 + .78*noise(i * 7 + 3)) * (1 - y/horizon);
       c.fillRect(x, y, r, r);
     }
-    if (space) {
-      c.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < (tile ? 95 : 620); i++) {
-        const t = noise(224+i), x = t*w;
-        const y = (.7-.58*t + .07*Math.cos(15*t) + .19*(noise(322+i)+noise(991+i)-1))*h;
-        c.globalAlpha = .16;
-        const r = (.012 + .12*noise(166+i)**3)*unit;
-        glow(c, i%3 ? '#7254cb' : '#ff9787', x, y, r*1.6, r, .4);
-      }
-      c.globalCompositeOperation = 'source-over';
-    }
     c.globalAlpha = 1;
   }
   if (theme === 'tide' || warm) {
-    const x = w * (theme === 'blossom' ? .57 : theme === 'tide' ? .61 : .5);
-    const y = horizon - unit * (theme === 'tide' ? .36 : .176);
-    const r = unit * (theme === 'tide' ? .094 : theme === 'sunset' ? .208 : .139);
+    const x = w * (theme === 'blossom' ? .57 : theme === 'tide' ? .34 : .5);
+    const y = horizon - unit * (theme === 'tide' ? .318 : .176);
+    const r = unit * (theme === 'tide' ? .079 : theme === 'sunset' ? .16 : .112);
     glow(c, warm ? '#ffab50' : '#88dcff', x,y,r*4,r*4,.95);
     glow(c, '#fff8dc', x,y,r*1.65,r*1.65,.76);
     c.fillStyle = warm ? vertical(c, y-r,y+r,'#ffffea','#fff7bf','#ffb752') : '#efffff';
     disc(c,x,y,r);
-    // Scattered, backlit banks of clouds. A thin underside catches the sun.
-    for (let i = 0; i < (tile ? 9 : 34); i++) {
-      const u = noise(i*4+4);
-      const z = noise(i*4+2);
-      const length = (.07+.31*z)*unit;
-      const base = horizon * (.16+.82*noise(i*4+103));
-      c.globalAlpha = (.16 + .42*z) * (Math.abs(u-.5) < .12 ? .28 : 1);
-      c.fillStyle = vertical(c, base-length*.18,base+1, warm ? '#7d284d' : '#1b427e',
-        warm ? '#e56460' : '#547db1', warm ? '#ffbd72' : '#a1d7ed');
-      c.beginPath();
-      for (let k = 0; k <= 26; k++) {
-        const a = k/26;
-        const profile = Math.sin(Math.PI*a) * (.34 + .42*Math.cos(k*.51+i) + .48*noise(i*82+k));
-        c.lineTo(u*w+(2*a-1)*length, base - Math.abs(profile)*length*.125);
+    if (!warm && !tile) {
+      c.save();
+      c.clip();
+      c.fillStyle = '#518cab';
+      for (let i=0;i<850;i++) {
+        const u = noise(i*5)*2-1, v = noise(i*5+1)*2-1;
+        c.globalAlpha = .026 + .065*noise(i*5+3);
+        disc(c,x+r*u,y+r*v,r*(.015+.14*noise(i*5+2)**3));
       }
-      c.lineTo(u*w,base+length*.012);
-      c.fill();
+      c.restore();
     }
-    c.globalAlpha = 1;
+    clouds(scene);
   }
   if (theme === 'aurora') glow(c,'#27e7d8',w*.53,horizon,w*.57,unit*.4,.62);
 }
@@ -104,8 +87,8 @@ const hills = {
 
 export function mountains(scene: Scene) {
   const { c, w, unit, horizon, theme, tile } = scene;
-  if (theme === 'neon') return skyline(scene);
-  const snowy = theme === 'aurora' || theme === 'galaxy';
+  if (theme === 'neon') return;
+  const snowy = theme === 'aurora';
   const count = Math.ceil(Math.min(1150,w*1.3));
   for (let i = 0; i < 4; i++) {
     const col = hills[theme][i];
@@ -116,8 +99,8 @@ export function mountains(scene: Scene) {
     for (let k = 0; k <= count; k++) {
       const t = k/count*1.1-.05;
       const edge = Math.abs(2*t - 1);
-      const slope = (.19 + .1*i) * edge**1.55 + .11 - .081*i;
-      const z = ridge(t*(5+i),seed) * (snowy ? .235 : .125) * Math.min(1,.32+edge*1.5);
+      const slope = theme === 'sunset' ? .17*edge**2 + .045 - .052*i : (.19 + .1*i)*edge**1.55 + .11 - .081*i;
+      const z = ridge(t*(5+i),seed) * (snowy ? .235 : theme === 'sunset' ? .082 : .125) * Math.min(1,.32+edge*1.5);
       const y = Math.min(horizon+.3, horizon - unit * (slope + z) * (theme === 'tide' ? .62 : 1));
       points.push(y);
       c.lineTo(t*w,y);
@@ -147,48 +130,7 @@ export function mountains(scene: Scene) {
       }
     }
   }
-  if (theme === 'blossom' && !scene.field) gate(c,w*.45,horizon,unit*.217);
-}
-
-function skyline({ c, w, horizon, unit, tile }: Scene) {
-  glow(c, '#16aaff',w*.23,horizon,w*.52,unit*.55,.81);
-  glow(c, '#ff2bac',w*.73,horizon,w*.39,unit*.47,.76);
-  for (let j = 0; j < 3; j++) {
-    const pitch = Math.max(3,unit*(.024+.025*j));
-    for (let k = -2; k <= w/pitch+2; k++) {
-      const seed = k*13+j*264+27;
-      const x = k*pitch;
-      const a = noise(seed);
-      const height = unit*(.105 + .11*(2-j) + .365*a**3) * (.48+.6*Math.abs(x/w-.5)*2);
-      const y = horizon-height;
-      const width = pitch*(.73+.46*noise(seed+1));
-      const color = ['#f741b3','#53d8ff','#6d7aff','#fc865d'][Math.floor(noise(seed+2)*4)];
-      c.fillStyle = ['#3b2361','#171645','#090b24'][j];
-      c.fillRect(x,y,width,height);
-      c.fillRect(x+width*.25,y-height*.08,width*.5,height*.1);
-      if (a > .64) {
-        c.fillRect(x+width*.48,y-height*.31,1,height*.31);
-        c.fillStyle = '#ff667d';
-        c.fillRect(x+width*.48,y-height*.31,1.6,1.6);
-      }
-      c.fillStyle = color;
-      c.globalAlpha = .65;
-      c.fillRect(x,y,width,1);
-      if (j && a > .36) {
-        c.fillRect(x,y,Math.max(1,width*.055),height*.82);
-        glow(c, color,x,y+height*.38,width*.47,height*.72,.83);
-      }
-      const rows = Math.min(39, Math.floor(height/Math.max(2.5,width*.14)));
-      for (let row = 1; row < rows; row++) {
-        c.globalAlpha = noise(seed+row*27)*.8;
-        for (let col = 0; col < (tile ? 1 : 4); col++) {
-          if (noise(row*7+col+seed) > .5) c.fillRect(x+width*(.15+col*.208),y+height*row/rows,
-            tile ? width*.5 : width*.104,Math.max(.55,height/rows*.35));
-        }
-      }
-      c.globalAlpha = 1;
-    }
-  }
+  if (theme === 'blossom') gate(c,w*.45,horizon,unit*.217);
 }
 
 function palm(c: Ctx, x: number, y: number, size: number, dir: number) {
@@ -204,21 +146,29 @@ function palm(c: Ctx, x: number, y: number, size: number, dir: number) {
   c.fill();
   c.translate(.27,-.977);
   disc(c,0,0,.033);
-  for (let i = 0; i < 12; i++) {
-    const dx = (i%2 ? 1 : -1) * (.22+.36*noise(i+77));
-    const dy = .64*noise(i+81)-.25;
-    const curve = .48 + noise(i)*.49;
+  c.strokeStyle = '#150e26';
+  for (let i=0;i<15;i++) {
+    const side = i%2 ? 1 : -1;
+    const f = i/14;
+    const dx = side*(.21+.22*Math.sin(f*3.1)+.097*noise(i));
+    const dy = .77*f-.29;
+    const bend = .55+noise(i+34)*.41;
     c.beginPath();
-    for (let k = 0; k <= 26; k++) {
-      const t = k/26;
-      c.lineTo(dx*t,dy*t-curve*t*(1-t));
+    c.moveTo(0,0);
+    c.quadraticCurveTo(.5*dx,(dy-bend)*.5,dx,dy);
+    c.lineWidth = .009;
+    c.stroke();
+    for (let j=0;j<46;j++) {
+      const v = j/46;
+      const x = dx*v, y = dy*v-bend*v*(1-v);
+      const len = (.093+.123*noise(j+i*77))*(.16+Math.sin(v*2.93));
+      const u = side*len*(.67-.55*v);
+      c.beginPath();
+      c.moveTo(x,y);
+      c.quadraticCurveTo(x+u*.85,y+len*.3,x+u,y+len);
+      c.quadraticCurveTo(x+u*.7,y+len*.41,x-dx*.023,y-.005);
+      c.fill();
     }
-    for (let k = 26; k >= 0; k--) {
-      const t = k/26;
-      const tooth = (.025 + (k%2 ? .021 : .11)*noise(i*31+k))*Math.sin(t*Math.PI);
-      c.lineTo(dx*t+Math.sign(dx)*tooth*.26,dy*t-curve*t*(1-t)+tooth);
-    }
-    c.fill();
   }
   c.restore();
 }
@@ -240,8 +190,7 @@ function cherry(c: Ctx, x: number, y: number, size: number, dir: number) {
     c.lineWidth = thick;
     c.beginPath();
     c.moveTo(x,y);
-    c.lineTo(x+dx*.6,y+dy*.46);
-    c.lineTo(x+dx,y+dy);
+    c.quadraticCurveTo(x+dx*.52,y+dy*.32,x+dx,y+dy);
     c.stroke();
     if (n > 0) {
       branch(x+dx,y+dy,a+noise(seed)*.67-.27,length*.76,n-1,seed*3+1);
@@ -250,7 +199,7 @@ function cherry(c: Ctx, x: number, y: number, size: number, dir: number) {
     } else {
       for (let i=0; i<10; i++) {
         const t = seed*52+i;
-        const r = .006+noise(t)*.017;
+        const r = .003+noise(t)*.013;
         const u = x+dx*noise(t+11)+noise(t+42)*.08-.04;
         const v = y+dy*noise(t+22)+noise(t+71)*.096-.048;
         c.fillStyle = ['#702046','#a22a54','#d93d73','#ff82a3','#ffd6da'][Math.floor(noise(t+405)*5)];
@@ -294,14 +243,13 @@ function gate(c: Ctx, x: number, y: number, height: number) {
   c.restore();
 }
 
-export function foreground({ c, w, h, unit, theme, field }: Scene) {
+export function foreground({ c, w, h, unit, theme }: Scene) {
   if (theme === 'sunset') {
-    palm(c,w*.09,h,unit*.79,1);
-    palm(c,w*.874,h,unit*.49,-1);
-    palm(c,w*.91,h,unit*.65,-1);
+    palm(c,w*.09,h,unit*.704,1);
+    palm(c,w*.958,h,unit*.55,-1);
   } else if (theme === 'blossom') {
-    cherry(c,-.035*w,h*(field ? .56 : .29),Math.min(unit*1.28,w*.43),1);
-    cherry(c,w*1.035,h*(field ? .45 : .28),Math.min(unit*1.14,w*.36),-1);
+    cherry(c,-.035*w,h*.29,Math.min(unit*1.28,w*.43),1);
+    cherry(c,w*1.035,h*.28,Math.min(unit*1.14,w*.36),-1);
   } else if (theme === 'aurora') {
     c.fillStyle = '#030c1b';
     for (let k = 0; k < 108; k++) {

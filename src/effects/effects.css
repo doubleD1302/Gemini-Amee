@@ -29,7 +29,7 @@
 .typing-edge canvas { position: absolute; inset: 0; width: 100%; height: 30px; }
 :root[data-work-effects=vivid] .typing-edge i { --spark: var(--work-mid, #71f6d7); }
 .work-trail {
-  position: absolute; bottom: -1px; left: 0; width: 100%; height: 8px; pointer-events: none; overflow: clip;
+  position: absolute; bottom: -1px; left: 0; width: 100%; height: 10px; pointer-events: none; overflow: clip;
   background: linear-gradient(90deg, transparent, var(--work-start, #cef97499), var(--work-mid, #65f6dfaa), transparent) bottom / 100% 1px no-repeat;
   transition: opacity .35s ease;
 }
@@ -47,7 +47,7 @@
   display: none; position: absolute; left: 0; bottom: 0; width: 32%; height: 100%;
   transition: opacity .35s ease;
   background:
-    radial-gradient(ellipse 46% 94% at 56% 100%, #98ffb16b, transparent),
+    radial-gradient(ellipse 46% 94% at 56% 100%, color-mix(in srgb, var(--work-mid) 47%, transparent), transparent),
     linear-gradient(90deg, transparent, var(--work-start, #ccf875), #eeffd9 56%, var(--work-mid, #82f8f7), transparent) bottom / 100% 2px no-repeat;
   animation: work-drift 4.6s cubic-bezier(.42,0,.35,1) infinite alternate;
 }
@@ -56,7 +56,7 @@
 .work-trail i:last-child {
   animation: work-drift 3.2s cubic-bezier(.42,0,.35,1) infinite alternate-reverse;
   background:
-    radial-gradient(ellipse 42% 97% at 47% 100%, #9189ffb3, transparent),
+    radial-gradient(ellipse 42% 97% at 47% 100%, color-mix(in srgb, var(--work-end) 61%, transparent), transparent),
     linear-gradient(90deg, transparent, var(--work-mid, #70f4fa), white 47%, var(--work-end, #cd86ff), transparent) bottom / 100% 2px no-repeat;
 }
 .work-trail i::before {
@@ -107,7 +107,7 @@
 }
 .work-levels button:hover { color: var(--text-main); background: var(--bg-elev-3); }
 .work-preview {
-  background: var(--bg-surface); margin: 12px 0; border: 1px solid var(--border-medium); border-radius: 12px;
+  background: var(--bg-surface); margin: 9px 0; border: 1px solid var(--border-medium); border-radius: 12px;
   position: relative; overflow: clip;
 }
 .work-preview .work-trail { bottom: auto; top: 0; transform: scaleY(-1); }
@@ -121,7 +121,7 @@
 .work-levels { display: grid; grid-template-columns: repeat(3, 1fr); padding: 4px; gap: 3px; background: var(--bg-surface); border-radius: 11px; margin-bottom: 6px; }
 .work-levels button { height: 32px; color: var(--text-muted); font-weight: 550; border-radius: 8px; font-size: 12.5px; }
 .work-levels [aria-pressed=true] { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--music-1) 30%,transparent); }
-.work-option { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 12px; cursor: pointer; padding: 10px 2px; }
+.work-option { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 12px; cursor: pointer; padding: 6px 2px; }
 .work-option + .work-option { border-top: 1px solid var(--border-subtle); }
 .work-option > svg, .work-option small, .work-panel p { color: var(--text-muted); }
 .work-option small { display: block; font-size: 12px; margin-top: 2px; }
@@ -137,4 +137,43 @@
 @media (prefers-reduced-motion: reduce) {
   .work-trail, .work-trail[data-phase=idle], .work-trail::after, .typing-edge { transition: none; }
   .work-trail i, .typing-edge { display: none !important; animation: none !important; }
+}
+
+/* Keep these outside the control itself so an Enter animation survives
+   clearing a prompt. No hit targets and no effect on document layout. */
+.work-gesture {
+  position: fixed; pointer-events: none; user-select: none; width: 0; height: 0;
+  z-index: 2147483646; overflow: visible;
+}
+.work-gesture i { position: absolute; display: block; pointer-events: none; }
+.work-gesture .work-sweep {
+  left: 0; top: -1px; height: 2px; transform-origin: left center;
+  background: linear-gradient(90deg, transparent, var(--work-start) 18%, white 50%, var(--work-end) 82%, transparent);
+  box-shadow: 0 0 10px currentColor; border-radius: 50%;
+}
+.work-gesture:is([data-gesture=open],[data-gesture=add]) .work-sweep {
+  top: 12px; height: 1.5px;
+  background: linear-gradient(90deg, var(--work-mid), white 12%, var(--work-start) 30%, transparent);
+}
+.work-gesture[data-gesture=add] .work-sweep { top: 11px; height: 3px; }
+.work-gesture .work-ring {
+  inset: -11px; border-radius: 50%; border: 1px solid currentColor;
+  box-shadow: inset 0 0 4px currentColor;
+}
+.work-gesture .work-speck, .work-gesture .work-tip {
+  width: 5px; height: 5px; left: -2.5px; top: -2.5px; background: currentColor;
+  border-radius: 50%; box-shadow: 0 0 7px currentColor;
+}
+.work-gesture .work-speck.aurora { width: 11px; height: 2px; border-radius: 100%; }
+.work-gesture .work-speck.galaxy {
+  width: 8px; height: 8px; left: -4px; top: -4px;
+  clip-path: polygon(50% 0, 62% 37%, 100% 50%, 62% 63%, 50% 100%, 38% 63%, 0 50%, 38% 37%);
+}
+.work-gesture .work-speck.sunset { width: 8px; height: 2px; }
+.work-gesture .work-speck.tide { background: transparent; border: 1px solid currentColor; }
+.work-gesture .work-speck.neon { width: 9px; height: 2px; border-radius: 0; box-shadow: 0 0 5px currentColor, 0 3px 0 currentColor; }
+.work-gesture .work-speck.blossom { width: 9px; height: 5px; border-radius: 90% 0 90% 0; }
+.work-gesture .work-tip { width: 12px; height: 3px; background: white; box-shadow: 0 0 10px 3px currentColor; }
+@media (prefers-reduced-motion: reduce) {
+  .work-gesture { display: none; }
 }

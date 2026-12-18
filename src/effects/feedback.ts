@@ -42,7 +42,7 @@ export function listenForClicks(vivid: boolean, theme: Theme) {
 export function listenForTyping(vivid: boolean, theme: Theme) {
   let frame = 0, last = 0, width = 0;
   let ctx: CanvasRenderingContext2D | null = null;
-  const waves: { start: number; height: number }[] = [];
+  const waves: { start: number; height: number; origin: number }[] = [];
   function clear() {
     cancelAnimationFrame(frame);
     ctx?.clearRect(0,0,width,30);
@@ -59,10 +59,10 @@ export function listenForTyping(vivid: boolean, theme: Theme) {
     for (const wave of waves) {
       const t = Math.max(0,(now-wave.start)/duration);
       const amplitude = wave.height * Math.min(1,t*10) * (1-t)**1.6;
-      const radius = width*.54*(1-(1-t)**1.55);
+      const radius = 1-(1-t)**1.9;
       const span = Math.min(width*.27, 46+t*48);
       for (const sign of [-1,1]) {
-        const x = width/2 + sign*radius;
+        const x = wave.origin + ((sign > 0 ? width : 0)-wave.origin)*radius;
         ctx.globalAlpha = .86*(1-t);
         switch (theme) {
           case 'aurora': {
@@ -127,10 +127,11 @@ export function listenForTyping(vivid: boolean, theme: Theme) {
   }
   function input(event: Event) {
     const target = event.target;
+    if (event instanceof InputEvent && event.isComposing) return;
     if (!(target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement)) return;
     const canvas = target.parentElement?.querySelector<HTMLCanvasElement>(':scope > .typing-edge canvas');
     if (!canvas) return;
-    if (canvas !== ctx?.canvas) {
+    if (canvas !== ctx?.canvas || canvas.clientWidth !== width) {
       clear();
       width = canvas.clientWidth;
       if (!width) return;
@@ -146,12 +147,14 @@ export function listenForTyping(vivid: boolean, theme: Theme) {
       ink.addColorStop(.5, style.getPropertyValue('--work-mid') || '#dcffc2');
       ink.addColorStop(1, style.getPropertyValue('--work-end') || '#75ebd8');
       ctx.strokeStyle = ctx.fillStyle = ink;
-      ctx.lineWidth = vivid ? 1.45 : 1;
+      ctx.lineWidth = vivid ? 1.85 : 1.3;
+      ctx.lineCap = "round";
     }
     const now = performance.now();
     if (last && now-last < 58) return;
     const rate = last ? Math.max(0,1-(now-last)/330) : 0;
-    waves.push({ start: now, height: (vivid ? 13 : 6)*(1+.64*rate) });
+    const origin = width*(.5+.13*rate*Math.sin(now*.007));
+    waves.push({ start: now, origin, height: (vivid ? 15 : 9)*(1+.44*rate) });
     if (waves.length > 7) waves.shift();
     last = now;
     if (!frame) frame = requestAnimationFrame(draw);

@@ -10,7 +10,8 @@ const { ProjectStore } = require('../../desktop/projects.cjs');
 test('work effects stay local to prompts and controls, follow real tasks and stop when idle', { timeout: 60000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-effects-'));
   const profile = path.join(dir, 'profile'), root = path.join(dir, 'Aurora');
-  fs.mkdirSync(root);
+  fs.mkdirSync(path.join(root,'src','nested'), { recursive: true });
+  fs.writeFileSync(path.join(root,'src','nested','index.js'),'// sample');
   new ProjectStore(path.join(profile, 'projects.json')).openFolder(root);
   fs.writeFileSync(path.join(profile, 'settings.json'), JSON.stringify({ bridgePort: 59249, autoUpdate: false }));
   const exe = process.env.AMEE_TEST_EXE;
@@ -71,6 +72,15 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await page.waitForTimeout(4100);
   assert.equal(await impulse(), false);
   await expect(panel.getByRole('button', { name: 'Dừng thử' })).toBeVisible();
+  const gesture = name => page.locator('.work-gesture[data-gesture="'+name+'"]');
+  await sample.press('Shift+Enter');
+  await expect(gesture('enter')).toHaveCount(0);
+  await sample.dispatchEvent('keydown',{ key:'Enter', isComposing:true, bubbles:true });
+  await expect(gesture('enter')).toHaveCount(0);
+  await sample.press('Enter');
+  await expect(gesture('enter')).toHaveCount(1);
+  await expect(gesture('enter')).toHaveCSS('pointer-events','none');
+  await expect(sample).toHaveValue('Xin chào Amee');
   assert.equal(await sample.evaluate((el, animation) => {
     const edge = el.parentElement.querySelector('.typing-edge');
     return animation && animation === edge.firstElementChild.getAnimations()[0] &&
@@ -86,6 +96,44 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await page.keyboard.press('Escape');
   await expect.poll(trails).toBe(0);
   await page.setViewportSize({ width: 1360, height: 850 });
+  await page.getByRole('tab',{ name: 'File', exact: true }).click();
+  await expect(gesture('click')).toHaveCount(1);
+  const nested = page.locator('.folder-row[data-path="src/nested"]');
+  await nested.click();
+  await expect(nested).toHaveAttribute('aria-expanded','true');
+  await expect(gesture('open')).toHaveCount(1);
+  await expect(gesture('open')).toHaveCount(0);
+  await nested.click();
+  await expect(gesture('open')).toHaveCount(0);
+  fs.mkdirSync(path.join(root,'added'));
+  // A newly created empty folder should be visible even during the index cache TTL.
+  await page.getByRole('button',{ name:'Làm mới danh sách file', exact: true }).click();
+  await expect(page.locator('.folder-row[data-path="added"]')).toHaveCount(1);
+  await expect(gesture('add')).toHaveCount(1);
+  await page.getByRole('tab',{name:'Dự án',exact:true}).click();
+  await expect(gesture('add')).toHaveCount(0);
+  const addProject = page.locator('.project-sidebar-list .project-bar .project-button');
+  await app.evaluate(({dialog}) => {
+    dialog.showOpenDialog = async () => ({filePaths:[], canceled:true});
+  });
+  await addProject.click();
+  await page.waitForTimeout(150);
+  await expect(gesture('add')).toHaveCount(0);
+  const other = path.join(dir,'NewProject');
+  fs.mkdirSync(other);
+  await app.evaluate(({dialog},folder) => {
+    dialog.showOpenDialog = async () => ({filePaths:[folder], canceled:false});
+  },other);
+  await addProject.click();
+  await expect(page.locator('.project-sidebar-row.active .project-pick')).toHaveText('NewProject');
+  await expect(gesture('add')).toHaveCount(1);
+  await page.locator('.project-sidebar-row .project-pick').filter({hasText:'Aurora'}).click();
+  await expect(gesture('open')).toHaveCount(1);
+  await openEffects();
+  await panel.getByRole('switch',{name:'Khi mở hoặc thêm thư mục'}).click();
+  await page.keyboard.press('Escape');
+  await page.locator('.project-sidebar-row.active .project-pick').click();
+  await expect(gesture('open')).toHaveCount(0);
   await run();
   await phase('running');
   await expect.poll(trails).toBe(1);
@@ -140,6 +188,7 @@ test('work effects stay local to prompts and controls, follow real tasks and sto
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(trails).toBe(0);
   await page.locator('.st-new textarea').fill('Một chú mèo');
+  await expect(page.locator('.work-gesture')).toHaveCount(0);
   assert.equal(await waves(), 0);
   await phase('running');
   await page.emulateMedia({ reducedMotion: 'no-preference' });

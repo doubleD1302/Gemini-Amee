@@ -1,119 +1,77 @@
-import { disc, dust, glow, tau, themes, type Scene } from './art';
-import { petal } from './landscape';
+import { disc, dust, glow, vertical, type Scene } from './art';
 
-// The centre of the field is masked for text. Put the response at both
-// shores there, and at the focal point of the full landscape in the preview.
-export function accents(sc: Scene) {
-  const { c, w, h, horizon, unit, field, theme, s, tile } = sc;
-  if (tile || s.reduced || (s.ripple >= 1 && s.previousRipple >= 1)) return;
-  const focus = theme === 'blossom' ? .57 : theme === 'tide' ? .61 : .5;
-  const y = field ? horizon : theme === 'galaxy' ? h*.422 :
-    theme === 'sunset' ? horizon - unit*.176 : theme === 'aurora' ? h*.44 : horizon;
-  for (let i = 0; i < (field ? 2 : 1); i++) {
-    c.save();
-    c.translate(w*(field ? (i ? .913 : .087) : focus), y);
-    const scale = field ? .57 : 1;
-    c.scale(i ? -scale : scale, scale);
-    burst(sc, s.previousRipple, s.previousImpact);
-    burst(sc, s.ripple, s.impact);
-    c.restore();
+// Long translucent shafts originate at the sun and catch the edges of the
+// cloud layer. Vary their intensity by register, keeping the sun stationary.
+export function goldenHour({ c,w,horizon,unit,s }: Scene) {
+  c.save();
+  c.translate(w*.5,horizon-unit*.176);
+  c.globalCompositeOperation = 'lighter';
+  const r = unit*(.42+.37*s.pulse);
+  glow(c,'#ff933c',0,0,r,r,.13+.41*s.pulse);
+  glow(c,'#ffc469',0,unit*.12,w*.61,unit*.065,.13+.45*s.snare);
+  c.fillStyle = vertical(c,0,-unit*.68,'#ffce8f','#ff805b00');
+  for (let i=0;i<24;i++) {
+    const p = dust[i];
+    const x = (p.x-.5)*w*1.9;
+    const width = (.008+.051*p.speed)*unit;
+    c.globalAlpha = .018+.055*s.bands[i*2]+.15*s.kick*p.z+.1*s.shimmer*p.speed;
+    c.beginPath();
+    c.moveTo(0,0);
+    c.lineTo(x-width,-unit*.68);
+    c.lineTo(x+width,-unit*.68);
+    c.fill();
   }
+  c.restore();
 }
 
-function burst({ c, unit, theme, low, max }: Scene, age: number, strength: number) {
-  if (age >= 1 || strength <= 0) return;
-  const colors = themes[theme].colors;
-  const t = 1 - (1-age)**2;
-  const intensity = Math.min(1,age*18) * (1-age)**2 * strength;
-  const n = low ? 9 : max ? 24 : 16;
+// Paper lanterns strung between two banks. A drum strike travels down the
+// cord, and the same highlights are then picked up by the water renderer.
+export function lanterns({ c,w,horizon,unit,s,low }: Scene) {
   c.save();
-  c.globalAlpha = intensity;
-  c.lineWidth = Math.max(1,unit*.004);
-  c.lineCap = 'round';
-  c.strokeStyle = c.fillStyle = colors[2];
-  switch (theme) {
-    case 'aurora':
-      // Paired luminous folds open along the curtains.
-      for (const side of [-1, 1]) {
-        for (let i = 0; i < n; i++) {
-          const u = i/n;
-          const x = unit*side*(.035 + .86*t + .22*u);
-          const y = unit*(.04*Math.sin(7*u+side+6*t) - .13*t);
-          const length = unit*(.09 + .25*Math.sin(Math.PI*u));
-          glow(c,colors[1],x,y,unit*.045,length,.62);
-          c.globalAlpha = intensity*(1-u);
-          c.fillRect(x,y-length*.38,Math.max(.8,unit*.003),length*.66);
-        }
-        c.globalAlpha = intensity;
-      }
-      break;
-    case 'galaxy':
-      // An expanding inclined orbit with two counterposed comets.
-      c.rotate(-.19);
-      for (let i=0;i<2;i++) {
-        const a = i*Math.PI + t*4;
-        const r = unit*(.27+.67*t);
-        c.strokeStyle = colors[i+1];
-        c.beginPath();
-        c.ellipse(0,0,r,r*.36,0,a-2.45,a);
-        c.stroke();
-        const x = r*Math.cos(a), y = r*.36*Math.sin(a);
-        glow(c,colors[i+1],x,y,unit*.11,unit*.08,.94);
-        disc(c,x,y,unit*.014);
-      }
-      break;
-    case 'tide':
-      // Droplets separate from the crest and fall back into the lake.
-      for (let i=0;i<n;i++) {
-        const p = dust[i];
-        const x = (2*p.x-1)*unit*(.14+.71*t);
-        const y = unit*(.72*t*t-(.55+.49*p.z)*t);
-        const r = unit*(.006+.011*p.speed);
-        c.beginPath();
-        c.arc(x,y,r,0,tau);
-        c.stroke();
-        disc(c,x-r*.33,y-r*.32,r*.28);
-      }
-      break;
-    case 'sunset':
-      // Rays fan out from the solar disc.
-      for (let i=0;i<n;i++) {
-        const a = Math.PI*(i+.5)/n;
-        const start = unit*(.205+.26*t);
-        const end = start+unit*(.055+.16*dust[i].z);
-        c.beginPath();
-        c.moveTo(start*Math.cos(a),-start*Math.sin(a));
-        c.lineTo(end*Math.cos(a),-end*Math.sin(a));
-        c.stroke();
-      }
-      break;
-    case 'blossom':
-      for (let i=0;i<n;i++) {
-        const p = dust[i];
-        const angle = (p.x-.5)*2.86 + .36*t;
-        const r = unit*(.06 + (.41 + .48*p.speed)*t);
-        c.save();
-        c.translate(Math.sin(angle)*r, -Math.cos(angle)*r+unit*.33*t*t);
-        c.rotate(i+5*t);
-        const size = unit*(.002+.003*p.z);
-        c.scale(size*(.4+.6*Math.abs(Math.cos(i+4*t))),size);
-        c.fillStyle = colors[i%3];
-        c.fill(petal);
-        c.restore();
-      }
-      break;
-    case 'neon':
-      // Equalizer columns light in sequence from the train line outwards.
-      for (let i=-n;i<=n;i++) {
-        const distance = Math.abs(i)/n;
-        const bar = Math.max(0,1-3*Math.abs(distance-t));
-        if (!bar) continue;
-        const pitch = unit*.82/n;
-        const height = unit*bar*(.11+.3*dust[i+n].z);
-        c.fillStyle = colors[(i+n)%4];
-        c.fillRect(i*pitch,-height,pitch*.62,height);
-        c.fillRect(i*pitch,-height-unit*.024,pitch*.62,unit*.012);
-      }
+  for (const side of [-1,1]) {
+    c.save();
+    c.translate(side===1 ? 0 : w,horizon);
+    c.scale(side,1);
+    const span = w*(side===1 ? .345 : .299);
+    const cord = (t: number) => -unit*(.44*(1-t)+.18*t-.32*t*(1-t));
+    c.strokeStyle='#2b112e';
+    c.lineWidth=Math.max(.55,unit*.0025);
+    c.beginPath();
+    for (let i=0;i<=30;i++) c.lineTo(span*i/30,cord(i/30));
+    c.stroke();
+    c.fillStyle='#35152f';
+    c.fillRect(span-unit*.004,-unit*.194,unit*.008,unit*.2);
+    for (let i=0;i<7;i++) {
+      const t = (i+.55)/7;
+      const r = unit*(.029-.016*t);
+      const arrival = (age: number, power: number) => power*Math.max(0,1-Math.abs(age-(1-t)*.78)*5);
+      const wave = arrival(s.ripple,s.impact)+arrival(s.previousRipple,s.previousImpact);
+      c.save();
+      c.translate(span*t,cord(t));
+      c.rotate(Math.sin(s.phase*.9+i)*.12+.21*wave);
+      c.fillStyle = '#35102b';
+      c.fillRect(-.06*r,0,.12*r,r*3.7);
+      c.fillRect(-.4*r,.56*r,.8*r,2.64*r);
+      c.fillStyle = vertical(c,r*.6,r*3.1,'#d63a39','#ffbd70','#bb263a');
+      c.beginPath();
+      c.ellipse(0,1.86*r,r,r*1.19,0,0,Math.PI*2);
+      c.fill();
+      glow(c,'#ffae46',0,1.9*r,r*4,r*4,.35+.46*wave+.18*s.mid);
+      c.globalCompositeOperation = 'lighter';
+      glow(c,'#ff9549',0,1.89*r,r*1.58,r*1.98,.37+.42*s.pulse+.16*wave);
+      c.restore();
+    }
+    c.restore();
+  }
+  c.fillStyle='#ffe6a3';
+  for (let i=0;i<(low ? 8 : 48);i++) {
+    const p = dust[i];
+    const a = s.phase*(.68+p.z)+i;
+    const x = w*p.x+unit*.037*Math.sin(a);
+    const y = horizon-unit*(.065+.24*p.y+.038*Math.cos(a));
+    c.globalAlpha = Math.min(1,(.5+.47*Math.cos(a))*(.6+s.shimmer));
+    disc(c,x,y,unit*(.001+.002*p.speed));
+    glow(c,'#ffbc5d',x,y,unit*.027,unit*.027,.74);
   }
   c.restore();
 }

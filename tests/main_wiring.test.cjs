@@ -365,6 +365,8 @@ test('several folders open together over IPC: files, terminal and Git reach them
     assert.equal(ws.root, main.root, 'thư mục chính không đổi');
     assert.deepEqual(ws.folders.map(f => [f.alias, f.root]), [['cung-luc', added]]);
     assert.ok(ws.files.some(f => f.path === 'cung-luc:/b.ts'));
+    assert.ok(ws.directories.includes('cung-luc:'));
+    assert.equal(Object.hasOwn(await http('/v1/workspace'), 'directories'), false);
     assert.equal((await invoke('agent:state')).id, agentId, 'phiên Agent không bị đặt lại');
     assert.equal(JSON.stringify(await http('/v1/workspace')).includes('"folders"'), false, 'đường dẫn thư mục không gửi sang extension');
 

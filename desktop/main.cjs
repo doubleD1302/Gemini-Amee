@@ -142,7 +142,7 @@ function publicBridgeInfo() {
   return { url, connected, appVersion, protocol, extension };
 }
 function toUI(index) {
-  return { name:index.name, root:index.root, files:index.files, skipped:index.skipped, truncated:index.truncated, folders:index.extras || [] };
+  return { name:index.name, root:index.root, files:index.files, directories:index.folders, skipped:index.skipped, truncated:index.truncated, folders:index.extras || [] };
 }
 /** Dấu hiệu các thư mục mở kèm hiện tại; đổi ⇒ lượt Chat kế tiếp gửi lại đầy đủ ngữ cảnh trong chat mới. */
 function foldersKey(root = currentRoot) { return workspace.extraFolders(root).map(f => f.root).join('|'); }
@@ -161,9 +161,9 @@ function foldersChanged(id) {
   for (const ctx of workspaces.values()) if (ctx.projectId === id) applyFolders(ctx);
   if (foldersKey() !== before) send('studio:workspace', currentIndex());
 }
-function currentIndex() {
+function currentIndex(refresh = false) {
   if (!currentRoot) return null;
-  try { return toUI(workspace.scanProject(resolveFolder(currentRoot, true))); } catch { return null; }
+  try { return toUI(workspace.scanProject(resolveFolder(currentRoot, true), refresh)); } catch { return null; }
 }
 function requireWorkspace() {
   if (!currentRoot) throw new Error('Open a project folder first');
@@ -621,8 +621,8 @@ app.whenReady().then(async () => {
   bridge.on('model', state => send('studio:model', state));
   // Trình duyệt chỉ được ĐỀ XUẤT ghi file; người dùng duyệt (kèm diff) trong Amee.
   bridge.onProposeWrite = (relPath, content) => R().proposeExternalWrite(relPath, content);
-  bridge.onGetWorkspace = async () => { const { folders, ...index } = currentIndex() || {}; return index.root ? index : null; };
-  ipcMain.handle('studio:init', () => ({ workspace: currentIndex(), connection: publicBridgeInfo(), projects: projects.snapshot(), activity: activity(), restoreWarning }));
+  bridge.onGetWorkspace = async () => { const { folders, directories, ...index } = currentIndex() || {}; return index.root ? index : null; };
+  ipcMain.handle('studio:init', (_event, refresh) => ({ workspace: currentIndex(refresh === true), connection: publicBridgeInfo(), projects: projects.snapshot(), activity: activity(), restoreWarning }));
   ipcMain.handle('projects:list', () => projects.snapshot());
   const chats = new ChatHistory(userData);
   ipcMain.on('history:chats', event => {

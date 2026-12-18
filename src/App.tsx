@@ -32,6 +32,8 @@ import { AmeeLogo } from './components/AmeeLogo';
 import { MusicArt, MusicCanvas, MusicRim } from './music/MusicArt';
 import { MusicControl } from './music/MusicControl';
 import { TypingEdge } from './effects/WorkEffects';
+import { useFolderFeedback } from './effects/useFolderFeedback';
+import { folderFeedback } from './effects/gestures';
 import { ThinkingSteps, SuggestionChips } from './components/ResponseExtras';
 import { ContextIndicator } from './components/ContextUsage';
 import { carryOnSwitch, chatHistoryForAgent } from './utils/chatCarry';
@@ -932,10 +934,14 @@ function MainApp() {
   }, [files, fileFilter]);
 
   const allDirs = useMemo(() => {
+    // The index also knows about empty directories, before a first file exists.
+    if (fileFilter === 'all' && workspace?.directories) return [...workspace.directories].sort();
     const dirs = new Set<string>();
     filteredFiles.forEach(f => f.path.split('/').slice(0, -1).forEach((_, i) => dirs.add(f.path.split('/').slice(0, i + 1).join('/'))));
     return [...dirs].sort();
-  }, [filteredFiles]);
+  }, [filteredFiles, fileFilter, workspace?.directories]);
+
+  useFolderFeedback(workspaceReady, projectLibrary, workspace?.root, allDirs, fileFilter);
 
   const displayFiles = useMemo(() => {
     if (search.trim()) {
@@ -1171,6 +1177,7 @@ function MainApp() {
   const toggleDir = useCallback((event: MouseEvent<HTMLButtonElement>) => {
     const dir = event.currentTarget.dataset.path;
     if (!dir) return;
+    if (event.currentTarget.getAttribute('aria-expanded') === 'false') folderFeedback('open',event.currentTarget);
     setExpandedDirs(prev => {
       const next = new Set(prev);
       if (next.has(dir)) next.delete(dir);
@@ -2055,10 +2062,10 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
   const openManual = useCallback(() => setManualOpen(true), []);
   const closeManual = useCallback(() => setManualOpen(false), []);
   const clearError = useCallback(() => setError(''), []);
-  const refreshWorkspace = useCallback(() => {
+  const refreshWorkspace = useCallback((manual = false) => {
     if (projectTransition.current) return;
     const root = workspaceRootRef.current;
-    void window.studio.init().then(d => {
+    void window.studio.init(manual).then(d => {
       if (d.workspace && sameProjectFolder(root, workspaceRootRef.current) && sameProjectFolder(root, d.workspace.root)) setWorkspace(d.workspace);
     }).catch(() => {});
     if (activeFile) {
@@ -2240,7 +2247,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                 <button
                   type="button"
                   className="icon-button"
-                  onClick={refreshWorkspace}
+                  onClick={() => refreshWorkspace(true)}
                   title={t("Làm mới danh sách file dự án")}
                   aria-label={t("Làm mới danh sách file")}
                 >
@@ -2518,10 +2525,11 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
                     title={mounted?.root}
                     style={{ paddingLeft: `${10 + depth * 14}px` }}
                     data-path={row.path}
+                    aria-expanded={expandedDirs.has(row.path)}
                     onClick={toggleDir}
                   >
                     {expandedDirs.has(row.path) ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    {mounted ? <Folders size={14} className="folder-ico" /> : <Folder size={14} className="folder-ico" />}
+                    {mounted ? <Folders size={14} className="folder-ico" /> : expandedDirs.has(row.path) ? <FolderOpen size={14} className="folder-ico" /> : <Folder size={14} className="folder-ico" />}
                     <span className="file-label">{mounted ? mounted.alias : row.path.split('/').at(-1)}</span>
                     {mounted && <span className="file-size-hint">{t('mở kèm')}</span>}
                   </button>

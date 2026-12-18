@@ -159,3 +159,54 @@ test('a redistribution of constant power cannot steal the next kick', () => {
   bins[3] = -20;
   assert.equal(sample(bins,16,1,false).ripple,0);
 });
+
+test('a hi-hat between kicks has its own short envelope and cannot steal the downbeat', () => {
+  const bins = new Float32Array(1024).fill(-Infinity);
+  const sample = music.createSpectrum(48000,2048);
+  const tick = () => sample(bins,16,1,false);
+  bins[4] = -18;
+  const frame = tick();
+  bins[4] = -Infinity;
+  for (let i=0;i<18;i++) tick();
+  const age = frame.ripple;
+  bins[300] = -32;
+  assert.ok(tick().shimmer > .45);
+  assert.ok(frame.ripple > age);
+  bins[300] = -Infinity;
+  bins[4] = -24;
+  assert.equal(tick().ripple,0);
+  assert.ok(frame.kick > .8 && frame.snare === 0);
+  for (let i=0;i<13;i++) tick();
+  assert.ok(frame.shimmer < .05 && frame.kick > frame.shimmer);
+  sample(bins,16,1,true);
+  assert.equal(frame.kick + frame.snare + frame.shimmer,0);
+});
+
+test('softer attacks have smaller impacts even at a fixed user gain', () => {
+  const sample = music.createSpectrum(44100,2048);
+  const bins = new Float32Array(1024).fill(-Infinity);
+  bins[4] = -18;
+  const accent = sample(bins,16,1,false).impact;
+  bins[4] = -Infinity;
+  for (let i=0;i<20;i++) sample(bins,16,1,false);
+  bins[4] = -48;
+  const soft = sample(bins,16,1,false);
+  assert.equal(soft.ripple,0);
+  assert.ok(soft.impact > 0 && soft.impact < accent*.8);
+});
+
+test('a kick spanning FFT windows reaches its peak without launching a second wave', () => {
+  const sample = music.createSpectrum(48000,2048);
+  const bins = new Float32Array(1024).fill(-Infinity);
+  bins[3] = -54;
+  const frame = sample(bins,16,1,false);
+  assert.equal(frame.ripple,0);
+  const start = frame.impact;
+  bins[3] = -16;
+  sample(bins,16,1,false);
+  assert.ok(frame.kick > start && frame.impact > start);
+  assert.ok(frame.ripple > 0 && frame.previousRipple === 1);
+  for (let i=0;i<60;i++) sample(bins,16,1,false);
+  assert.equal(frame.impact,0);
+  assert.equal(frame.bands.filter(v=>v>0).length,1);
+});

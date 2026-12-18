@@ -60,7 +60,7 @@ contextBridge.exposeInMainWorld('studio', {
     load: () => ipcRenderer.sendSync('history:chats'),
     save: (ids, changed) => ipcRenderer.sendSync('history:save-chats', ids, changed)
   },
-  init: () => invoke('studio:init'),
+  init: refresh => invoke('studio:init', refresh === true),
   chooseFolder: () => invoke('studio:choose-folder'),
   openReplyPath: (value, root, sid, preview) => invoke('studio:open-reply-path', value, root, sid, preview),
   projects: {

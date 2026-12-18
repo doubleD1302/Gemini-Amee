@@ -9,7 +9,7 @@
   pointer-events: none;
 }
 .music-wave, .music-strip { display: block; position: absolute; width: 100%; height: 100%; inset: 0; pointer-events: none; }
-.music-strip { height: 10px; top: auto; z-index: 1; opacity: .68; mask-image: linear-gradient(90deg,transparent,#000 38% 62%,transparent); }
+.music-strip { height: 10px; top: auto; z-index: 1; opacity: .68; mask-image: linear-gradient(90deg,transparent,#000 9% 91%,transparent); }
 .music-rim {
   position: absolute;
   inset: -1px;
@@ -20,7 +20,7 @@
   box-shadow: 0 3px 22px -6px color-mix(in srgb, var(--music-1) 24%, transparent);
 }
 .studio-on .workspace-switch { position: relative; }
-.studio-on .workspace-switch .music-strip { width: 145%; left: -22.5%; height: 7px; bottom: -8px; }
+.studio-on .workspace-switch .music-strip { width: 145%; left: -22.5%; height: 12px; bottom: -8px; }
 .music-meter { display: block; width: 20px; height: 16px; }
 /* Isolate animated surfaces so Chromium can composite them without repainting
    the conversation, toolbar and input shadow on each audio sample. */
@@ -94,20 +94,41 @@
 .music-actions button.active { color: var(--music-1); border-color: color-mix(in srgb, var(--music-1) 32%, transparent); }
 .music-actions button.active:hover { background: color-mix(in srgb, var(--music-1) 10%, transparent); }
 
-/* A single decorative layer, outside the titlebar's stacking and drag regions. */
+/* The portal is a wallpaper underneath the app. Nothing is punched out of
+   the scene, and all foreground controls retain their native stacking order. */
+:root[data-music] body { isolation: isolate; }
 .music-field {
   position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none;
-  z-index: 8; user-select: none; contain: strict;
+  z-index: -1; user-select: none; contain: strict;
+}
+/* A drawing workspace has its own opaque surface. Stop painting behind it. */
+:root[data-music] body:has(.studio .st-stage) .music-field { display: none; }
+:root[data-music] :is(.app-shell, .chat-scroll, .composer-area, .studio:has(.studio-home)) { background: transparent; }
+:root[data-music] :is(.topbar, .sidebar, .st-rail) { background: rgb(9 11 20 / 78%); }
+:root[data-music] :is(.chat-panel, .studio-home) {
+  background: rgb(8 10 19 / 67%);
+  --text-muted: #c7c9d2;
+  --text-dim: #afb3c2;
+}
+:root[data-music] :is(.chat-panel:has(.welcome-plain), .studio-home:has(.st-new)) {
+  background: radial-gradient(ellipse 51% 44% at 50% 53%, #050916ce 0%, #07091698 55%, #07091626 100%);
+}
+:root[data-music] :is(.wp-sub, .wp-insight, .wp-prompts button, .st-new .st-hint) {
+  color: #e0e3ed;
+  text-shadow: 0 1px 5px #020312;
+}
+:root[data-music] .wp-prompts button { border-color: #ffffff25; }
+:root[data-music] .wp-greeting { color: white; text-shadow: 0 2px 16px #020312; }
+:root[data-music] .chat-header { backdrop-filter: none; }
+:root[data-music] .composer-area { padding-bottom: 34px; }
+:root[data-music] .cli-composer { margin-bottom: 34px; }
+:root[data-music] .chat-panel > .music-strip {
+  width: min(92%, 760px); height: 30px; left: 50%; transform: translateX(-50%); opacity: 1;
 }
 .st-new, .st-new .st-composer.big { position: relative; }
-.st-new > .music-art { display: none; position: absolute; bottom: calc(100% + 2vh); height: min(18vh, 180px); }
-:root[data-music] .st-new > .music-art { display: grid; }
-
-.music-art:not(.music-preview .music-art) .music-wave {
-  mask-image: linear-gradient(90deg, transparent, #000 14% 86%, transparent),
-    linear-gradient(0deg, transparent, #000 17% 82%, transparent);
-  mask-composite: intersect;
-}
+.music-art:not(.music-preview .music-art) .music-wave { border-radius: 16px; }
+/* Keep the welcome text in place when playback starts or falls silent. */
+:root[data-music] .music-art:not(.music-preview .music-art) .music-wave { display: none; }
 .music-preview {
   position: relative; margin: 10px 0; border-radius: 12px; isolation: isolate;
   background: #090b14; overflow: hidden; border: 1px solid #ffffff12;
@@ -224,7 +245,11 @@
   .music-pages button { padding: 6px 0; }
   .music-settings :is(.music-modes,.music-levels,.music-strength,.music-actions) { margin-top: 7px; }
   .music-themes { gap: 5px; }
-  .music-panel .work-option { padding-block: 6px; }
-  .music-panel .work-preview { margin: 8px 0; }
+  .music-panel .work-option { padding-block: 4px; }
+  .music-panel .work-sample input { font-size: 11.5px; }
+  .music-panel .work-option small { margin-top: 0; }
+  .music-panel .work-panel p { margin-top: 0; padding-top: 6px; }
+  .music-panel .work-levels { padding: 2px; margin-bottom: 2px; }
+  .music-panel .work-preview { margin: 5px 0; }
   .music-panel .work-sample { padding: 21px 10px 10px; }
 }

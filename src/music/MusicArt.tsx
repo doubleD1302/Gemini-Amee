@@ -21,18 +21,46 @@ export function configureMusic(theme: Theme, level: MusicLevel, intensity: numbe
 }
 
 type Ctx = CanvasRenderingContext2D;
-function drawStrip(ctx: Ctx, w: number, h: number, { bands, visibility, pulse }: Spectrum) {
-  if (!visibility) return;
-  ctx.globalAlpha = visibility;
-  ctx.fillStyle = gradient(ctx, w, themes[style.theme].colors);
-  const n = Math.min(64, Math.floor(w / 9));
-  for (let i = 0; i < n; i++) {
-    const x = i * w / (2 * n);
-    const level = bands[Math.floor(i * bands.length / n)];
-    const height = 1 + Math.min(1, level*.78 + pulse*(1-i/n)*.82) * (h - 1);
-    ctx.fillRect(w / 2 + x, h - height, 2, height);
-    ctx.fillRect(w / 2 - x - 2, h - height, 2, height);
+// A short peak hold makes even off-beat hats legible.
+function drawStrip(ctx: Ctx, w: number, h: number, { bands, peaks, visibility, ambient, reduced, waveform, pulse }: Spectrum) {
+  if (!visibility || ambient) return;
+  const colors = themes[style.theme].colors;
+  const n = Math.min(bands.length, Math.floor(w/5));
+  const pitch = w/n;
+  const ink = gradient(ctx, w, colors);
+  const trace = waveform && h >= 16;
+  ctx.fillStyle = ink;
+  for (let i=0; i<n; i++) {
+    const k = Math.floor(i*bands.length/n);
+    const x = (i+.5)*pitch;
+    const height = bands[k]*(h-3);
+    const width = Math.min(6,pitch*.61);
+    ctx.globalAlpha = visibility*(trace ? .19+.43*bands[k] : .45+.5*bands[k]);
+    ctx.fillRect(x-width/2,h-height,width,height);
+    if (!reduced && peaks[k] > .04) {
+      ctx.globalAlpha = visibility*(trace ? .67 : 1);
+      ctx.fillRect(x-width/2,h-2-peaks[k]*(h-3),width,1.4);
+    }
   }
+  if (!trace) return;
+  // Trigger at a rising zero crossing to steady sustained tones. Each point
+  // averages a short run of PCM samples, without inventing a mirrored half.
+  const count = Math.min(512,Math.floor(w));
+  let offset = 1;
+  while (offset < 512 && !(waveform[offset-1] <= 0 && waveform[offset] > 0)) offset++;
+  const span = (waveform.length-512)/count;
+  ctx.beginPath();
+  for (let i=0;i<count;i++) {
+    const start = offset+Math.floor(i*span), end = offset+Math.floor((i+1)*span);
+    let value = 0;
+    for (let j=start;j<end;j++) value += waveform[j];
+    const sample = Math.tanh(2.5*style.intensity*value/(end-start));
+    ctx.lineTo((i+.5)*w/count,h*(.54-.44*sample));
+  }
+  ctx.globalAlpha = visibility*(.76+.23*pulse);
+  ctx.lineWidth = 1.25+.85*pulse;
+  ctx.strokeStyle = ink;
+  ctx.stroke();
 }
 
 function drawMeter(ctx: Ctx, w: number, h: number, { bands, bass, mid, high, pulse }: Spectrum) {
@@ -165,8 +193,8 @@ export function MusicRim() {
   useEffect(() => {
     const rim = ref.current!;
     const paint = () => {
-      const energy = sound.bass * .7 + sound.mid * .2 + sound.high * .1;
-      rim.style.opacity = String(sound.visibility * Math.min(1,.08 + .74*energy + .42*sound.pulse));
+      const energy = sound.bass * .5 + sound.mid * .32 + sound.high * .18;
+      rim.style.opacity = String(sound.visibility * Math.min(1,.045 + .62*energy + .78*sound.pulse + .22*sound.shimmer));
     };
     paints.add(paint);
     paint();

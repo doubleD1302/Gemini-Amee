@@ -1,28 +1,6 @@
 import type { Spectrum } from './audio';
-import { context2d, makeCanvas, type Ctx, type MusicLevel, type Theme } from './art';
+import { context2d, makeCanvas, type MusicLevel, type Theme } from './art';
 import { drawScene } from './scenes';
-
-const excluded = [
-  '.studio .st-stage', '.studio .draft-view', '.studio .draft-3d', '.studio .st-assets:not([hidden])',
-  '.composer', '.agent-composer', '.cli-composer', '.st-composer', '.co-composer', '.concept-dock',
-].join(', ');
-
-function clearWorkAreas(ctx: Ctx) {
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  for (const el of document.querySelectorAll(excluded)) {
-    const r = el.getBoundingClientRect();
-    if (!r.width || !r.height) continue;
-    if (el.matches('.st-stage,.draft-view,.draft-3d,.st-assets')) {
-      ctx.clearRect(r.left-1, r.top-1, r.width+2, r.height+2);
-    } else {
-      ctx.beginPath();
-      ctx.roundRect(r.left, r.top, r.width, r.height, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0);
-      ctx.fill();
-    }
-  }
-  ctx.restore();
-}
 
 export function createPainter(ctx: CanvasRenderingContext2D, field: boolean) {
   const canvas = ctx.canvas;
@@ -40,7 +18,7 @@ export function createPainter(ctx: CanvasRenderingContext2D, field: boolean) {
     }
     lastTheme = theme;
     ctx.clearRect(0, 0, w, h);
-    if (!field || sound.visibility) drawScene(ctx, w, h, sound, theme, level, field ? 'field' : 'hero', pan);
+    if (!field || sound.visibility) drawScene(ctx, w, h, sound, theme, level, 'hero', pan);
     if (previous) {
       const fade = (performance.now() - changed) / 440;
       if (fade >= 1 || !sound.visibility || sound.reduced) previous = undefined;
@@ -55,6 +33,5 @@ export function createPainter(ctx: CanvasRenderingContext2D, field: boolean) {
         ctx.restore();
       }
     }
-    if (field && sound.visibility) clearWorkAreas(ctx);
   };
 }

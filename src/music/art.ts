@@ -31,7 +31,7 @@ export const dust = Array.from({ length: 320 }, (_, i) => ({
 
 export type Scene = {
   c: Ctx; w: number; h: number; horizon: number; unit: number; theme: Theme;
-  s: Spectrum; pan: number; field: boolean; tile: boolean; max: boolean; low: boolean;
+  s: Spectrum; pan: number; tile: boolean; max: boolean; low: boolean;
 };
 
 export function gradient(c: Ctx, w: number, colors: readonly string[]) {
@@ -68,7 +68,7 @@ export function glow(c: Ctx, color: string, x: number, y: number, rx: number, ry
     lights.set(color, image);
   }
   const opacity = c.globalAlpha;
-  c.globalAlpha = alpha * opacity;
+  c.globalAlpha = Math.min(1,alpha*opacity);
   c.drawImage(image, x-rx, y-ry, 2*rx, 2*ry);
   c.globalAlpha = opacity;
 }

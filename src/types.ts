@@ -2,7 +2,7 @@ export interface ProjectFile { path:string; name:string; size:number; }
 /** Thư mục mở kèm thư mục chính; file trong đó có đường dẫn `alias:/…`. */
 export interface WorkspaceFolder { alias: string; name: string; root: string; fileCount: number; readOnly: boolean; missing: boolean; }
 export interface WorkspaceActivity { roots: string[]; profiles: string[]; phase?: 'running' | 'approval' | 'idle'; }
-export interface WorkspaceInfo { name:string; root:string; files:ProjectFile[]; skipped:number; truncated:boolean; folders?: WorkspaceFolder[]; }
+export interface WorkspaceInfo { name:string; root:string; files:ProjectFile[]; directories?:string[]; skipped:number; truncated:boolean; folders?: WorkspaceFolder[]; }
 export interface ProjectAction { name: string; command: string; }
 export interface LocalProject {
   id: string;
@@ -441,7 +441,7 @@ export interface StudioApi {
   assistant?: AssistantApi;
   installLanguage?: () => string;
   chatHistory?: { load(): { data?: unknown; error?: string }; save(ids: string[], changed: ChatSession[]): { ok?: boolean; error?: string } };
-  init():Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;activity?:WorkspaceActivity;restoreWarning?:string}>;
+  init(refresh?:boolean):Promise<{workspace:WorkspaceInfo|null;connection:BridgeConnection;projects?:ProjectLibrary;activity?:WorkspaceActivity;restoreWarning?:string}>;
   chooseFolder():Promise<WorkspaceInfo|null>;
   openReplyPath(value: string, root: string | null, sessionId: string | undefined, preview: boolean): Promise<{ kind: 'preview'; path: string; line?: number } | { kind: 'folder' | 'reveal' }>;
   readFile(path:string):Promise<{path:string;content:string;size:number}>;

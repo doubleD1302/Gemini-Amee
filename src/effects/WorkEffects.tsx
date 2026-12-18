@@ -1,9 +1,10 @@
 import { memo, useEffect, useState } from 'react';
-import { Feather, Keyboard, MousePointerClick, Orbit, Pause, Play, Power, Sparkles } from 'lucide-react';
+import { Feather, FolderOpen, Keyboard, MousePointerClick, Orbit, Pause, Play, Power, Sparkles } from 'lucide-react';
 import { t } from '../i18n';
 import type { WorkspaceActivity } from '../types';
 import type { Theme } from '../music/art';
 import { listenForClicks, listenForTyping } from './feedback';
+import { listenForGestures } from './gestures';
 import './effects.css';
 
 export type Phase = NonNullable<WorkspaceActivity['phase']>;
@@ -15,8 +16,9 @@ const levels = [
 
 const options = [
   { key: 'typing', label: 'Khi gõ phím', hint: '', icon: Keyboard },
+  { key: 'folders', label: 'Khi mở hoặc thêm thư mục', hint: 'Đánh dấu thư mục vừa mở hoặc tạo', icon: FolderOpen },
   { key: 'tasks', label: 'Khi có tác vụ', hint: 'Dải sáng chạy khi xử lý, vàng khi chờ duyệt', icon: Orbit },
-  { key: 'clicks', label: 'Khi bấm nút', hint: 'Nút chuyển động theo chủ đề', icon: MousePointerClick },
+  { key: 'clicks', label: 'Khi bấm nút', hint: 'Ánh sáng theo chủ đề tại điểm bấm', icon: MousePointerClick },
 ] as const;
 
 const motions: Record<Theme, string> = {
@@ -29,9 +31,9 @@ const motions: Record<Theme, string> = {
 };
 
 const storageKey = 'gps.workEffects';
-type Preferences = { level: typeof levels[number]['id']; typing: boolean; tasks: boolean; clicks: boolean };
+type Preferences = { level: typeof levels[number]['id']; typing: boolean; tasks: boolean; clicks: boolean; folders: boolean };
 function read(): Preferences {
-  const defaults: Preferences = { level: 'soft', typing: true, tasks: true, clicks: true };
+  const defaults: Preferences = { level: 'soft', typing: true, tasks: true, clicks: true, folders: true };
   try {
     const p = JSON.parse(localStorage.getItem(storageKey) || '{}');
     if (p?.level === 'off' || p?.level === 'vivid') defaults.level = p.level;
@@ -59,7 +61,7 @@ function Preview({ enabled, tasks }: { enabled: boolean; tasks: boolean }) {
     <div className="work-sample">
       <div>
         <TypingEdge />
-        <input aria-label={t('Gõ thử hiệu ứng')} placeholder={t('Gõ thử ở đây…')} autoComplete="off"
+        <input aria-label={t('Gõ thử hiệu ứng')} placeholder={t('Gõ thử rồi nhấn Enter…')} autoComplete="off"
           spellCheck={false} maxLength={120} disabled={!enabled} />
       </div>
       <button type="button" onClick={() => setPlaying(v => !v)} disabled={!tasks}>
@@ -110,6 +112,10 @@ export function useWorkEffects(phase: Phase, theme: Theme) {
   useEffect(() => {
     if (live && !reduce && typing) return listenForTyping(level === 'vivid', theme);
   }, [live, reduce, typing, level, theme]);
+
+  useEffect(() => {
+    if (live && !reduce) return listenForGestures(level === 'vivid', theme, prefs);
+  }, [live, reduce, theme, level, prefs]);
 
   function change(patch: Partial<Preferences>) {
     const next = { ...prefs, ...patch };
