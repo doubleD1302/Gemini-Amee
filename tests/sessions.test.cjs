@@ -116,6 +116,34 @@ function until(runner, pred, ms = 15000) {
 }
 const edit = (from, to) => call(`tool: edit_file\npath: src/a.ts\n<<<<<<< SEARCH\nexport const a = ${from};\n=======\nexport const a = ${to};\n>>>>>>> REPLACE`);
 
+test('a pending choice survives reopening, stays in its session and cannot answer a later question', async () => {
+  const base = tmp('gps-choice-'), store = new SessionStore(path.join(base, 'sessions'));
+  const question = 'Bạn muốn dùng gì?';
+  const first = makeEnv({ base, store, script: () => call('tool: ask_user\nquestion: ' + question + '\n---\n1. **React**\n2. Vue') });
+  first.runner.start('Thiết kế');
+  first.runner.enqueuePrompt('Chặng sau');
+  const pending = await until(first.runner, s => s.status === 'waiting_user');
+  assert.deepEqual(pending.choices.items, ['React', 'Vue']);
+  assert.equal(pending.question, question + '\n\n1. **React**\n2. Vue');
+  first.runner.dispose();
+
+  const next = makeEnv({ base, store, script: () => call('tool: ask_user\nquestion: Chọn lại?\noptions: ["Vue","Svelte"]') });
+  const restored = next.runner.resume({ continueRun: true });
+  assert.deepEqual(restored.choices, pending.choices);
+  assert.equal(next.turns.length, 0);
+  const opts = { replyTo: restored.choices.replyTo };
+  assert.throws(() => next.runner.reply('Sai', opts), /hết hạn/);
+  const running = next.runner.reply('Vue', opts);
+  assert.equal(running.choices, null);
+  const again = await until(next.runner, s => s.status === 'waiting_user');
+  assert.deepEqual(again.choices.items, ['Vue', 'Svelte']);
+  assert.throws(() => next.runner.reply('Vue', opts), /hết hạn/);
+  assert.equal(next.turns.length, 1);
+  assert.ok(next.turns[0].prompt.includes(pending.question + '\n\nTrả lời của người dùng:\nVue'));
+  assert.equal(again.queue[0].text, 'Chặng sau');
+  next.runner.dispose();
+});
+
 test('review and resume preserve the exact pending question and cannot consume the queue as an answer', async () => {
   const base = tmp('gps-question-'), store = new SessionStore(path.join(base, 'sessions'));
   const question = 'Chọn A hay B?\n' + 'mô tả '.repeat(450) + '\nChờ quyết định.';

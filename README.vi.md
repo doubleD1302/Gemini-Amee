@@ -23,6 +23,8 @@ Hỏi về mã nguồn, xem các thay đổi do Agent thực hiện, hoặc ch�
 | **CLI** | Chạy Codex CLI, Antigravity CLI hoặc OpenCode CLI trong thư mục dự án, với hồ sơ riêng và thông tin hạn mức. Amee hiện kế hoạch của CLI, ký hiệu tạo, sửa, xoá, đổi tên cho từng file cùng số dòng thêm và bớt. Khi một hồ sơ hết hạn mức, việc được chuyển sang hồ sơ khác cùng loại. |
 | **Studio** | Làm tài nguyên game: model 3D low-poly, ảnh và sprite 2D, texture, hoạt hình. Sửa bằng tay hoặc nhờ CLI làm, rồi xuất cho Godot, Unity, Unreal, three.js hoặc Blender. |
 
+Khi **Agent** hoặc **CLI** đưa ra các phương án, bấm một nút dưới câu hỏi để gửi ngay lựa chọn trong cùng phiên. Bản nháp và tệp đang chờ gửi vẫn nằm trong ô nhập. Bạn cũng có thể tự gõ câu trả lời.
+
 Khi mở lại dự án, chọn **Tiếp tục phiên trước** để xem chặng đang làm và các chặng còn chờ. Worktree riêng giữ bản sửa qua lần đóng app. Trong CLI, dùng **Chạy tiếp** để tiếp tục hàng đợi. Khi Agent hoàn thành chặng có sửa mã, thẻ kết quả liệt kê các lệnh kiểm tra đã đạt. Với JavaScript và TypeScript, Agent có thể tìm định nghĩa và các nơi sử dụng ký hiệu theo vị trí dòng, cột.
 
 Khi Gemini, Agent hoặc CLI đang làm việc, bạn vẫn gửi được tin nhắn: **Gửi ngay** ngắt việc đang chạy để gửi liền, **Xếp hàng** chờ việc hiện tại xong rồi tự gửi. `Ctrl+Enter` gửi theo cách còn lại.

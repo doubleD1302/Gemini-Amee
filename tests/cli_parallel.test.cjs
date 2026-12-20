@@ -128,11 +128,26 @@ test('a Codex session started while an agy session runs gets its own process and
   assert.ok(!c2.args.some(a => /73297202/.test(a)), 'does not reuse the agy conversation');
   assert.equal(sp.children[1].child.killed, false, 'the running agy process is untouched');
   assert.equal(s1.snapshot().status, 'running');
-  c2.child.finish([{ type: 'thread.started', thread_id: '01a256ef-e86e-7640-8c26-41251c1736f0' }, { type: 'turn.completed', usage: {} }]);
+  c2.child.finish([
+    { type: 'thread.started', thread_id: '01a256ef-e86e-7640-8c26-41251c1736f0' },
+    { type: 'item.completed', item: { id: 'a', type: 'agent_message', text: 'Bạn chọn cách nào?\nA) Nhanh\nB) Chi tiết' } },
+    { type: 'turn.completed', usage: {} }
+  ]);
   assert.equal((await done2).status, 'done');
   assert.equal(s1.snapshot().status, 'running', 'session 1 still running after session 2 finished');
   assert.equal(s1.snapshot().thread, '73297202-a4a3-4d06-ba98-c8e24619fee7');
   assert.equal(s2.snapshot().thread, '01a256ef-e86e-7640-8c26-41251c1736f0');
+  const { items, replyTo } = s2.snapshot().choices;
+  assert.deepEqual(items, ['Nhanh', 'Chi tiết']);
+  assert.equal(s1.snapshot().choices, null);
+  assert.throws(() => s2.send('Nhanh', { profileId: agy.id, replyTo }), /profile/);
+  const resumed = new Promise(r => s2.once('finished', r));
+  s2.send('Chi tiết', { profileId: 'codex:main', replyTo });
+  assert.equal(s2.snapshot().choices, null);
+  assert.ok(sp.children[3].args.includes('01a256ef-e86e-7640-8c26-41251c1736f0'));
+  sp.children[3].child.finish([{ type: 'turn.completed', usage: {} }]);
+  await resumed;
+  assert.throws(() => s2.send('Chi tiết', { profileId: 'codex:main', replyTo }), /hết hạn/);
 
   done1 = new Promise(r => s1.once('finished', r));
   sp.children[1].child.finish([{ event: 'result', result: { status: 'SUCCESS' } }]);

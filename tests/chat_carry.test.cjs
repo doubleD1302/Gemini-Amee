@@ -139,7 +139,8 @@ test('IPC: agent:start/agent:reply nhận (text, opts, sid), vẫn nhận kiểu
   assert.match(main, /ipcMain\.handle\('agent:start', \(_event, goal, opts, sid\) => \{ const \[o, s\] = agentArgs\(opts, sid\); return R\(s\)\.start\(goal, o\); \}\);/);
   assert.match(main, /ipcMain\.handle\('agent:reply', \(_event, text, opts, sid\) => \{ const \[o, s\] = agentArgs\(opts, sid\); return R\(s\)\.reply\(text, o\); \}\);/);
   assert.match(main, /typeof opts === 'string' && sid === undefined/);
-  assert.match(main, /\{ chatHistory: opts\.chatHistory \}/, 'chỉ chuyển tiếp chatHistory');
+  assert.match(main, /\{ chatHistory: opts\.chatHistory \}/);
+  assert.match(main, /\{ replyTo: opts\.replyTo \}/, 'lựa chọn kèm mã lượt trả lời riêng');
   const preload = fs.readFileSync(path.join(__dirname, '../desktop/preload.cjs'), 'utf8');
   assert.match(preload, /start: \(goal, opts\) => invoke\('agent:start', goal, opts, sid\)/);
   assert.match(preload, /reply: \(text, opts\) => invoke\('agent:reply', text, opts, sid\)/);

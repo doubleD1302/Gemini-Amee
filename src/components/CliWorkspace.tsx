@@ -8,6 +8,7 @@ import { TypingEdge } from '../effects/WorkEffects';
 import { CliContext } from './CliContext';
 import { quotaLeft, useCliQuotas, useNow } from '../utils/cliQuota';
 import { ProgressiveMarkdown } from './ProgressiveText';
+import { SuggestionChips } from './ResponseExtras';
 import { useFollowOutput } from './useFollowOutput';
 import { t, getUiLanguage } from '../i18n';
 import { groupLabel, groupTranscript, pinnedPlan, shortCommand, summarizeGroup, toolKind } from '../utils/cliTranscript';
@@ -271,6 +272,7 @@ export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspace
   // Hệ số nhanh hơn khác nhau theo model (1.5x, 2x…): lấy từ mô tả của Codex.
   const fastLabel = ['Fast', /\b\d+(?:\.\d+)?x\b/.exec(model?.speed || '')?.[0]].filter(Boolean).join(' ');
   const running = state?.status === 'running';
+  const choices = state?.status === 'done' && profileId === state.profileId ? state.choices : null;
 
   const [files, setFiles] = useState<ComposerFile[]>([]);
   const [drag, setDrag] = useState(false);
@@ -299,9 +301,9 @@ export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspace
 
   // Chỉ xoá đúng chữ vừa gửi; chữ người dùng gõ thêm trong lúc chờ được giữ lại.
   const clearSent = (sent: string) => setText(cur => (cur.trim() === sent ? '' : cur));
-  const send = useCallback(async (mode: SendMode) => {
-    const prompt = text.trim();
-    const att = filesRef.current;
+  const send = useCallback(async (mode: SendMode, choice?: { text: string; replyTo: string }) => {
+    const prompt = choice?.text ?? text.trim();
+    const att = choice ? [] : filesRef.current;
     if ((!prompt && !att.length) || !profileId) return;
     const direct = running && mode === 'now' && !!window.studio.cli.sendNow;
     if (running && !direct) {
@@ -321,8 +323,8 @@ export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspace
     setSending(true);
     try {
       const { cli } = window.studio;
-      await (direct ? cli.sendNow! : cli.send)(sessionId, prompt, { profileId, model: modelId, effort, speed, attachments: att.length ? toPayload(att) : undefined });
-      clearSent(prompt);
+      await (direct ? cli.sendNow! : cli.send)(sessionId, prompt, { profileId, model: modelId, effort, speed, replyTo: choice?.replyTo, attachments: att.length ? toPayload(att) : undefined });
+      if (!choice) clearSent(prompt);
       if (att.length) setFiles(prev => { revokeAll(prev); return []; });
     } catch (err) { onToast(errText(err)); }
     finally { setSending(false); }
@@ -394,6 +396,14 @@ export function CliWorkspace({ prefsKey = PREFS_KEY, sessionId, state, workspace
             {grouped.map(e => e.type === 'group'
               ? <ActivityGroup key={e.id} items={e.items} openedAt={openedAt} />
               : <ItemView key={e.item.id} item={e.item} fresh={e.item.at > openedAt} />)}
+            {choices && (
+              <SuggestionChips
+                title={t('Chọn để trả lời ngay')}
+                items={choices.items}
+                disabled={sending || !workspaceOpen || !profileId}
+                onPick={text => void send('now', { text, replyTo: choices.replyTo })}
+              />
+            )}
             {state?.pending && (
               <div className="cli-item user pending">
                 <div className="cli-user-text">{state.pending.text}</div>

@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { clip } = require('./agent-protocol.cjs');
+const { cleanSuggestions } = require('./bridge.cjs');
 const { diffExtras } = require('./diff.cjs');
 const { sanitizePlan } = require('./plan.cjs');
 const { normalizeParts } = require('./context.cjs');
@@ -66,7 +67,8 @@ function sanitizeSession(raw) {
     run: {
       id: str(run.id, 80), goal: str(run.goal, 4000), status: str(run.status, 30) || 'waiting_user', turn: Math.max(0, Math.floor(num(run.turn))),
       conversationUrl: typeof run.conversationUrl === 'string' ? str(run.conversationUrl, 300) : null,
-      error: str(run.error, 1000), question: str(run.question, 200000)
+      error: str(run.error, 1000), question: str(run.question, 200000),
+      choices: cleanSuggestions(run.choices)
     },
     plan: sanitizePlan(raw.plan),   // dữ liệu hiển thị thuần; chuẩn hoá lại từng mục, không tin file đĩa
     steps: arr(raw.steps).slice(-MAX_STEPS).map(sanitizeStep).filter(Boolean),

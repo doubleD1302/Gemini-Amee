@@ -210,7 +210,10 @@ class RemoteServer extends EventEmitter {
         const b = await this.body(req);
         const text = typeof b.text === 'string' ? b.text.slice(0, 20_000) : '';
         if (action === 'start') return this.json(res, 200, await c.agentStart(sid, text));
-        if (action === 'reply') return this.json(res, 200, await c.agentReply(sid, text));
+        if (action === 'reply') {
+          const result = typeof b.replyTo === 'string' ? await c.agentReply(sid, text, b.replyTo) : await c.agentReply(sid, text);
+          return this.json(res, 200, result);
+        }
         if (action === 'cancel') return this.json(res, 200, await c.agentCancel(sid));
         if (action === 'approve') {
           const decision = b.decision === 'approve' ? 'approve' : b.decision === 'reject' ? 'reject' : '';
@@ -228,6 +231,7 @@ class RemoteServer extends EventEmitter {
         const b = await this.body(req);
         if (action === 'send') {
           const o = { profileId: String(b.profileId || ''), model: String(b.model || ''), effort: String(b.effort || ''), speed: b.speed === true, newThread: b.newThread === true };
+          if (typeof b.replyTo === 'string') o.replyTo = b.replyTo;
           return this.json(res, 200, await c.cliSend(sid, typeof b.prompt === 'string' ? b.prompt.slice(0, 100_000) : '', o));
         }
         if (action === 'cancel') return this.json(res, 200, await c.cliCancel(sid));
@@ -262,6 +266,7 @@ function liteAgent(snap, sid) {
   return {
     sessionId: sid, id: snap.id || null, goal: snap.goal || '', status: snap.status, turn: snap.turn, maxTurns: snap.maxTurns,
     error: snap.error || '', question: snap.question || '', liveText: clipText(snap.liveText, 6000),
+    choices: snap.choices || null,
     plan: snap.plan ? { items: (snap.plan.items || []).slice(0, 30).map(i => ({ text: clipText(i.text, 200), status: i.status })) } : null,
     policy: snap.policy || {},
     steps: (snap.steps || []).slice(-60).map(s => ({

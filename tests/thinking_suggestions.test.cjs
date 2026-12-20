@@ -82,6 +82,26 @@ test('content.js reports thinking steps as they appear and sends suggestions wit
   assert.match(src, /report\('final', text, \{ \.\.\.thinkingExtra\(\)/);
 });
 
+test('only short, distinct alternatives in a choice prompt are offered as replies', () => {
+  const { listChoices, agentChoices } = require('../desktop/reply-choices.cjs');
+  assert.deepEqual(listChoices('**Chọn một phương án**\n\n- **Tối**\n- Sáng').items, ['Tối', 'Sáng']);
+  assert.deepEqual(listChoices('A. One\nB. Two\n\nWhich do you prefer?').items, ['One', 'Two']);
+  assert.deepEqual(listChoices('Bạn muốn dùng React hay Vue?').items, ['React', 'Vue']);
+  const steps = [{ type: 'assistant', text: 'Chọn giao diện?\n1. Tối\n2. Sáng' }, { type: 'tool', tool: 'ask_user', id: 'ask' }];
+  assert.deepEqual(agentChoices({ status: 'waiting_user', question: 'Bạn thích kiểu nào?' }, steps).items, ['Tối', 'Sáng']);
+  assert.equal(agentChoices({ status: 'waiting_approval' }, steps), null);
+  for (const text of [
+    'Hoàn thành\n1. Giao diện\n2. Kiểm thử',
+    'Chọn nội dung\n- [ ] Viết tài liệu\n- [x] Kiểm thử',
+    'Chọn gì?\n```txt\n1. Một\n2. Hai\n```',
+    'Choose\n- Same\n- Same',
+    'Choose\n- Only one',
+    'Choose\n- A\n- ' + 'x'.repeat(201),
+    'Choose\n- A\n- B\n- C\n- D\n- E\n- F\n- G',
+    'Choose\n- A\n- B\n- C\u202e'
+  ]) assert.equal(listChoices(text), null, text);
+});
+
 test('UI: thinking timeline + clickable suggestions are rendered as plain text and only on the latest answer', () => {
   const ui = read('src/components/ResponseExtras.tsx');
   assert.doesNotMatch(ui, /dangerouslySetInnerHTML|innerHTML/);

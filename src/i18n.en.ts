@@ -1,4 +1,6 @@
 export const en: Record<string, string> = {
+  "Gửi câu trả lời này": "Send this reply",
+  "Chọn để trả lời ngay": "Select to reply now",
   "Hiệu ứng": "Effects",
   "Hiệu ứng làm việc": "Work effects",
   "Cảnh và nhạc": "Scenes & music",

@@ -27,7 +27,9 @@
 
 .suggest { margin-top: 16px; }
 .suggest-title { margin: 0 0 10px; font-size: 13.5px; color: var(--text-muted); }
-.suggest-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.suggest-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px; }
+.suggest-item span { overflow-wrap: anywhere; }
+.suggest-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .suggest-item {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 11px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-m, 12px);

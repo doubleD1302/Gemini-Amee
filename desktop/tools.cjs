@@ -540,10 +540,22 @@ const finish = {
 };
 const ask_user = {
   name: 'ask_user', kind: 'control',
-  description: 'Hỏi người dùng khi thiếu thông tin quan trọng; vòng lặp tạm dừng cho tới khi họ trả lời.',
-  usage: 'tool: ask_user\nquestion: Bạn muốn dùng thư viện nào?',
+  description: 'Hỏi khi thiếu thông tin quan trọng và chờ người dùng trả lời. Nếu có lựa chọn, ghi 2–6 phương án ngắn, mỗi dòng một phương án đánh số sau --- để Amee tạo nút trả lời. Với câu hỏi mở, chỉ ghi question.',
+  usage: 'tool: ask_user\nquestion: Bạn muốn dùng thư viện nào?\n---\n1. React\n2. Vue',
   prepare(ctx, args) { return { label: 'ask_user' }; },
-  async run(ctx, args) { return { output: String(args.question || args.body || '').trim() }; }
+  async run(ctx, args) {
+    const question = String(args.question || '').trim();
+    let body = String(args.body || '').trim();
+    // Some replies use a single options header instead of the numbered body.
+    if (!body && args.options) {
+      const raw = String(args.options).trim();
+      let options;
+      try { options = JSON.parse(raw); } catch { options = raw.split('|'); }
+      body = Array.isArray(options) && options.every(item => typeof item === 'string')
+        ? options.map((item, i) => `${i + 1}. ${item.trim()}`).join('\n') : raw;
+    }
+    return { output: [question, body].filter(Boolean).join('\n\n') };
+  }
 };
 
 /** Kế hoạch hiển thị: chỉ tính ra dữ liệu; vòng lặp agent lưu vào trạng thái. KHÔNG chạy gì, KHÔNG ghi file, KHÔNG cần duyệt. */

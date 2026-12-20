@@ -13,6 +13,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const protocol = require('./agent-protocol.cjs');
+const { agentChoices, checkChoice } = require('./reply-choices.cjs');
 const { planDelivery, DEFAULT_THRESHOLD: DEFAULT_DELIVERY_THRESHOLD } = require('./delivery.cjs');
 const { checkAttempt, repeatNote } = require('./build-history.cjs');
 const projectHints = require('./project-hints.cjs');
@@ -155,8 +156,9 @@ class AgentRunner extends EventEmitter {
     this._lastEmit = Date.now();
     this.emit('state', this.snapshot());
   }
-  setStatus(status, extra = {}) {
+  setStatus(status, extra = {}, suggestions = null) {
     Object.assign(this.run, { status }, extra);
+    this.run.choices = agentChoices(this.run, this.steps, suggestions);
     this.emitState();
   }
   pushStep(step) {
@@ -313,7 +315,7 @@ class AgentRunner extends EventEmitter {
       stageGoal: this._stageGoal,
       needsChecks: this._needsChecks,
       requirements: this.run.requirements,
-      run: { id: this.run.id, goal: this.run.goal, status: this.run.status, turn: this.run.turn, conversationUrl: this.run.conversationUrl, error: this.run.error, question: this.run.question },
+      run: { id: this.run.id, goal: this.run.goal, status: this.run.status, turn: this.run.turn, conversationUrl: this.run.conversationUrl, error: this.run.error, question: this.run.question, choices: this.run.choices },
       plan: this.run.plan,
       steps: this.steps.slice(-MAX_STEPS_KEPT).map(({ view, ...rest }) => rest),
       digest: this._digest.slice(-60),
@@ -420,12 +422,12 @@ class AgentRunner extends EventEmitter {
       return this.runNextQueued();
     }
     if (saved.run.status === 'waiting_user') {
-      this.setStatus('waiting_user', { question: saved.run.question });
+      this.setStatus('waiting_user', { question: saved.run.question }, saved.run.choices);
       return this.snapshot();
     }
     if (!continueRun || saved.run.status === 'done') {
       const done = saved.run.status === 'done';
-      this.setStatus(done ? 'done' : 'waiting_user', { question: '' });
+      this.setStatus(done ? 'done' : 'waiting_user', { question: '' }, saved.run.choices);
       return this.snapshot();
     }
     this._running = true;
@@ -560,7 +562,9 @@ class AgentRunner extends EventEmitter {
     if (!t) throw new Error('Tin nhắn trống.');
     if (this._running) throw new Error('Agent đang xử lý, hãy chờ hoặc dừng trước.');
     if (!this.run.id) throw new Error('Chưa có phiên agent. Hãy bắt đầu bằng một mục tiêu.');
-    const pins = this._pinnedContext(t, this._runRoot);
+    // A button belongs to one reply only. Its label is not a user-entered @file mention.
+    if (opts?.replyTo) checkChoice(this.run.choices, opts.replyTo, t);
+    const pins = opts?.replyTo ? '' : this._pinnedContext(t, this._runRoot);
     const languageChanged = this._promptReplyLanguage !== this.replyLanguage;
     // Bật/tắt thư mục mở kèm ⇒ system prompt cũ không còn đúng: mở chat mới kèm bản tóm tắt.
     if (languageChanged || this._promptFolders !== this._folderList(this._runRoot)) {
@@ -573,11 +577,12 @@ class AgentRunner extends EventEmitter {
     this.run.turn = 0;
     const question = this.run.status === 'waiting_user' ? this.run.question : '';
     this.run.question = '';
+    this.run.choices = null;
     if (!question) this._newMilestone(t);
     this.pushStep({ type: 'user', text: t });
     this.ledger.recordUser(t);
     const chat = this._takeChatHistory(opts && opts.chatHistory);
-    const att = this._takeAttachments();
+    const att = opts?.replyTo ? { text: '', images: [] } : this._takeAttachments();
     const msg = question ? `Câu hỏi đang chờ của Agent:\n${question}\n\nTrả lời của người dùng:\n${t}` : `Tin nhắn mới từ người dùng:\n${t}`;
     this._loop(msg + pins + att.text + chat, { newChat: false, attachments: att.images, parts: { user: msg.length + chat.length, attachments: att.text.length + pins.length }, data: dataSections(pins, att.text, chat) });
     return this.snapshot();
@@ -958,7 +963,7 @@ class AgentRunner extends EventEmitter {
             this.pushStep({ type: 'assistant', text: clip(text, 6000) });
             if (!broken && !looksLikeAttempt) this.ledger.recordNote(text);
           }
-          this.setStatus('waiting_user', { question: '' });
+          this.setStatus('waiting_user', { question: '' }, job.suggestions);
           return;
         }
         if (text) { this.pushStep({ type: 'assistant', text: clip(text, 6000) }); this.ledger.recordNote(text); }
@@ -982,12 +987,12 @@ class AgentRunner extends EventEmitter {
             opts = { newChat: false, parts: { user: prompt.length }, data: dataSections(nextPins, '') };
             continue;
           }
-          this.setStatus('done', { question: '' });
+          this.setStatus('done', { question: '' }, job.suggestions);
           this.flushSession();
           return;
         }
         if (outcome.question !== null) {
-          this.setStatus('waiting_user', { question: outcome.question });
+          this.setStatus('waiting_user', { question: outcome.question }, job.suggestions);
           this.flushSession(true);
           return;
         }

@@ -22,6 +22,7 @@ const { ChangeTracker, FileCache, normalizeKind } = require('./cli-changes.cjs')
 const { ProfileSwitcher, isQuotaError } = require('./cli-switch.cjs');
 const { normalizeContext, readCodexContext } = require('./cli-context.cjs');
 const { fenceFor } = require('./agent-protocol.cjs');
+const { cliChoices, checkChoice } = require('./reply-choices.cjs');
 const attachmentsLib = require('./attachments.cjs');
 
 const EFFORT_RE = /^[a-z]{2,10}$/;
@@ -798,7 +799,7 @@ class CliSession extends EventEmitter {
     return { id: this.id, historyId: require('node:crypto').randomUUID(), title: '', status: 'idle', profileId: '', kind: '', model: '', effort: '', speed: false, thread: '', items: [], queue: [], pending: null, switched: null, usage: null, context: null, freshNext: false, error: '', startedAt: 0, activeAt: 0, finishedAt: 0, root: '' };
   }
   _head() {
-    return { ...this.state, queue: (this.state.queue || []).map(q => ({ id: q.id, text: q.text, createdAt: q.createdAt, ...(q.opts.attachments?.length ? { files: q.opts.attachments.length } : {}) })), seq: this._seq };
+    return { ...this.state, choices: cliChoices(this.state), queue: (this.state.queue || []).map(q => ({ id: q.id, text: q.text, createdAt: q.createdAt, ...(q.opts.attachments?.length ? { files: q.opts.attachments.length } : {}) })), seq: this._seq };
   }
   snapshot() { return { ...this._head(), items: this.state.items.map(i => ({ ...i })) }; }
   /**
@@ -906,6 +907,10 @@ class CliSession extends EventEmitter {
    */
   send(prompt, opts = {}) {
     if (this.child) throw new Error('Phiên CLI đang chạy; hãy chờ hoặc bấm Dừng.');
+    if (opts.replyTo) {
+      checkChoice(cliChoices(this.state), opts.replyTo, prompt);
+      if (this.state.profileId !== opts.profileId) throw new Error('Hãy chọn lại profile đã trả lời để tiếp tục phiên CLI.');
+    }
     const files = attachmentsLib.normalizeList(opts.attachments);
     const text = String(prompt == null ? '' : prompt).trim() || (files.length ? 'Hãy xem các tệp đính kèm.' : '');
     if (!text) throw new Error('Nội dung trống.');

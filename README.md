@@ -23,6 +23,8 @@ English · [Tiếng Việt](README.vi.md) · [Download source ZIP](https://githu
 | **CLI** | Run Codex CLI, Antigravity CLI or OpenCode CLI in the project folder with separate profiles and usage information. Amee shows the CLI’s plan, what each file change did (created, edited, deleted, renamed) and the lines added and removed. When a profile runs out of quota, the work continues on another profile of the same kind. |
 | **Studio** | Make game assets: low-poly 3D models, 2D images and sprites, textures, and animation. Edit by hand or ask a CLI to do it, then export for Godot, Unity, Unreal, three.js or Blender. |
 
+When **Agent** or **CLI** offers choices, select a button below the question to send that reply immediately in the same session. Amee keeps your draft and attachments in the composer. You can also type your own reply.
+
 Reopen a project to resume its Agent stage and queue. Isolated worktrees keep pending edits between launches. CLI queues can be resumed with **Run next**. The Agent completion message lists the project checks that passed after the last edit.
 
 While Gemini, the Agent or a CLI is working you can still send: **Send now** interrupts it and delivers your message right away, **Queue** waits for the current work to finish. `Ctrl+Enter` sends the other way. For JavaScript and TypeScript, the Agent can look up definitions and references by line and column.

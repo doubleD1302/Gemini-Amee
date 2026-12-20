@@ -32,7 +32,7 @@ function setup(script, opts={}){
       if(job.status==='cancelled')return;
       const reply=typeof out==='string'?{answer:out}:out;
       const url=reply.conversationUrl!==undefined?reply.conversationUrl:`https://gemini.google.com/app/conv${job.newChat?++convCounter:convCounter}`;
-      bridge.setJob(job,{status:reply.status||'final',answer:reply.answer,code:reply.code||'',conversationUrl:url});
+      bridge.setJob(job,{status:reply.status||'final',answer:reply.answer,code:reply.code||'',conversationUrl:url,suggestions:reply.suggestions});
     });
   });
   return {root,bridge,runner,turns,file:rel=>fs.readFileSync(path.join(root,rel),'utf8')};
@@ -298,11 +298,26 @@ test('prose-only reply waits for the user; reply() continues in the same convers
   assert.throws(()=>env.runner.reply(''),/trống/);
 });
 
+test('Gemini suggestions reach the agent and are cleared on a new turn without resolving @file pins', async () => {
+  const suggestions = { title: 'Tiếp theo?', items: ['Xem @src/a.ts', 'Đổi màu'] };
+  const env = setup((_t, i) => i === 0 ? { answer: 'Đây là bản nháp.', suggestions } : call('tool: finish\n---\nXong.'));
+  env.runner.start('Thiết kế');
+  const state = await until(env.runner, s => s.status === 'waiting_user');
+  assert.deepEqual(state.choices, { ...suggestions, replyTo: state.steps.at(-1).id });
+  env.runner.reply(suggestions.items[0], { replyTo: state.choices.replyTo });
+  const done = await until(env.runner, s => s.status === 'done');
+  assert.equal(done.choices, null);
+  assert.equal(env.turns[1].newChat, false);
+  assert.ok(env.turns[1].prompt.endsWith('Xem @src/a.ts'));
+  assert.doesNotMatch(env.turns[1].prompt, /export const a/);
+});
+
 test('ask_user pauses with the question; timeout errors can be retried',async()=>{
   const env=setup(async(t,i)=>i===0?call('tool: ask_user\nquestion: Dùng TypeScript hay JavaScript?'):i===1?{answer:'Gemini không trả lời',status:'error',code:'timeout'}:call('tool: finish\n---\nxong'));
   env.runner.start('x');
   const q=await until(env.runner,s=>s.status==='waiting_user');
   assert.equal(q.question,'Dùng TypeScript hay JavaScript?');
+  assert.deepEqual(q.choices.items,['TypeScript','JavaScript']);
   env.runner.reply('TypeScript');
   const err=await until(env.runner,s=>s.status==='error');
   assert.match(err.error,/không trả lời/);

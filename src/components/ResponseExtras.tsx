@@ -40,7 +40,7 @@ export function ThinkingSteps({ steps, thinkingMs, live }: { steps: string[]; th
   );
 }
 
-/** Gợi ý bước tiếp theo Gemini đưa ra cuối câu trả lời; bấm ⇒ gửi thành câu hỏi kế tiếp. */
+/** Bấm một gợi ý để gửi nguyên văn trong phiên hiện tại. */
 export function SuggestionChips({ title, items, onPick, disabled }: { title?: string; items: string[]; onPick: (text: string) => void; disabled?: boolean }) {
   if (!items.length) return null;
   return (
@@ -48,7 +48,7 @@ export function SuggestionChips({ title, items, onPick, disabled }: { title?: st
       {title && <p className="suggest-title">{title}</p>}
       <div className="suggest-list">
         {items.map(it => (
-          <button key={it} type="button" className="suggest-item" onClick={() => onPick(it)} disabled={disabled} title={t(disabled ? 'Đợi câu trả lời hiện tại xong' : 'Gửi câu này cho Gemini')}>
+          <button key={it} type="button" className="suggest-item" onClick={() => onPick(it)} disabled={disabled} title={t(disabled ? 'Đợi câu trả lời hiện tại xong' : 'Gửi câu trả lời này')}>
             <span>{it}</span>
             <CornerDownRight size={14} />
           </button>

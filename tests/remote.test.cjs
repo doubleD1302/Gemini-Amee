@@ -76,12 +76,14 @@ test('remote: route gọi controller với tham số đã kiểm tra', async () 
     const post = (route, body) => req(base, route, { method: 'POST', token, body });
     assert.equal((await post('/api/agent/main/start', { text: 'làm việc A' })).status, 200);
     assert.equal((await post('/api/agent/s2/reply', { text: 42 })).status, 200);
+    assert.equal((await post('/api/agent/s2/reply', { text: 'Tối', replyTo: 's42' })).status, 200);
     assert.equal((await post('/api/agent/main/cancel', {})).status, 200);
     assert.equal((await post('/api/agent/main/approve', { id: 'p1', decision: 'approve_all_edits' })).status, 400);
     assert.equal((await post('/api/agent/main/approve', { decision: 'approve' })).status, 400);
     assert.equal((await post('/api/agent/main/approve', { id: 'p1', decision: 'reject', reason: 'không' })).status, 200);
     assert.equal((await post('/api/agent/..%2Fx/start', { text: 'a' })).status, 400);
     assert.equal((await post('/api/cli/cli1/send', { prompt: 'sửa lỗi', profileId: 'codex:dev', speed: 'yes', newThread: true })).status, 200);
+    assert.equal((await post('/api/cli/cli1/send', { prompt: 'Tối', profileId: 'codex:dev', replyTo: 'ci2' })).status, 200);
     assert.equal((await post('/api/cli/cli1/cancel', {})).status, 200);
     assert.equal((await post('/api/cli/cli1/reset', {})).status, 200);
     assert.equal((await req(base, '/api/cli-profile/codex%3Adev/models', { token })).status, 200);
@@ -97,6 +99,8 @@ test('remote: route gọi controller với tham số đã kiểm tra', async () 
     const byName = n => controller.calls.filter(c => c[0] === n);
     assert.deepEqual(byName('agentStart')[0], ['agentStart', 'main', 'làm việc A']);
     assert.deepEqual(byName('agentReply')[0], ['agentReply', 's2', ''], 'text không phải chuỗi ⇒ rỗng');
+    assert.deepEqual(byName('agentReply')[1], ['agentReply', 's2', 'Tối', 's42']);
+    assert.equal(byName('cliSend')[1][3].replyTo, 'ci2');
     assert.deepEqual(byName('agentApprove'), [['agentApprove', 'main', 'p1', 'reject', 'không']]);
     assert.deepEqual(byName('cliSend')[0], ['cliSend', 'cli1', 'sửa lỗi', { profileId: 'codex:dev', model: '', effort: '', speed: false, newThread: true }]);
     assert.deepEqual(byName('cliModels')[0], ['cliModels', 'codex:dev']);

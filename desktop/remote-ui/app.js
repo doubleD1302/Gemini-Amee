@@ -207,6 +207,7 @@
       box.textContent = '';
       if (!st || !st.items.length) { box.appendChild(el('div', 'empty', 'Giao việc cho Codex/Antigravity/OpenCode: CLI làm việc thẳng trong thư mục dự án trên máy tính.')); }
       else for (const it of st.items) { const n = cliItem(it); if (n) box.appendChild(n); }
+      if (st?.status === 'done') renderChoices(box, st.choices);
       if (st && st.status === 'running') box.appendChild(el('div', 'working', 'CLI đang làm việc…'));
     });
     if (S.tab === 'cli') syncComposer();
@@ -283,7 +284,8 @@
         if (a.plan && a.plan.items.length) { const d = el('div', 'it plan'); a.plan.items.forEach(x => d.appendChild(el('div', x.status, `${x.status === 'done' ? '✓' : x.status === 'in_progress' ? '◐' : '○'} ${x.text}`))); box.appendChild(d); }
         for (const s of a.steps) { const n = agentStep(s); if (n) box.appendChild(n); }
         if (a.status === 'running' && a.liveText) { const d = el('div', 'it'); d.appendChild(richText(a.liveText)); box.appendChild(d); }
-        if (a.status === 'waiting_user' && a.question) box.appendChild(el('div', 'it info', `Agent hỏi: ${a.question}`));
+        if (a.status === 'waiting_user' && a.question) box.appendChild(el('div', 'it info', `Agent hỏi: ${a.choices?.prompt || a.question}`));
+        if (a.status === 'waiting_user' || a.status === 'done') renderChoices(box, a.choices);
         if (a.error) box.appendChild(el('div', 'it error', a.error));
         if (a.status === 'running') box.appendChild(el('div', 'working', 'Agent đang làm việc…'));
       }
@@ -331,22 +333,42 @@
     $('input').placeholder = S.tab === 'cli' ? (p ? `Giao việc cho ${KIND_NAME[p.kind] || 'CLI'} (${p.name})…` : 'Chọn profile CLI…')
       : (a && a.id && !$('new-goal').checked ? (a.status === 'waiting_user' ? 'Trả lời Agent…' : 'Giao thêm việc cho Agent…') : 'Mục tiêu cho Agent…');
   }
-  async function send() {
-    const text = $('input').value.trim();
-    if (!text) return;
+  function renderChoices(box, choices) {
+    if (!choices) return;
+    const list = el('div', 'reply-choices');
+    list.appendChild(el('div', 'meta', choices.title || 'Chọn để trả lời ngay'));
+    for (const text of choices.items) {
+      const button = el('button', 'btn', text);
+      button.type = 'button';
+      button.onclick = () => send({ text, replyTo: choices.replyTo });
+      list.appendChild(button);
+    }
+    box.appendChild(list);
+  }
+  async function send(choice) {
+    const text = choice ? choice.text : $('input').value.trim();
+    if (!text || $('send').disabled) return;
+    const replyTo = choice?.replyTo;
     $('send').disabled = true;
     try {
       if (S.tab === 'cli') {
         const p = profile(); if (!p) throw new Error('Chưa chọn profile.');
-        S.cli = await post(`/api/cli/${S.cliSid}/send`, { prompt: text, profileId: p.id, model: S.prefs.model[p.id] ?? p.defaults.model ?? '', effort: $('cli-effort').hidden ? '' : $('cli-effort').value, speed: p.kind === 'codex' && $('cli-speed').checked });
+        const sid = S.cliSid;
+        const result = await post(`/api/cli/${sid}/send`, { prompt: text, replyTo, profileId: p.id, model: S.prefs.model[p.id] ?? p.defaults.model ?? '', effort: $('cli-effort').hidden ? '' : $('cli-effort').value, speed: p.kind === 'codex' && $('cli-speed').checked });
+        if (sid !== S.cliSid) return;
+        S.cli = result;
         renderCli();
       } else {
         const a = S.agent;
-        const fresh = !a || !a.id || $('new-goal').checked || a.status === 'idle';
-        S.agent = await post(`/api/agent/${S.agentSid}/${fresh ? 'start' : 'reply'}`, { text });
-        $('new-goal').checked = false; renderAgent();
+        const fresh = !choice && (!a || !a.id || $('new-goal').checked || a.status === 'idle');
+        const sid = S.agentSid;
+        const result = await post(`/api/agent/${sid}/${fresh ? 'start' : 'reply'}`, { text, replyTo });
+        if (sid !== S.agentSid) return;
+        S.agent = result;
+        if (!choice) $('new-goal').checked = false;
+        renderAgent();
       }
-      $('input').value = ''; autosize();
+      if (!choice) { $('input').value = ''; autosize(); }
     } catch (err) { toast(err.message, true); }
     finally { $('send').disabled = false; }
   }
@@ -366,7 +388,7 @@
     syncComposer();
   }
   document.querySelectorAll('.tab').forEach(b => { b.onclick = () => setTab(b.dataset.tab); });
-  $('send').onclick = send;
+  $('send').onclick = () => send();
   $('stop').onclick = stop;
   $('input').addEventListener('input', autosize);
   $('input').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });

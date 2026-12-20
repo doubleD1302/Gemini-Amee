@@ -19,6 +19,7 @@ import { TerminalPanel } from './TerminalPanel';
 import { PreviewPanel } from './PreviewPanel';
 import { ContextUsagePanel, contextRows } from './ContextUsage';
 import { AgentActivity } from './AgentActivity';
+import { SuggestionChips } from './ResponseExtras';
 import { PlanChecklist } from './PlanChecklist';
 import { QueueList } from './SendQueue';
 import { describeActivity, summarizeLiveStream } from '../utils/agentActivity';
@@ -602,7 +603,7 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
     return [...map.values()].sort((a, b) => b.at - a.at).slice(0, 8);
   }, [checkpoints]);
 
-  const { status } = state;
+  const { status, choices } = state;
   const working = status === 'running' || status === 'waiting_approval';
   const hasRun = !!state.id;
   const canStart = !hasRun && !working;
@@ -821,7 +822,15 @@ export function AgentPanel({ sessionId = 'main', connected, workspaceOpen, onToa
           </div>
         )}
 
-        {status === 'waiting_user' && state.question && <div className="agent-question"><MarkdownRenderer reply content={state.question} /></div>}
+        {status === 'waiting_user' && state.question && <div className="agent-question"><MarkdownRenderer reply content={choices?.prompt || state.question} /></div>}
+        {hasRun && (status === 'waiting_user' || status === 'done') && choices && (
+          <SuggestionChips
+            title={choices.title || t('Chọn để trả lời ngay')}
+            items={choices.items}
+            disabled={busy}
+            onPick={text => void run(() => api.reply(text, { replyTo: choices.replyTo }))}
+          />
+        )}
         {status === 'error' && state.error && <div className="agent-step error">{state.error}</div>}
         {error && <div className="agent-step error">{error}</div>}
         {isTranscript && (status === 'error' || awaitingReply || (hasRun && !!onDelegateToCli)) && (

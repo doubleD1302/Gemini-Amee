@@ -26,6 +26,67 @@ async function openStudio(t) {
   return { app, page, emit, project };
 }
 
+test('selecting an Agent answer continues the same conversation once and preserves the draft', { timeout: 60000 }, async t => {
+  const { page } = await openStudio(t);
+  await page.evaluate(() => {
+    localStorage.setItem('gps_seen_onboarding', 'true');
+    localStorage.setItem('gps.agentMode', '1');
+  });
+  await page.reload();
+  await expect(page.locator('.agent-intro')).toBeVisible();
+  const draft = page.locator('.composer textarea');
+  await draft.fill('Chưa gửi bản nháp');
+  const question = '```gps-tool\ntool: ask_user\nquestion: Chọn giao diện?\n---\n1. Sáng\n2. Tối\n```';
+  await page.evaluate(async question => {
+    const state = await window.studio.agentFor('main').start('Thiết kế giao diện');
+    await window.studio.importReply(state.jobId, question);
+  }, question);
+  const buttons = page.locator('.agent-pane-transcript .suggest-item');
+  await expect(buttons).toHaveText(['Sáng', 'Tối']);
+  await expect(page.locator('.agent-pane-transcript .agent-question')).toHaveText('Chọn giao diện?');
+  await buttons.last().click();
+  await expect(buttons).toHaveCount(0);
+  await expect(draft).toHaveValue('Chưa gửi bản nháp');
+  const result = await page.evaluate(async () => {
+    const agent = window.studio.agentFor('main');
+    const state = await agent.state();
+    const prompt = await agent.jobPrompt(state.jobId);
+    await agent.cancel();
+    return { prompt, users: state.steps.filter(s => s.type === 'user').map(s => s.text) };
+  });
+  assert.match(result.prompt, /Trả lời của người dùng:\nTối$/);
+  assert.equal(result.users.filter(text => text === 'Tối').length, 1);
+});
+
+test('CLI choice uses the active session and profile, with no draft or files', { timeout: 60000 }, async t => {
+  const { app, page, emit } = await openStudio(t);
+  const profileId = 'codex:demo';
+  await app.evaluate(({ ipcMain, BrowserWindow }, id) => {
+    const wc = BrowserWindow.getAllWindows()[0].webContents;
+    const send = wc.send.bind(wc);
+    wc.send = (channel, ...args) => { if (channel !== 'studio:cli-profiles') return send(channel, ...args); };
+    for (const channel of ['cli:profiles', 'cli:models', 'cli:send']) ipcMain.removeHandler(channel);
+    ipcMain.handle('cli:profiles', () => [{ id, loggedIn: true, kind: 'codex', name: 'Demo', defaults: {} }]);
+    ipcMain.handle('cli:models', () => ({ models: [] }));
+    globalThis.sent = [];
+    ipcMain.handle('cli:send', (_, sid, prompt, opts) => { globalThis.sent.push([sid, prompt, opts.profileId, opts.replyTo, !!opts.attachments]); });
+  }, profileId);
+  await page.evaluate(() => {
+    localStorage.setItem('gps_seen_onboarding', 'true');
+    localStorage.setItem('gps.cliMode', '1');
+    localStorage.setItem('gps.cliGuideSeen', '["codex"]');
+  });
+  await page.reload();
+  const draft = page.locator('.cli-composer textarea');
+  await draft.fill('Chưa gửi');
+  const cli = await page.evaluate(() => window.studio.cli.state('cli1'));
+  const item = { id: 'ask', role: 'assistant', status: 'done', text: 'Chọn màu?\n1. Đỏ\n2. Xanh', at: Date.now() };
+  await emit('studio:cli', { ...cli, status: 'done', profileId, items: [item], choices: { title: '', items: ['Đỏ', 'Xanh'], replyTo: item.id } });
+  await page.locator('.cli-transcript .suggest-item').last().press('Enter');
+  await expect.poll(() => app.evaluate(() => globalThis.sent)).toEqual([['cli1', 'Xanh', profileId, 'ask', false]]);
+  await expect(draft).toHaveValue('Chưa gửi');
+});
+
 test('Agent and CLI links open the exact browser, folder and file targets only on click', { timeout: 60000 }, async t => {
   const { app, page, emit, project } = await openStudio(t);
   const folder = path.join(project, 'Đồ họa (2)');

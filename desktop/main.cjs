@@ -68,7 +68,7 @@ function remoteController() {
     }; },
     agent: async sid => liteAgent(needAgent(sid).snapshot(), sid),
     agentStart: async (sid, text) => { requireWorkspace(); return liteAgent(needAgent(sid).start(text), sid); },
-    agentReply: async (sid, text) => liteAgent(needAgent(sid).reply(text), sid),
+    agentReply: async (sid, text, replyTo) => liteAgent(needAgent(sid).reply(text, { replyTo }), sid),
     agentApprove: async (sid, id, decision, reason) => { await needAgent(sid).approve(id, decision, reason); return liteAgent(needAgent(sid).snapshot(), sid); },
     agentCancel: async sid => liteAgent(needAgent(sid).cancel(), sid),
     cli: async sid => cli.session(cliSid(sid)).snapshot(),
@@ -1045,10 +1045,12 @@ app.whenReady().then(async () => {
   // ----- Agent -----
   ipcMain.handle('agent:state', (_event, sid) => R(sid).snapshot());
   ipcMain.handle('agent:set-requirements', (_event, text, runId, sid) => R(sid).setRequirements(text, runId));
-  // (text, opts, sid); kiểu cũ (text, sid) vẫn nhận. opts chỉ mang lịch sử Chat mang sang Agent (runner tự lọc/kẹp).
-  const agentArgs = (opts, sid) => (typeof opts === 'string' && sid === undefined)
-    ? [{}, opts]
-    : [opts && typeof opts === 'object' && opts.chatHistory ? { chatHistory: opts.chatHistory } : {}, sid];
+  // Hỗ trợ cả (text, sid) và (text, opts, sid). Bấm lựa chọn không kèm lịch sử Chat.
+  const agentArgs = (opts, sid) => {
+    if (typeof opts === 'string' && sid === undefined) return [{}, opts];
+    if (typeof opts?.replyTo === 'string' && opts.replyTo) return [{ replyTo: opts.replyTo }, sid];
+    return [opts?.chatHistory ? { chatHistory: opts.chatHistory } : {}, sid];
+  };
   ipcMain.handle('agent:start', (_event, goal, opts, sid) => { const [o, s] = agentArgs(opts, sid); return R(s).start(goal, o); });
   ipcMain.handle('agent:reply', (_event, text, opts, sid) => { const [o, s] = agentArgs(opts, sid); return R(s).reply(text, o); });
   ipcMain.handle('agent:send-now', (_event, text, opts, sid) => { const [o, s] = agentArgs(opts, sid); return R(s).steer(text, o); });
@@ -1169,7 +1171,8 @@ app.whenReady().then(async () => {
   const cliSend = (method, sid, prompt, opts) => {
     requireWorkspace();
     const o = opts && typeof opts === 'object' ? opts : {};
-    return cli.session(sid)[method](String(prompt == null ? '' : prompt), { profileId: String(o.profileId || ''), model: String(o.model || ''), effort: String(o.effort || ''), speed: o.speed === true, newThread: o.newThread === true, attachments: Array.isArray(o.attachments) ? o.attachments : undefined });
+    return cli.session(sid)[method](String(prompt == null ? '' : prompt), { profileId: String(o.profileId || ''), model: String(o.model || ''), effort: String(o.effort || ''), speed: o.speed === true, newThread: o.newThread === true, attachments: Array.isArray(o.attachments) ? o.attachments : undefined,
+      replyTo: method === 'send' && typeof o.replyTo === 'string' ? o.replyTo : undefined });
   };
   ipcMain.handle('cli:send', (_event, sid, prompt, opts) => cliSend('send', sid, prompt, opts));
   ipcMain.handle('cli:send-now', (_event, sid, prompt, opts) => cliSend('sendNow', sid, prompt, opts));

@@ -52,6 +52,7 @@ export type PromptDelivery = 'inline' | 'file' | 'inline_fallback';
 export interface Job { id:string; question:string; included:string[]; status:JobStatus; answer?:string; characters?:number; files?:ReceivedFile[]; fileErrors?:number; thoughts?:string[]; thinkingMs?:number; suggestions?:Suggestions; delivery?:PromptDelivery | ''; deliveryPlanned?:'inline' | 'file'; fileChars?:number; }
 /** Gợi ý bước tiếp theo Gemini đưa ra cuối câu trả lời. */
 export interface Suggestions { title:string; items:string[]; }
+export interface ReplyChoices extends Suggestions { replyTo: string; prompt?: string }
 /** Công cụ của menu "+" trên Gemini Web (khớp TOOL_IDS ở desktop/bridge.cjs). */
 export type GeminiTool = 'search'|'image'|'video'|'music'|'canvas'|'deep_research'|'guided';
 export type UploadSource = 'drive'|'photos'|'notebook'|'code';
@@ -162,6 +163,7 @@ export interface SessionsApi {
   onChange(fn: (list: SessionInfo[]) => void): () => void;
 }
 export interface AgentState {
+  choices?: ReplyChoices | null;
   sessionId?: string;
   id: string|null; goal: string; status: AgentStatus; turn: number; maxTurns: number;
   conversationUrl: string|null; jobId: string|null; liveText: string; error: string; question: string;
@@ -181,7 +183,7 @@ export interface CheckpointInfo {
 export interface MilestoneUndoResult { milestoneId: string; label: string; count: number; paths: string[]; }
 /** Lịch sử Chat mang sang khi chuyển Chat → Agent (chỉ chữ; main lọc và kẹp lại). */
 export interface AgentChatHistory { title: string; messages: { role: 'user' | 'assistant'; text: string }[] }
-export interface AgentSendOptions { chatHistory?: AgentChatHistory }
+export interface AgentSendOptions { chatHistory?: AgentChatHistory; replyTo?: string }
 
 export interface AgentApi {
   setRequirements(text: string, runId: string|null): Promise<AgentState>;
@@ -375,6 +377,7 @@ export interface CliChange { path: string; kind: string; added?: number; removed
 export interface CliItem { id: string; at: number; role: 'user' | 'assistant' | 'thinking' | 'tool' | 'file' | 'plan' | 'changes' | 'info' | 'error'; text?: string; title?: string; detail?: string; status?: string; exitCode?: number; meta?: string; changes?: CliChange[]; total?: number; attachments?: { name: string; kind: 'image' | 'text'; size: number }[]; items?: { text: string; done: boolean; status?: AgentPlanStatus }[]; }
 export interface CliQueuedPrompt { id: string; text: string; createdAt: number; files?: number; }
 export interface CliSessionState { id: string; historyId?: string; status: 'idle' | 'running' | 'done' | 'error' | 'cancelled'; profileId: string; kind: CliKind | ''; model: string; effort: string; speed: boolean; thread: string; items: CliItem[]; queue?: CliQueuedPrompt[]; usage: Record<string, number> | null; error: string; startedAt: number; finishedAt: number; root: string;
+  choices?: ReplyChoices | null;
   /** Tin "Gửi ngay" đang chờ lượt cũ dừng. */
   pending?: { text: string; files: number } | null;
   /** Lần gần nhất Amee tự chuyển profile vì hết hạn mức. */
@@ -389,7 +392,7 @@ export interface CliSessionState { id: string; historyId?: string; status: 'idle
   /** Có ⇒ `items` chỉ gồm mục đã đổi so với bản `base`; ghép bằng applyCliUpdate. */
   patch?: { base: number; first: string; count: number };
 }
-export interface CliSendOptions { profileId: string; model?: string; effort?: string; speed?: boolean; newThread?: boolean; queueOnly?: boolean; attachments?: { name: string; base64: string }[]; }
+export interface CliSendOptions { profileId: string; model?: string; effort?: string; speed?: boolean; newThread?: boolean; queueOnly?: boolean; replyTo?: string; attachments?: { name: string; base64: string }[]; }
 export interface CliApi {
   profiles(refresh?: boolean): Promise<CliProfile[]>;
   /** CLI nào đã cài trên máy. */
