@@ -4,6 +4,7 @@ import { ArrowLeft, Bell, ChevronRight, Bot, CheckCheck, Download, ExternalLink,
 import type { InboxItem, InboxSnapshot, UpdateState } from '../types';
 import { getUiLanguage, t } from '../i18n';
 import { MarkdownRenderer } from './MarkdownRenderer';
+import flight from '../../build/notices/flight.png';
 import './UpdateInbox.css';
 
 /** Trạng thái tự cập nhật từ main (null khi chạy không có Electron/bản giả không hỗ trợ). */
@@ -84,19 +85,22 @@ const KIND_ICON: Record<InboxItem['kind'], ReactNode> = {
 
 function ReleaseDetails({ item, canInstall, onInstall }: { item: InboxItem; canInstall: boolean; onInstall: () => void }) {
   const { release } = item;
+  const notes = release?.notes?.trim() || '';
+  const heading = '## Amee ' + item.version + '\n';
+  const changes = notes.startsWith(heading) ? notes.slice(heading.length).trimStart() : notes;
   const format = new Intl.DateTimeFormat(getUiLanguage(), { dateStyle: 'medium', timeStyle: 'short' });
   return <div className="notif-detail" tabIndex={0}>
-    <div className="notif-version"><Download size={16} /><h3>{t('Phiên bản {version}', { version: item.version })}</h3></div>
+    <div className="notif-version"><img src={flight} alt="" /><h3>{t('Phiên bản {version}', { version: item.version })}</h3></div>
+    <div className="notif-detail-actions">
+      {canInstall && <button type="button" className="update-restart" onClick={onInstall}><RotateCw size={13} />{t('Khởi động lại để cập nhật')}</button>}
+      {release?.url && <button type="button" className="notif-action" onClick={() => void window.studio.settings.openRelease(release.url)}>{t('Mở trang phát hành')} <ExternalLink size={12} /></button>}
+    </div>
     <dl className="notif-dates">
       {release?.publishedAt && <><dt>{t('Phát hành')}</dt><dd><time dateTime={release.publishedAt}>{format.format(new Date(release.publishedAt))}</time></dd></>}
       <dt>{t('Nhận thông báo')}</dt><dd><time dateTime={new Date(item.at).toISOString()}>{format.format(item.at)}</time></dd>
     </dl>
-    <h4>{t('Nội dung cập nhật')}</h4>
-    {release?.notes ? <MarkdownRenderer content={release.notes} allowApply={false} /> : <p>{t('Chưa có ghi chú phát hành cho phiên bản này.')}</p>}
-    <div className="notif-detail-actions">
-      {release?.url && <button type="button" className="notif-action" onClick={() => void window.studio.settings.openRelease(release.url)}>{t('Mở trang phát hành')} <ExternalLink size={12} /></button>}
-      {canInstall && <button type="button" className="update-restart" onClick={onInstall}><RotateCw size={13} />{t('Khởi động lại để cập nhật')}</button>}
-    </div>
+    {!changes.startsWith('### ') && <h4>{t('Nội dung cập nhật')}</h4>}
+    {changes ? <MarkdownRenderer content={changes} allowApply={false} /> : <p>{t('Chưa có ghi chú phát hành cho phiên bản này.')}</p>}
   </div>;
 }
 
@@ -110,6 +114,15 @@ export function NotificationBell({ snap, update, onInstall }: { snap: InboxSnaps
   const selected = snap.items.find(item => item.id === selectedId);
   const back = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const fromDesktop = useRef(false);
+  useEffect(() => api?.onOpenUpdate?.(key => {
+    const item = snap.items.find(i => i.kind === 'update' && i.key === key);
+    trigger.current = null;
+    fromDesktop.current = !!item;
+    setSelectedId(item?.id || '');
+    setOpen(true);
+    if (item && !item.read) void api.markRead(item.id);
+  }), [api, snap.items]);
   useLayoutEffect(() => {
     if (selectedId) back.current?.focus();
     else if (open) trigger.current?.focus({ preventScroll: true });
@@ -122,7 +135,8 @@ export function NotificationBell({ snap, update, onInstall }: { snap: InboxSnaps
     setOpen(false);
     setSelectedId('');
     trigger.current = null;
-    if (unreadRef.current) void api?.markRead();
+    if (unreadRef.current && !fromDesktop.current) void api?.markRead();
+    fromDesktop.current = false;
   };
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -136,7 +150,7 @@ export function NotificationBell({ snap, update, onInstall }: { snap: InboxSnaps
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || document.querySelector('dialog:modal')) return;
       e.stopPropagation();
-      if (selectedId) setSelectedId('');
+      if (selectedId) { fromDesktop.current = false; setSelectedId(''); }
       else {
         closeRef.current();
         ref.current?.querySelector<HTMLButtonElement>('.notif-bell')?.focus();
@@ -160,13 +174,13 @@ export function NotificationBell({ snap, update, onInstall }: { snap: InboxSnaps
       {open && (
         <div className="notif-panel" role="dialog" aria-label={t('Thông báo')}>
           <div className="notif-head">
-            {selected ? <button type="button" ref={back} className="notif-back" onClick={() => setSelectedId('')} aria-label={t('Quay lại danh sách thông báo')}><ArrowLeft size={16} />{t('Chi tiết cập nhật')}</button> : <strong>{t('Thông báo')}</strong>}
+            {selected ? <button type="button" ref={back} className="notif-back" onClick={() => { fromDesktop.current = false; setSelectedId(''); }} aria-label={t('Quay lại danh sách thông báo')}><ArrowLeft size={16} />{t('Chi tiết cập nhật')}</button> : <strong>{t('Thông báo')}</strong>}
             {!selected && <div className="notif-head-actions">
               <button type="button" disabled={!snap.unread} onClick={() => void api.markRead()} title={t('Đánh dấu tất cả là đã đọc')}><CheckCheck size={14} /></button>
               <button type="button" disabled={!snap.items.length} onClick={async () => { if (await confirm('Xoá tất cả thông báo', t('Xoá toàn bộ thông báo?'), true)) void api.clear(); }} title={t('Xoá tất cả thông báo')}><Trash2 size={14} /></button>
             </div>}
           </div>
-          {selected && <ReleaseDetails item={selected} canInstall={selected.action === 'install' && update?.status === 'ready' && update.canInstall && selected.version === update.latest} onInstall={onInstall} />}
+          {selected && <ReleaseDetails key={selected.id} item={selected} canInstall={selected.action === 'install' && update?.status === 'ready' && update.canInstall && selected.version === update.latest} onInstall={onInstall} />}
           {!selected && update && (update.status === 'ready' || update.status === 'downloading') && (
             <div className="notif-update">
               <div>

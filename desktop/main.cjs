@@ -14,6 +14,8 @@ const { UpdateManager } = require('./updater.cjs');
 const { Inbox } = require('./inbox.cjs');
 const { LocalAssistant } = require('./local-assistant.cjs');
 const APP_VERSION = require('../package.json').version;
+// Same identity as the NSIS shortcuts. Set it before Electron creates a window.
+if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('local.geminiprojectstudio.app');
 const { CheckpointStore } = require('./checkpoints.cjs');
 const { AgentRunner } = require('./agent.cjs');
 const { SessionStore } = require('./sessions.cjs');
@@ -118,7 +120,14 @@ const chatJobs = new Map(); // jobId -> ngữ cảnh thư mục lúc gửi, kể
 let inbox = null;
 let assistant = null;   // trợ lý gợi ý cục bộ (lời chào + gợi ý riêng cho thư mục), không gọi mạng
 let updater = null;
-const notifier = new Notifier({ Notification, getWindow: () => mainWindow, record: item => { if (inbox) inbox.add(item); } });
+const notifier = new Notifier({
+  Notification, getWindow: () => mainWindow,
+  record: item => inbox?.add(item),
+  onOpenUpdate: key => send('studio:open-update', key),
+  artDir: process.platform === 'win32'
+    ? (app.isPackaged ? path.join(process.resourcesPath, 'notices') : path.join(__dirname, '../build/notices'))
+    : null
+});
 
 /** Bản đã cài bằng bộ cài NSIS (có trình gỡ cài bên cạnh exe) — chỉ bản này tự cập nhật được. */
 function isInstalledBuild() {
@@ -543,7 +552,7 @@ app.whenReady().then(async () => {
     writeTarget: (root, rel) => workspace.resolveWriteTarget(root, rel, { image: true }).dest, downloads: () => app.getPath('downloads'),
     profiles: cliProfiles, version: APP_VERSION, lang: () => settingsStore.get().replyLanguage,
     isOut: (id, model) => cli.switcher.isOut(id, model), windowOf: (id, model) => cli._contextWindow(id, model),
-    onFinished: r => notifier.notify({ kind: 'agent', key: `studio:${r.id}`, title: r.status === 'done' ? 'Studio đã làm xong' : r.status === 'error' ? 'Studio gặp lỗi' : 'Studio đã dừng', body: r.error || r.name || '' }) });
+    onFinished: r => notifier.notify({ kind: 'agent', icon: r.status === 'done' ? 'done' : r.status === 'error' ? 'error' : 'agent', key: `studio:${r.id}`, title: r.status === 'done' ? 'Studio đã làm xong' : r.status === 'error' ? 'Studio gặp lỗi' : 'Studio đã dừng', body: r.error || r.name || '' }) });
   cliHistory = new UsageHistory({ file: path.join(userData, 'cli-usage.json'), parseWindows: parseCodexRateLimits });
   cliWatch = new CliWatcher({
     service: cli,
@@ -567,7 +576,7 @@ app.whenReady().then(async () => {
     s.on('finished', info => {
       cliTurnEnded(info);
       const cliName = [s.getRoot() !== currentRoot && path.basename(s.getRoot()), CLI_KIND_NAME[info.kind] || 'CLI'].filter(Boolean).join(' · ');
-      if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}`, text: 'Phiên CLI đã chạy xong.' }, cliName);
+      if (info.status === 'done') notifier.agentAttention({ kind: 'done', id: `cli:${info.sessionId}:${Date.now()}` }, cliName);
       else if (info.status === 'error') notifier.agentAttention({ kind: 'cli-error', id: `cli:${info.sessionId}:${Date.now()}` }, cliName);
     });
   };

@@ -246,6 +246,7 @@ export interface InboxItem {
 export interface InboxSnapshot { items: InboxItem[]; unread: number }
 export interface InboxApi {
   get(): Promise<InboxSnapshot>;
+  onOpenUpdate?(callback: (key: string) => void): () => void;
   markRead(id?: string): Promise<InboxSnapshot>;
   remove(id: string): Promise<InboxSnapshot>;
   clear(): Promise<InboxSnapshot>;

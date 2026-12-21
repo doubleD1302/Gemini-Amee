@@ -68,6 +68,9 @@
 !macroend
 
 !macro customInstall
+  ; Keep the Windows notification sender recognizable even without a Start shortcut.
+  WriteRegStr SHCTX "Software\Classes\AppUserModelId\${APP_ID}" "DisplayName" "Amee"
+  WriteRegStr SHCTX "Software\Classes\AppUserModelId\${APP_ID}" "IconUri" "$INSTDIR\resources\notices\amee.png"
   ; Lần cài lại/cập nhật: bỏ lối tắt cũ rồi tạo lại đúng theo lựa chọn mới.
   Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
   Delete "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"
@@ -99,6 +102,7 @@
 
 !macro customUnInstall
   ${IfNot} ${isUpdated}
+    DeleteRegKey SHCTX "Software\Classes\AppUserModelId\${APP_ID}"
     WinShell::UninstShortcut "$DESKTOP\${SHORTCUT_NAME}.lnk"
     Delete "$DESKTOP\${SHORTCUT_NAME}.lnk"
     WinShell::UninstShortcut "$SMPROGRAMS\${SHORTCUT_NAME}.lnk"

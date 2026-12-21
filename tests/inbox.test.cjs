@@ -81,11 +81,50 @@ test('Notifier records into the inbox even while the window is focused; successf
   assert.deepEqual(shown, [], 'focused window ⇒ no system popup, but the history keeps them');
   focused = false;
   n.update({ type: 'ready', version: '0.6.0' });
-  assert.deepEqual(recorded.at(-1), { title: 'Bản mới 0.6.0 đã sẵn sàng', body: 'Bấm "Khởi động lại để cập nhật" trên thanh trên cùng khi bạn rảnh.', kind: 'update', key: 'update:ready:0.6.0', action: 'install', version: '0.6.0' });
-  assert.deepEqual(shown, ['Bản mới 0.6.0 đã sẵn sàng']);
+  assert.deepEqual(recorded.at(-1), { title: 'Amee 0.6.0 đã sẵn sàng', body: 'Đã tải xong. Hãy lưu công việc trước khi khởi động lại Amee.', kind: 'update', key: 'update:ready:0.6.0', action: 'install', version: '0.6.0' });
+  assert.deepEqual(shown, ['Amee 0.6.0 đã sẵn sàng']);
   n.update({ type: 'available', version: '0.6.0', installable: false });
   assert.equal(recorded.at(-1).action, 'release');
   assert.equal(n.update({ type: 'weird' }), false);
+});
+
+test('Windows shows a single illustrated update toast and opens the exact release without installing', () => {
+  const shown = [], recorded = [], opened = [];
+  const artDir = path.resolve(__dirname, '../build/notices');
+  class Toast extends require('node:events').EventEmitter {
+    constructor(opts) { super(); this.opts = opts; }
+    show() { shown.push(this); }
+  }
+  const win = { isMinimized: () => true, restore() { this.restored = true; }, show() {}, focus() {} };
+  const notifier = new Notifier({ Notification: Toast, artDir, getWindow: () => win,
+    record: item => recorded.push(item), onOpenUpdate: key => opened.push(key) });
+  notifier.update({ type: 'available', installable: true, version: '2.0.0' });
+  assert.equal(shown.length, 0);
+  notifier.update({ type: 'ready', version: '2.0.0' });
+  assert.equal(shown.length, 1);
+  assert.equal(recorded.length, 1);
+  const { toastXml } = shown[0].opts;
+  assert.match(toastXml, /placement="hero" src="file:\/\/\/.*flight\.png"/);
+  assert.match(toastXml, /Xem bản cập nhật/);
+  assert.ok(fs.existsSync(path.join(artDir, 'flight.png')));
+  shown[0].emit('click');
+  assert.equal(win.restored, true);
+  assert.deepEqual(opened, ['update:ready:2.0.0']);
+  notifier.agentAttention({ kind: 'question', id: 'q', text: '<action/> & "hi"\ud800' });
+  assert.match(shown[1].opts.toastXml, /&lt;action\/&gt; &amp; &quot;hi&quot;\ufffd/);
+  assert.match(shown[1].opts.toastXml, /question\.png/);
+  assert.doesNotMatch(shown[1].opts.toastXml, /<action/);
+  shown[1].emit('failed');
+  assert.equal(shown[2].opts.toastXml, undefined);
+  assert.equal(shown[2].opts.title, shown[1].opts.title);
+  assert.equal(recorded.length, 2, 'fallback does not duplicate inbox entries');
+});
+
+test('Windows uses the installer identity and packages toast artwork outside app.asar', () => {
+  const { build } = require('../package.json');
+  const main = fs.readFileSync(path.join(__dirname, '../desktop/main.cjs'), 'utf8');
+  assert.ok(main.includes("app.setAppUserModelId('" + build.appId + "')"));
+  assert.ok(build.extraResources.some(r => r.from === 'build/notices' && r.to === 'notices'));
 });
 
 test('an update keeps its own release notes and publication time after relaunch', () => {

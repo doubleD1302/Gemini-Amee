@@ -167,6 +167,11 @@ contextBridge.exposeInMainWorld('studio', {
   },
   inbox: {
     get: () => invoke('inbox:get'),
+    onOpenUpdate: callback => {
+      const listener = (_event, key) => callback(key);
+      ipcRenderer.on('studio:open-update', listener);
+      return () => ipcRenderer.removeListener('studio:open-update', listener);
+    },
     markRead: id => invoke('inbox:read', id),
     remove: id => invoke('inbox:remove', id),
     clear: () => invoke('inbox:clear'),
