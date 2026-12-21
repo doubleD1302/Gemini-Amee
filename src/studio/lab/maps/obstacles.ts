@@ -13,6 +13,68 @@ type Add = (
   tilt?: number,
 ) => void;
 
+// Non-blocking landmarks at walking scale. Collision remains on the logical grid.
+export function scenery(prop: Prop, x: number, y: number, z: number, add: Add) {
+  const part: Add = (shape, color, dx, dy, dz, w, h, d, tilt) =>
+    add(shape, color, x + dx, y + dy, z + dz, w, h, d, tilt);
+  const iron = '#273149',
+    gold = '#ffbd42',
+    glow = '#ffeb99',
+    wood = '#89503c';
+  switch (prop) {
+    case 'lamp':
+    case 'torch': {
+      const height = prop === 'lamp' ? 1.45 : 0.78;
+      part('cylinder', iron, 0, height / 2, 0, 0.085, height, 0.085);
+      part('cylinder', iron, 0, 0.11, 0, 0.22, 0.22, 0.22);
+      part('box', glow, 0, height, 0, 0.21, 0.32, 0.21);
+      part('roof', iron, 0, height + 0.24, 0, 0.35, 0.17, 0.35);
+      break;
+    }
+    case 'start':
+    case 'exit':
+    case 'banner':
+    case 'checkpoint':
+      part('cylinder', iron, -0.2, 0.75, 0, 0.065, 1.5, 0.065);
+      part('cylinder', iron, -0.2, 0.06, 0, 0.39, 0.12, 0.39);
+      part('rock', gold, -0.2, 1.53, 0, 0.16, 0.16, 0.16);
+      part('box', prop === 'start' ? '#48efdd' : prop === 'exit' ? gold : '#e44450', 0.1, 1.21, 0, 0.59, 0.41, 0.08);
+      part('rock', glow, 0.1, 1.21, 0, 0.18, 0.22, 0.12);
+      break;
+    case 'crystal':
+      part('rock', '#a66af9', 0, 0.63, 0, 0.44, 0.86, 0.44);
+      part('rock', '#ffb7ff', -0.08, 0.71, 0.08, 0.31, 0.57, 0.32);
+      break;
+    case 'chest':
+      part('box', wood, 0, 0.23, 0, 0.72, 0.44, 0.54);
+      part('box', iron, 0, 0.29, 0, 0.75, 0.06, 0.57);
+      for (const u of [-0.26, 0.26]) part('box', gold, u, 0.24, 0, 0.07, 0.48, 0.57);
+      part('box', gold, 0, 0.25, 0.29, 0.15, 0.13, 0.08);
+      break;
+    case 'campfire':
+      for (let j = 0; j < 7; j++) {
+        const a = (j * Math.PI * 2) / 7;
+        part('rock', '#585870', Math.sin(a) * 0.36, 0.1, Math.cos(a) * 0.36, 0.26, 0.19, 0.26);
+      }
+      part('cone', '#ff6824', 0, 0.37, 0, 0.54, 0.73, 0.53);
+      for (const u of [-0.11, 0.11]) part('cone', glow, u, 0.33, 0.14, 0.22, 0.47, 0.21, u * 3);
+      break;
+    case 'wheat':
+      for (const u of [-0.21, 0, 0.21]) {
+        part('cylinder', gold, u, 0.25, -u, 0.045, 0.5, 0.045);
+        part('rock', '#fadc7c', u, 0.47, -u, 0.15, 0.32, 0.15, -u);
+      }
+      break;
+    case 'pumpkin':
+      part('rock', '#ed7b30', 0, 0.2, 0, 0.5, 0.42, 0.5);
+      part('cylinder', '#296748', 0, 0.43, 0, 0.07, 0.16, 0.07);
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
+
 // Fixed silhouettes for the solid objects in the themed packs. Parts use
 // tile units, measured from the centre of the floor under the object.
 export function obstacle(

@@ -114,7 +114,7 @@ export interface StudioApi {
   mapImage(ticket:string,source:{id:string}|{file:string}):Promise<Uint8Array>;
   mapOpen(ticket:string,id:string):Promise<{name:string; map:import('./lab/mapLayout').StoredMap; revision:string; linked:boolean; atlas:Uint8Array}>;
   mapSave(ticket:string,options:{name:string; map:import('./lab/mapLayout').Layout; skins:Record<string,string>; atlas:Uint8Array; id?:string; revision?:string}): Promise<{id:string;revision:string}>;
-  mapPlan(ticket:string,request:{text:string; mode:'new'|'edit'; map:import('./lab/mapLayout').Layout; brain:import('./Brain').BrainChoice; english:boolean; preview:Uint8Array; samples:string[]; sheet?:Uint8Array}):Promise<string>;
+  mapPlan(ticket:string,request:{text:string; mode:import('./lab/mapLayout').DesignMode; locks?:import('./lab/mapLayout').LockKey[]; map:import('./lab/mapLayout').Layout; brain:import('./Brain').BrainChoice; english:boolean; preview:Uint8Array; samples:string[]; sheet?:Uint8Array}):Promise<string>;
   mapStop(ticket:string):Promise<void>;
   tabletList():Promise<TabletDevice[]>;
   tabletConnect(id:string,serial:string,english:boolean):Promise<TabletStatus>;

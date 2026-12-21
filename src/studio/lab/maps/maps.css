@@ -63,7 +63,7 @@
 }
 .ms .ms-genres {
   display: grid;
-  max-height: clamp(156px, 32vh, 390px);
+  max-height: clamp(132px, 24vh, 300px);
   overflow: auto;
   scrollbar-width: thin;
   align-content: start;
@@ -115,7 +115,7 @@
 .ms-colors i:last-child {
   border-radius: 0 3px 3px 0;
 }
-.studio .ms :is(.ms-genres, .ms-pair, .ms-layers, .ms-colors) button[aria-pressed='true'] {
+.studio .ms :is(.ms-genres, .ms-pair, .ms-layers, .ms-colors, .ms-styles, .ms-locks) button[aria-pressed='true'] {
   background: var(--st-tone);
   box-shadow: inset 0 0 0 1px var(--accent);
   color: var(--accent);
@@ -205,7 +205,7 @@
 .ms-guide {
   justify-content: space-between;
 }
-@container (max-width: 625px) {
+@container (max-width: 762px) {
   .ms .ms-cameras button {
     font-size: 11px;
     padding: 0 1px;
@@ -214,7 +214,7 @@
     display: none;
   }
 }
-@container (max-width: 465px) {
+@container (max-width: 565px) {
   .ms .ms-cameras button span {
     display: none;
   }
@@ -411,7 +411,96 @@
 }
 .ms .ms-options textarea {
   line-height: 1.55;
-  min-height: 112px;
+  min-height: 86px;
+}
+.studio .ms .ms-styles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.ms-styles button {
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--bg-elev-2);
+}
+.ms-styles img {
+  width: 100%;
+  display: block;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.ms .ms-lights button {
+  height: 24px;
+}
+.ms .ms-locks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.ms-locks small,
+.ms .ms-locks button,
+.ms .ms-inspire {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-size: 11.5px;
+}
+.ms .ms-inspire {
+  align-self: flex-start;
+  padding: 0;
+  color: var(--accent);
+}
+.ms .ms-locks button {
+  padding: 5px 8px;
+  border: 1px solid var(--border-medium);
+  border-radius: 7px;
+}
+.ms-locks small {
+  width: 100%;
+  margin-bottom: 2px;
+}
+.ms .ms-approval .ms-row button {
+  width: 100%;
+}
+.studio .ms aside .ms-approval p {
+  max-height: none;
+}
+.ms .ms-warn .st-tool {
+  color: var(--accent);
+  margin-right: 5px;
+}
+.studio .ms .ms-viewport {
+  background: radial-gradient(ellipse at 50% 50%, #243649, #10141f 83%);
+}
+@container (min-width: 550px) {
+  .studio .ms .map-tiles:not(:has(button:nth-child(9))) {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .studio .ms .map-tiles button {
+    justify-content: center;
+    padding: 0 3px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .studio .ms .map-tiles kbd {
+    display: none;
+  }
+}
+@media (max-height: 850px) {
+  .studio .ms fieldset,
+  .ms .ms-center,
+  .ms .ms-options {
+    gap: 7px;
+  }
+  .ms section,
+  .ms aside {
+    padding: 10px;
+  }
+  .ms .ms-genres {
+    max-height: 19vh;
+  }
 }
 .ms .ms-options .st-brain {
   max-width: 100%;
@@ -564,4 +653,15 @@
   .ms aside {
     min-height: 480px;
   }
+}
+.studio .ms.ms-focus {
+  grid-template-columns: minmax(0, 1fr);
+  height: calc(96vh - 106px);
+}
+.ms.ms-focus .ms-left,
+.ms.ms-focus aside {
+  display: none;
+}
+.ms.ms-focus .ms-center {
+  height: 100%;
 }

@@ -18,7 +18,7 @@ function compile(file, modules = {}) {
   return api;
 }
 const { generate, initial } = compile('maps/generate', { '../terrain': compile('terrain'), '../mapLayout': layout });
-const { composePlan, layouts } = compile('maps/compose', {
+const { composePlan, layouts, repairRoute } = compile('maps/compose', {
   '../mapLayout': layout,
   '../mapBrush': compile('mapBrush'),
   './generate': { generate },
@@ -27,7 +27,7 @@ const { composePlan, layouts } = compile('maps/compose', {
 const { unit, atlasCols, atlasRows, checkMap, routeFor, blocked, tileIndex } = layout;
 const projection = require('../desktop/studio/mapProjection.cjs');
 const stored = (map) => ({ ...map, version: 2, atlas: '0'.repeat(64), skins: {} });
-test('Map Studio · shared format, repeatable layouts and paths for 2400 combinations', () => {
+test('Map Studio · shared format, repeatable layouts and paths for all genre, size, density and seed combinations', () => {
   assert.equal(
     fs.readFileSync(path.join(__dirname, '../desktop/studio/mapProjection.cjs'), 'utf8').replaceAll('\r\n', '\n'),
     build('lab/mapProjection.ts'),
@@ -198,6 +198,49 @@ test('Map Studio · AI paints a copy, can move a marker and bind a sample, rejec
     assert.throws(() => checkMap({ ...stored(base.map), ...patch }));
 });
 
+test('Map Studio · art direction, protected settings and landmarks respect geometry and undo boundaries', () => {
+  const base = { map: generate(initial), name: 'Valley', skins: {} },
+    before = structuredClone(base);
+  const preview = (plan, mode = 'restyle', locks = []) =>
+    composePlan(JSON.stringify({ paint: [], ...plan }), base, mode, [], locks).scene.map;
+  const look = preview(
+    { style: 'ink', light: 'moon', theme: 'steel', genre: 'city', projection: 'oblique' },
+    'restyle',
+    ['theme'],
+  );
+  assert.deepEqual(look, { ...base.map, style: 'ink', light: 'moon', projection: 'oblique' });
+  const landmarks = [
+    { tile: 'torch', near: 'midway', count: 3 },
+    { tile: 'tower', near: 'exit' },
+  ];
+  const edit = preview({ landmarks }, 'edit');
+  assert.deepEqual(edit, preview({ landmarks }, 'edit'));
+  assert.equal(edit.objects.filter((v) => v === layout.props.indexOf('torch')).length, 3);
+  assert.ok(routeFor(edit).length);
+  const airborne = preview({ genre: 'skyway', landmarks: [{ tile: 'torch', near: 'midway', count: 2 }] }, 'new');
+  const torches = airborne.objects.flatMap((v, i) => (v === layout.props.indexOf('torch') ? [i] : []));
+  assert.equal(torches.length, 2);
+  assert.ok(torches.every((i) => [1, 5].includes(airborne.terrain[i + airborne.cols])));
+  for (const invalid of [
+    { style: 'other' },
+    { light: 'other' },
+    { landmarks },
+    { paint: [{ shape: 'dot', tile: 'water', x: 0, y: 1 }] },
+  ])
+    assert.throws(() => preview(invalid), /Invalid AI/);
+  assert.throws(() => preview({ landmarks: [{ tile: 'rock', near: 'west', count: 6 }] }, 'edit'));
+  for (const genre of ['defense', 'adventure', 'circuit', 'runner']) {
+    const map = generate({ ...initial, genre });
+    const start = map.objects.indexOf(4);
+    map.terrain[start] = 2;
+    const fixed = repairRoute(map);
+    assert.equal(map.terrain[start], 2);
+    assert.ok(fixed && !layout.badMarkers(fixed));
+    if (genre !== 'runner') assert.ok(routeFor(fixed).length);
+  }
+  assert.deepEqual(base, before);
+});
+
 function setup(t) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-maps-')),
     root = path.join(base, 'root');
@@ -225,6 +268,8 @@ function setup(t) {
 }
 test('Map Studio · open an earlier 18-row asset and upgrade on save without losing grid or skin', async (t) => {
   const { g, svc, options } = setup(t);
+  // The original image cels predate the lighting pass as well as the new atlas.
+  options.map.style = 'pixel';
   const { ticket } = await g.inspect();
   const { id } = studio.save(g, ticket, options);
   const old = svc.session(id).doc;
@@ -243,6 +288,46 @@ test('Map Studio · open an earlier 18-row asset and upgrade on save without los
   assert.equal(next.version, 2);
   assert.deepEqual(next.terrain, loaded.map.terrain);
   assert.equal(next.skins.tree, 'Fir');
+});
+test('Map Studio · previous 22-row maps retain old IDs, lighting skips custom tiles, oblique images use the projected bounds', async (t) => {
+  const { g, svc, options } = setup(t);
+  const { ticket } = await g.inspect();
+  const old = stored(generate(initial));
+  delete old.style;
+  delete old.light;
+  assert.deepEqual(checkMap(old), old);
+  assert.equal(layout.rowsForVersion(old.version, old.style), 22);
+  for (const i of old.terrain.keys()) {
+    assert.ok(tileIndex(old, i, 'terrain') < 128);
+    assert.ok(tileIndex(old, i, 'objects') < 176);
+  }
+  const map = (options.map = generate({
+    ...initial,
+    genre: 'citadel',
+    projection: 'oblique',
+    style: 'facets',
+    light: 'sunset',
+  }));
+  const image = projection.lighting(map, { [layout.ground[map.terrain[0]]]: 'custom' });
+  assert.equal(image.data[3], 0);
+  assert.ok(image.data.some((v, i) => i % 4 === 3 && v));
+  const { id } = studio.save(g, ticket, options);
+  const result = studio.open(g, ticket, id);
+  assert.equal(result.map.light, 'sunset');
+  assert.equal(result.map.style, 'facets');
+  const files = studio.pack(svc, svc.session(id).doc, 'keep');
+  const read = (name) => files.find((f) => f.name === name).data;
+  const metadata = JSON.parse(read('keep.map.json'));
+  assert.equal(metadata.oblique.image, 'keep.oblique.png');
+  const picture = I.decodePng(read(metadata.oblique.image));
+  assert.deepEqual({ width: picture.w, height: picture.h }, projection.obliqueBounds(map));
+  for (let i = 0; i < map.terrain.length; i++) {
+    const [x, y] = projection.obliquePoint(map, (i % map.cols) + 0.5, Math.floor(i / map.cols) + 0.5);
+    assert.equal(projection.obliqueCell(map, x, y), i);
+  }
+  assert.equal(projection.obliqueCell(map, 0, 0), -1);
+  for (const patch of [{ style: 'wrong' }, { light: 'wrong' }])
+    assert.throws(() => checkMap({ ...result.map, ...patch }));
 });
 test('Map Studio · side view exports a repeatable sky image and Tiled layer unless custom art overrides it', async (t) => {
   const { g, svc, options } = setup(t);

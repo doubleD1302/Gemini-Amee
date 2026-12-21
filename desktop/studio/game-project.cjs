@@ -212,11 +212,11 @@ class GameProjects {
       if (issue) issue.level = 'error';
     }
     if (doc.mapStudio) {
-      const { unit, blocked, routeFor, sideScroller } = require('./mapLayout.cjs');
+      const { unit, badMarkers, routeFor, sideScroller } = require('./mapLayout.cjs');
       const m = doc.mapStudio;
       if (doc.w !== m.cols * unit || doc.h !== m.rows * unit || doc.frames.length !== 1)
         check.issues.push({ level: 'error', code: 'map_size', text: 'Map Studio · Kích thước lưới hoặc số khung không hợp lệ.' });
-      if (sideScroller(m.genre) ? [4, 5].some(t => blocked(m, m.objects.indexOf(t))) : !routeFor(m).length)
+      if (sideScroller(m.genre) ? badMarkers(m) : !routeFor(m).length)
         check.issues.push({ level: 'error', code: 'map_route', text: 'Map Studio · Kiểm tra điểm đầu, đích và các ô chặn đường.' });
     }
     if (doc.kit?.kind === 'map') {

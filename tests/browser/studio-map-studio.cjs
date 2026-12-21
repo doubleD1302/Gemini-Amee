@@ -19,7 +19,14 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   fs.writeFileSync(path.join(root, 'set.png'), I.encodePng(sheet));
   new ProjectStore(path.join(profile, 'projects.json')).openFolder(root);
   const app = await _electron.launch({
-    args: [path.resolve('.'), '--user-data-dir=' + profile],
+    executablePath: process.env.AMEE_SPRITE_EXE || require('electron'),
+    args: [
+      ...(process.env.AMEE_SOFTWARE_GL
+        ? ['--use-angle=swiftshader', '--disable-gpu-compositing', '--disable-gpu-rasterization']
+        : []),
+      ...(process.env.AMEE_SPRITE_EXE ? [] : [path.resolve('.')]),
+      '--user-data-dir=' + profile,
+    ],
     env: { ...process.env, USERPROFILE: dir, HOME: dir },
   });
   const page = await app.firstWindow();
@@ -52,6 +59,23 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
     const { CliBrain } = req('./desktop/studio/brains.cjs');
     CliBrain.prototype.turn = async ({ tools, prompt, images }) => {
       globalThis.planRequest = { tools, prompt, count: images.length };
+      if (prompt.includes('Art pass only'))
+        return {
+          text: JSON.stringify({
+            style: 'ink',
+            theme: 'neon',
+            light: 'moon',
+            paint: [],
+            projection: 'oblique',
+          }),
+        };
+      if (prompt.includes('blocked fixture'))
+        return {
+          text: JSON.stringify({
+            genre: 'adventure',
+            paint: [{ shape: 'box', tile: 'water', x: 0, y: 0, x2: 35, y2: 23 }],
+          }),
+        };
       if (prompt.includes('malformed')) return { text: '{"paint":[{"shape":"dot","tile":"house","x":500,"y":1}]}' };
       return {
         text: JSON.stringify({
@@ -84,6 +108,24 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   await button('Map Studio').click();
   await expect(layer).toBeVisible();
   await capture('adventure');
+  await button('Mỹ thuật').click();
+  await button('Giữ nguyên Rừng xanh').click();
+  await button('Thử ý tưởng mẫu').click();
+  await button('Tạo bản nháp AI').click();
+  await expect(dialog.locator('.ms-approval')).toContainText('0 ô thay đổi');
+  await expect(dialog.locator('.ms-approval')).toContainText('Rừng xanh');
+  await expect(button('Bản khắc')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Góc xiên')).toHaveAttribute('aria-pressed', 'true');
+  await button('Bỏ bản nháp').click();
+  await button('Giữ nguyên Rừng xanh').click();
+  await button('Dựng mới').click();
+  await field('Ý tưởng bản đồ').fill('blocked fixture');
+  await button('Tạo bản nháp AI').click();
+  await expect(button('Dùng bản nháp')).toBeDisabled();
+  await button('Nối lại đường').click();
+  await expect(button('Dùng bản nháp')).toBeEnabled();
+  await button('Bỏ bản nháp').click();
+  await field('Ý tưởng bản đồ').fill('');
   await button('AI nhận việc').click();
   await expect(dialog.locator('.ms .st-pop')).toBeInViewport();
   await button('AI nhận việc').click();

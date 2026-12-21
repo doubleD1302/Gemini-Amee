@@ -3,12 +3,15 @@ import * as T from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RotateCcw } from 'lucide-react';
 import { tr } from '../UI';
-import { atlasCols, atlasRows, props, sideScroller, tileIndex, type Layout } from '../mapLayout';
+import { atlasCols, unit, props, sideScroller, tileIndex, type Layout } from '../mapLayout';
 import { colors, skyImage, type Skins } from './art';
 import { move, solid, spawn } from './walk';
-import { obstacle } from './obstacles';
+import { obstacle, scenery } from './obstacles';
+import { atmosphere } from './atmosphere';
+import { palette } from './illustration';
+import { random } from '../terrain';
 
-export type CameraMode = 'orbit' | 'first' | 'third';
+export type CameraMode = 'orbit' | 'first' | 'third' | 'ortho';
 type Props = { map: Layout; atlas: HTMLCanvasElement; skins: Skins; mode: CameraMode };
 type Batch = { shape: T.BufferGeometry; material: T.Material; transforms: T.Matrix4[] };
 const shape = (kind: string) => {
@@ -39,10 +42,11 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
   const groups = new Map<string, Batch>(),
     tex = new T.CanvasTexture(atlas);
   tex.colorSpace = T.SRGBColorSpace;
-  tex.magFilter = T.NearestFilter;
+  tex.magFilter = m.style === 'pixel' ? T.NearestFilter : T.LinearFilter;
   tex.minFilter = T.NearestMipmapLinearFilter;
-  const wave = colors[m.theme][7],
-    stone = colors[m.theme][8];
+  const p = palette(colors[m.theme], m.style ?? 'pixel', m.light ?? 'day');
+  const stone = p[8],
+    rnd = random(m.seed);
   const side = sideScroller(m.genre);
   const dummy = new T.Object3D(),
     billboards: T.InstancedMesh[] = [];
@@ -66,7 +70,7 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
         const uv = geo.getAttribute('uv');
         for (let i = 0; i < uv.count; i++) {
           const u = ((color % atlasCols) + 0.02 + uv.getX(i) * 0.96) / atlasCols;
-          const v = 1 - (Math.floor(color / atlasCols) + 0.98 - uv.getY(i) * 0.96) / atlasRows;
+          const v = 1 - ((Math.floor(color / atlasCols) + 0.98 - uv.getY(i) * 0.96) * unit) / atlas.height;
           uv.setXY(i, u, v);
         }
         material =
@@ -77,7 +81,11 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
         material =
           kind === 'shadow'
             ? new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.26, depthWrite: false })
-            : new T.MeshLambertMaterial({ color, flatShading: true });
+            : new T.MeshLambertMaterial({
+                color,
+                flatShading: true,
+                emissive: ['#ffeb99', '#ffb7ff', '#63fcff'].includes(color) ? color : 0,
+              });
       batch = { shape: geo, material, transforms: [] };
       groups.set(key, batch);
     }
@@ -103,15 +111,27 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
     }
     const top = t === 1 ? 1.5 : t === 2 ? -0.09 : t === 5 ? 0.055 : 0;
     add('box', id, x, (top - 0.42) / 2, z, 1, top + 0.42, 1);
+    if (
+      ((t === 6 && !skins.grass) || (t === 0 && !skins.ground && rnd() < 0.09)) &&
+      prop === 'empty' &&
+      m.style !== 'synth'
+    ) {
+      const u = x + rnd() * 0.68 - 0.34,
+        v = z + rnd() * 0.68 - 0.34;
+      for (const s of [-1, 0, 1])
+        add('cone', s ? p[3] : p[2], u + s * 0.07, 0.08, v, 0.075, 0.16 + rnd() * 0.16, 0.065, -s * 0.38);
+      if (rnd() < 0.22) add('rock', '#ffdca4', u, 0.23, v, 0.1, 0.08, 0.1);
+    }
     if (prop === 'empty') continue;
     if (t !== 2) add('shadow', '#181432', x, top + 0.012, z, 0.9, 1, 0.66);
     const solidModel = !skins[prop];
-    if (solidModel && prop === 'start' && mode !== 'orbit') {
+    if (solidModel && prop === 'start' && (mode === 'first' || mode === 'third')) {
       // A flat ring keeps the flag from cutting through the player at spawn.
       add('cylinder', '#48efdd', x, top + 0.016, z, 0.84, 0.03, 0.84);
       add('cylinder', stone, x, top + 0.024, z, 0.61, 0.03, 0.61);
     } else {
-      if (solidModel && obstacle(prop, colors[m.theme], x, top, z, add, m.theme === 'frost', i)) continue;
+      if (solidModel && (obstacle(prop, p, x, top, z, add, m.theme === 'frost', i) || scenery(prop, x, top, z, add)))
+        continue;
       const scale = ['windmill', 'crane', 'reactor', 'portal', 'door', 'lamp'].includes(prop)
         ? 1.48
         : ['wheat', 'mushroom', 'coin', 'pumpkin', 'key'].includes(prop)
@@ -122,6 +142,10 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
   }
   for (const [key, b] of groups) {
     const mesh = new T.InstancedMesh(b.shape, b.material, b.transforms.length);
+    if (!side && !key.startsWith('sprite-') && !key.startsWith('shadow-')) {
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+    }
     b.transforms.forEach((matrix, i) => mesh.setMatrixAt(i, matrix));
     if (key.startsWith('sprite-') && !side) billboards.push(mesh);
     scene.add(mesh);
@@ -145,7 +169,7 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
       mesh.instanceMatrix.needsUpdate = true;
     }
   };
-  return { face, tex, sky: side ? wave : ['neon', 'twilight'].includes(m.theme) ? '#343258' : '#b9dcec' };
+  return { face, tex };
 }
 
 // Simple original explorer, facing down the local -Z axis.
@@ -183,13 +207,21 @@ function explorer() {
 }
 function mount(canvas: HTMLCanvasElement, props: Props) {
   const { mode, map: m } = props,
-    orbit = mode === 'orbit',
+    orbit = mode === 'orbit' || mode === 'ortho',
     third = mode === 'third',
     side = sideScroller(m.genre);
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(1.75, window.devicePixelRatio));
+  renderer.shadowMap.enabled = !side;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  // Only fixed instances cast shadows. Reuse the depth pass as the camera moves.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(orbit ? 43 : 68, 1, 0.035, 450);
+    camera =
+      mode === 'ortho'
+        ? new T.OrthographicCamera(-1, 1, 1, -1, 0.035, 450)
+        : new T.PerspectiveCamera(orbit ? 43 : 68, 1, 0.035, 450);
   const world = geometry(scene, props);
   let backdrop: T.CanvasTexture | undefined;
   if (side && m.projection === 'side' && !props.skins.ground) {
@@ -199,11 +231,7 @@ function mount(canvas: HTMLCanvasElement, props: Props) {
     plane.position.set(m.cols / 2, m.rows / 2, -0.66);
     scene.add(plane);
   }
-  scene.background = new T.Color(world.sky);
-  if (!orbit) scene.fog = new T.Fog(world.sky, 8, 26);
-  const sun = new T.DirectionalLight('#ffeaca', 1.85);
-  sun.position.set(-5, 9, 4);
-  scene.add(new T.HemisphereLight('#fff9ed', '#b6b2f2', 1.95), sun);
+  const clearSky = atmosphere(scene, m, orbit, side);
   const player = spawn(m),
     avatar = third ? explorer() : null;
   if (avatar) scene.add(avatar.group);
@@ -247,24 +275,36 @@ function mount(canvas: HTMLCanvasElement, props: Props) {
       height = canvas.clientHeight;
     if (!width || !height) return;
     renderer.setSize(width, height, false);
-    camera.aspect = width / height;
+    const aspect = width / height;
+    if (camera instanceof T.PerspectiveCamera) camera.aspect = aspect;
     camera.updateProjectionMatrix();
     if (controls) {
-      const axis = (side ? new T.Vector3(0.2, 0.12, 1) : new T.Vector3(0.57, 0.98, 0.94)).normalize();
+      const axis = (
+        side ? new T.Vector3(0.2, 0.12, 1) : mode === 'ortho' ? new T.Vector3(1, 1, 1) : new T.Vector3(0.57, 0.98, 0.94)
+      ).normalize();
       const right = new T.Vector3().crossVectors(camera.up, axis).normalize();
       const up = new T.Vector3().crossVectors(axis, right);
-      const tangent = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
+      const tangent = Math.tan(T.MathUtils.degToRad(43 / 2));
       let d = 0;
+      let extent = 0;
       // Fit all eight corners, including the nearer edge of a tilted scene.
       for (const x of [0, m.cols])
         for (const y of side ? [0, m.rows] : [-0.42, 2.1])
           for (const z of side ? [-0.66, 0.66] : [0, m.rows]) {
             const v = new T.Vector3(x, y, z).sub(target);
-            d = Math.max(
-              d,
-              v.dot(axis) + (Math.max(Math.abs(v.dot(up)), Math.abs(v.dot(right)) / camera.aspect) * 1.04) / tangent,
-            );
+            const half = Math.max(Math.abs(v.dot(up)), Math.abs(v.dot(right)) / aspect) * 1.04;
+            extent = Math.max(extent, half);
+            d = Math.max(d, v.dot(axis) + half / tangent);
           }
+      if (camera instanceof T.OrthographicCamera) {
+        camera.left = -extent * aspect;
+        camera.right = extent * aspect;
+        camera.top = extent;
+        camera.bottom = -extent;
+        camera.updateProjectionMatrix();
+        controls.minZoom = 0.55;
+        controls.maxZoom = 16;
+      }
       if (!previousFit) {
         controls.target.copy(target);
         camera.position.copy(target).addScaledVector(axis, d);
@@ -368,6 +408,7 @@ function mount(canvas: HTMLCanvasElement, props: Props) {
     });
     world.tex.dispose();
     backdrop?.dispose();
+    clearSky();
     renderer.dispose();
   };
 }
@@ -398,7 +439,7 @@ export default function MapWorld(props: Props) {
       </div>
       <div className="ms-row ms-guide">
         <small>
-          {mode === 'orbit'
+          {mode === 'orbit' || mode === 'ortho'
             ? tr(
                 'Kéo để xoay · Lăn để zoom · Kéo chuột phải để di chuyển',
                 'Drag to orbit · Scroll to zoom · Right drag to pan',

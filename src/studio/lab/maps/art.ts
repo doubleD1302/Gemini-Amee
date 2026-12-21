@@ -2,6 +2,8 @@ import { ctx2, make } from '../../canvas';
 import {
   atlasCols,
   atlasRows,
+  terrainBase,
+  propBase,
   unit,
   ground,
   props,
@@ -10,10 +12,13 @@ import {
   type Slot,
   type Layout,
   type Theme,
+  type ArtStyle,
+  type Light,
 } from '../mapLayout';
 import { random } from '../terrain';
 import { drawProp } from './propArt';
-import { horizon } from '../mapProjection';
+import { landmark, palette, surface } from './illustration';
+import { horizon, lighting } from '../mapProjection';
 
 export type Sample = { name: string; image: HTMLCanvasElement };
 export type Skins = Partial<Record<Slot, Sample>>;
@@ -162,11 +167,12 @@ export function sampleIndex(key: Slot) {
   const i = slots.indexOf(key);
   return i < ground.length ? i : i - ground.length + 128;
 }
-export function makeAtlas(theme: Theme, skins: Skins, side: boolean) {
+export function makeAtlas(theme: Theme, skins: Skins, side: boolean, style: ArtStyle = 'pixel', time: Light = 'day') {
   const atlas = make(atlasCols * unit, atlasRows * unit),
     g = ctx2(atlas);
   g.imageSmoothingEnabled = false;
-  const [base, dark, light, leaf, dust, wood, water, wave, stone, rock, roof] = colors[theme];
+  const p = palette(colors[theme], style, time);
+  const [base, dark, light, leaf, dust, wood, water, wave, stone, rock, roof] = p;
   const ink = '#242639',
     sun = '#ffefa1',
     white = '#fff8db';
@@ -197,10 +203,13 @@ export function makeAtlas(theme: Theme, skins: Skins, side: boolean) {
     else draw();
     g.restore();
   }
-  for (let mask = 0; mask < 16; mask++)
+  for (let row = 0; row < 24; row++)
     ground.forEach((key, t) => {
-      tile(mask * 8 + t, key, () => {
-        const r = random(81227 + t * 457 + mask * 779);
+      const mask = row < 16 ? row : 0;
+      const variant = row < 16 ? 0 : row - 16;
+      tile(row < 16 ? mask * 8 + t : terrainBase + variant * 8 + t, key, () => {
+        if (style !== 'pixel') return surface(g, p, style, t, mask, variant, side);
+        const r = random(81227 + t * 457 + mask * 779 + variant * 391);
         const background = side && t === 0 ? '#89c4df' : [base, stone, water, dust, '#e7c884', wood, dark, wood][t];
         rect(0, 0, 24, 24, background);
         const edges = (s: number, c: string) => {
@@ -294,11 +303,17 @@ export function makeAtlas(theme: Theme, skins: Skins, side: boolean) {
         }
       });
     });
-  props.forEach((key, i) => {
+  function sprite(i: number, id: number, variant: number) {
+    const key = props[i];
     if (key === 'empty') return;
-    tile(127 + i, key, () => {
+    tile(id, key, () => {
+      if (i <= 3 && style !== 'pixel') return landmark(g, p, style, key, variant);
+      if (i <= 3 && variant % 2) {
+        g.translate(24, 0);
+        g.scale(-1, 1);
+      }
       oval(12, 20, 10, 3, '#14233954');
-      if (i >= 10) drawProp(g, key, colors[theme]);
+      if (i >= 10) drawProp(g, key, p);
       else if (i === 1) {
         rect(10, 11, 5, 11, ink);
         rect(11, 11, 2, 10, wood);
@@ -377,12 +392,37 @@ export function makeAtlas(theme: Theme, skins: Skins, side: boolean) {
         diamond(10, 7, 2, 3, white);
       }
     });
-  });
+    // Re-ink pack sprites without altering any imported sample pixels.
+    if (i > 3 && i !== 4 && i !== 5 && !skins[key] && (style === 'ink' || style === 'synth')) {
+      const x = (id % atlasCols) * unit,
+        y = Math.floor(id / atlasCols) * unit;
+      const image = g.getImageData(x, y, unit, unit),
+        data = image.data;
+      for (let j = 0; j < data.length; j += 4) {
+        if (!data[j + 3]) continue;
+        const brightness = (data[j] * 0.3 + data[j + 1] * 0.58 + data[j + 2] * 0.12) / 255;
+        const c =
+          style === 'ink'
+            ? [53 + 204 * brightness, 29 + 204 * brightness, 22 + 158 * brightness]
+            : brightness < 0.41
+              ? [28, 18, 60]
+              : data[j] > data[j + 2]
+                ? [255, 103 * brightness, 182]
+                : [85, 248 * brightness, 255];
+        data[j] = c[0];
+        data[j + 1] = c[1];
+        data[j + 2] = c[2];
+      }
+      g.putImageData(image, x, y);
+    }
+  }
+  props.forEach((_, i) => sprite(i, 127 + i, 0));
+  for (let i = 0; i < 24; i++) sprite(1 + Math.floor(i / 8), propBase + i, i % 8);
   return atlas;
 }
 let skyCache: { key: string; image: HTMLCanvasElement } | undefined;
 export function skyImage(m: Layout) {
-  const key = [m.cols, m.rows, m.seed, m.theme].join('-');
+  const key = [m.cols, m.rows, m.seed, m.theme, m.style, m.light].join('-');
   if (skyCache?.key === key) return skyCache.image;
   const { w, h, data } = horizon(m);
   const image = make(w, h);
@@ -396,6 +436,7 @@ export function drawMap(
   atlas: HTMLCanvasElement,
   showObjects = true,
   skins: Skins = {},
+  illuminate = true,
 ) {
   g.clearRect(0, 0, g.canvas.width, g.canvas.height);
   g.imageSmoothingEnabled = false;
@@ -407,6 +448,21 @@ export function drawMap(
     if (!sky || m.terrain[i]) stamp(g, atlas, tileIndex(m, i, 'terrain'), x, y);
     if (showObjects) stamp(g, atlas, tileIndex(m, i, 'objects'), x, y);
   }
+  if (illuminate) drawLighting(g, lightCanvas(m, skins, false, showObjects));
+}
+export function lightCanvas(m: Layout, skins: Skins, projected: boolean, showObjects: boolean) {
+  const field = lighting(m, skins, projected, showObjects);
+  if (!field) return;
+  const c = make(field.w, field.h);
+  ctx2(c).putImageData(new ImageData(field.data, field.w, field.h), 0, 0);
+  return c;
+}
+export function drawLighting(g: CanvasRenderingContext2D, c?: HTMLCanvasElement) {
+  if (!c) return;
+  g.save();
+  g.globalCompositeOperation = 'source-atop';
+  g.drawImage(c, 0, 0);
+  g.restore();
 }
 export function png(c: HTMLCanvasElement) {
   return new Promise<Uint8Array>((resolve, reject) =>

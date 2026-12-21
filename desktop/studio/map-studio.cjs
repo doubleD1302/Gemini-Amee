@@ -6,7 +6,10 @@ const { sha, readSprite } = require('./game-scan.cjs');
 const {
   checkMap,
   atlasCols,
-  atlasRows,
+  styles,
+  lights,
+  lockKeys,
+  anchors,
   rowsForVersion,
   solidProps,
   sideScroller,
@@ -20,7 +23,16 @@ const {
   props,
 } = require('./mapLayout.cjs');
 const revision = (doc) => sha(JSON.stringify(doc));
-const { isoBounds, isoAtlas, isoSize, walkIso, horizon } = require('./mapProjection.cjs');
+const {
+  isoBounds,
+  obliqueBounds,
+  isoAtlas,
+  isoSize,
+  walkIso,
+  horizon,
+  lighting,
+  lightPixels,
+} = require('./mapProjection.cjs');
 const useHorizon = (m) => m.version === 2 && m.projection === 'side' && !m.skins.ground;
 
 async function image(games, ticket, source) {
@@ -50,7 +62,7 @@ function open(games, ticket, id) {
   if (!d.mapStudio) throw Error('Map Studio · map not found');
   const map = checkMap(d.mapStudio);
   const atlas = games.svc.store.getBlob(map.atlas);
-  checkedPng(atlas, unit * atlasCols, unit * rowsForVersion(map.version), true);
+  checkedPng(atlas, unit * atlasCols, unit * rowsForVersion(map.version, map.style), true);
   return { name: d.name, map, revision: revision(d), linked: games.config(s.lib).data.links[id] === s.game.dir, atlas };
 }
 
@@ -58,6 +70,7 @@ function layers(map, atlas) {
   const w = map.cols * unit,
     h = map.rows * unit;
   const tiles = new Map();
+  const field = lighting(map, map.skins);
   function render(layer) {
     const sky = layer === 'terrain' && useHorizon(map);
     const img = sky ? horizon(map) : I.create(w, h);
@@ -68,6 +81,7 @@ function layers(map, atlas) {
         tiles.set(id, I.crop(atlas, (id % atlasCols) * unit, Math.floor(id / atlasCols) * unit, unit, unit));
       I.blit(img, tiles.get(id), (i % map.cols) * unit, Math.floor(i / map.cols) * unit);
     }
+    lightPixels(img.data, field);
     return img;
   }
   return [render('terrain'), render('objects')];
@@ -102,8 +116,14 @@ function save(games, ticket, request) {
   const { id, name } = request,
     svc = games.svc,
     s = games.current(ticket, id);
-  const map = checkMap({ ...request.map, skins: request.skins, version: 2, atlas: '0'.repeat(64) });
-  const atlas = checkedPng(request.atlas, unit * atlasCols, unit * atlasRows, true);
+  const map = checkMap({
+    ...request.map,
+    style: request.map.style ?? 'pixel',
+    skins: request.skins,
+    version: 2,
+    atlas: '0'.repeat(64),
+  });
+  const atlas = checkedPng(request.atlas, unit * atlasCols, unit * rowsForVersion(2, map.style), true);
   const session = id ? svc.session(id) : null,
     old = session?.doc;
   if (session) {
@@ -139,9 +159,12 @@ function save(games, ticket, request) {
 async function plan(games, ticket, agent, brain, request, signal) {
   const { game } = games.current(ticket);
   const m = checkMap({ ...request.map, version: 2, atlas: '0'.repeat(64), skins: {} });
-  const { text, samples, mode } = request;
+  const { text, samples, mode, locks = [] } = request;
   if (
-    !['new', 'edit'].includes(mode) ||
+    !['new', 'edit', 'restyle'].includes(mode) ||
+    !Array.isArray(locks) ||
+    locks.length > lockKeys.length ||
+    locks.some((k) => !lockKeys.includes(k)) ||
     typeof text !== 'string' ||
     !text.trim() ||
     text.length > 2000 ||
@@ -159,10 +182,18 @@ async function plan(games, ticket, agent, brain, request, signal) {
     genre: m.genre,
     projection: m.projection,
     theme: m.theme,
+    style: m.style ?? 'pixel',
+    light: m.light ?? 'day',
     seed: m.seed,
     density: m.density,
   };
+  context.locked = Object.fromEntries(locks.map((key) => [key, context[key]]));
   if (mode === 'edit') {
+    const cell = (i) => [i % m.cols, Math.floor(i / m.cols)];
+    context.start = cell(m.objects.indexOf(4));
+    context.exit = cell(m.objects.indexOf(5));
+    const route = routeFor(m);
+    context.waypoints = route.filter((_, i) => i % Math.max(1, Math.ceil(route.length / 12)) === 0).map(cell);
     for (const layer of ['terrain', 'objects']) {
       context[layer] = Array.from({ length: m.rows }, (_, y) => m[layer].slice(y * m.cols, (y + 1) * m.cols).join(','));
     }
@@ -179,22 +210,34 @@ async function plan(games, ticket, agent, brain, request, signal) {
       '. Object IDs from 0: ' +
       props.join(', ') +
       '. Each row is encoded as comma-separated integer IDs.',
-    'Water and walls block movement, as do ' +
-      solidProps.join(', ') +
-      '. A bridge crosses water. In platform, runner and ascent maps walls and bridges support jumps. Keep a playable route between the start and exit. Place start and exit with dot only, never on top of each other.',
-    'Projection is independent of grid coordinates and genre. Set "projection" to "top" for overhead, "iso" for isometric or "side" for a side view. For edits preserve the current projection unless asked. The image uses logical grid coordinates.',
-    'In defense and circuit maps the route must follow only roads or bridges. Crystals placed on a circuit road are checkpoints in clockwise order around the center (at most 64).',
+    'Design for readable silhouettes at game scale, clear paths, one focal landmark, quieter approaches and a reward. Follow the brief and the locked fields exactly. Do not invent operations or claim unimplemented mechanics.',
+    'Art direction is independent of environment. style = ' +
+      styles.join('|') +
+      ' (storybook uses painted foliage and soft shading, facets has angular low-poly forms, ink uses engraved paper, synth has emissive circuitry, pixel uses hard pixel clusters). light = ' +
+      lights.join('|') +
+      '. theme = ' +
+      themes.join('|') +
+      '.',
+    'projection = top (overhead), iso (diamond), oblique (three-quarter), side (horizontal platform games). The reference image uses grid coordinates even for projected maps. Choose side for platform, runner, ascent or skyway. Prefer iso for farms, ports and tactics, oblique for citadels and canyons, top for mazes and circuits.',
     mode === 'new'
-      ? 'Choose a procedural base genre from ' +
+      ? 'Choose a procedural genre from ' +
         genres.join(', ') +
-        '. Set integer seed 1..999 and density 0..100. The local generator creates this layout, then your paint operations customize it. Design landmark regions and approaches.'
-      : 'Make targeted edits to the current grid using paint and bindings. Preserve unrelated regions, the current genre and the existing landmarks unless asked to change them.',
-    'Choose a theme from ' +
-      themes.join(', ') +
-      '. Respond with {"name":"short level title","genre":"adventure","theme":"grove","seed":42,"density":55,"summary":"short changes","paint":[{"shape":"box","tile":"sand","x":4,"y":3,"x2":7,"y2":6},{"shape":"dot","tile":"chest","x":5,"y":4}],"bindings":[]}.',
-    'Use 1 to 160 paint operations in order with shape dot, line or filled box. Endpoints are inclusive integers. Tile is a name from the terrain or object list. For binding use {"tile":"tree","sample":1} once per role and only when the sample exists. Use ' +
+        '. Choose integer seed 1..999, density 0..100. The reference picture is the previous map, not the generated grid. Prefer landmarks over guessed coordinates on the new grid. Use a coherent visual style and a short original name.'
+      : mode === 'edit'
+        ? 'Apply only the requested changes to this grid. Preserve unrelated art, landmarks and paths. Genre, dimensions, density and seed are fixed. Use start, exit and route waypoints to check positions.'
+        : 'Art pass only. Change style, light, theme, projection or sample bindings. Preserve positions, genre, geometry, seed and density. Both paint and landmarks must be empty arrays.',
+    'Water and walls block walking, as do ' +
+      solidProps.join(', ') +
+      '. Use bridges across water. Defense and circuit routes require continuous roads or bridges. Circuit crystals on these tiles are clockwise checkpoints (maximum 64). Side games require a wall or bridge directly under start and exit.',
+    'Return a JSON object with summary, style, light, theme, projection, paint, landmarks, bindings' +
+      (mode === 'new' ? ', genre, name, seed and density.' : '.') +
+      ' Empty arrays are valid. Summarize actual changes only in the user language, ' +
       (request.english ? 'English' : 'Vietnamese') +
-      ' for the title and summary.',
+      '. Use this language for the title too.',
+    'paint is an array of 0..160 exact operations on separate layers, e.g. {"shape":"dot","tile":"chest","x":4,"y":3} or {"shape":"line","tile":"road","x":2,"y":3,"x2":7,"y2":3}. A filled rectangle has shape "box". Use inclusive integer coordinates. Place start and exit with dot only. Never overlap or block them.',
+    'After paint, landmarks place objects on the closest reachable empty cells while protecting paths. Use up to 12 groups e.g. {"tile":"torch","near":"midway","count":2}. near = ' +
+      anchors.join('|') +
+      '. count = 1..5. Exclude markers, empty, boats and buoys. On platform, runner, ascent and skyway use only non-solid objects on supported ledges, for example coin, checkpoint or enemy. Use bindings like {"tile":"tree","sample":1} once per role only with an available sample.',
     'Current scene: ' + JSON.stringify(context),
     'Sample labels: ' + JSON.stringify(samples.map((x) => x.slice(0, 80))),
     'Design brief: ' + JSON.stringify(text),
@@ -209,7 +252,7 @@ async function plan(games, ticket, agent, brain, request, signal) {
 function pack(svc, doc, base) {
   const m = checkMap(doc.mapStudio);
   const atlas = svc.store.getBlob(m.atlas);
-  const rows = rowsForVersion(m.version);
+  const rows = rowsForVersion(m.version, m.style);
   const original = checkedPng(atlas, atlasCols * unit, rows * unit, true);
   const { cols: width, rows: height } = m;
   const tileset = base + '.tiles.png';
@@ -224,8 +267,22 @@ function pack(svc, doc, base) {
     ...(m.projection === 'iso'
       ? { isometric: { map: base + '.iso.tmj', image: base + '.iso.png', tileset: base + '.iso.tiles.png' } }
       : {}),
+    ...(m.projection === 'oblique'
+      ? {
+          oblique: {
+            image: base + '.oblique.png',
+            tileset: base + '.oblique.tiles.png',
+            tileSize: isoSize,
+            origin: [(height - 1) * 12, 0],
+            column: [24, 0],
+            row: [-12, 18],
+          },
+        }
+      : {}),
     movement: sideScroller(m.genre) ? 'platform' : 'grid',
     theme: m.theme,
+    style: m.style ?? 'pixel',
+    light: m.light ?? 'day',
     seed: m.seed,
     density: m.density,
     cols: width,
@@ -306,6 +363,21 @@ function pack(svc, doc, base) {
       });
     }
   const layers = [...tiles, group('markers', markers), group('collision', solids)];
+  const field = lighting(m, m.skins);
+  const lightLayer = (image) => ({
+    id: id++,
+    name: 'lighting',
+    type: 'imagelayer',
+    image,
+    x: 0,
+    y: 0,
+    opacity: 1,
+    visible: true,
+  });
+  if (field) {
+    meta.lighting = base + '.light.png';
+    layers.push(lightLayer(meta.lighting));
+  }
   if (background)
     layers.unshift({
       id: id++,
@@ -351,9 +423,10 @@ function pack(svc, doc, base) {
     { name: base + '.tmj', data: Buffer.from(JSON.stringify(tiled)) },
     { name: base + '.map.json', data: Buffer.from(JSON.stringify(meta)) },
   ];
-  if (m.projection === 'iso') {
-    const projected = isoAtlas(original.data);
-    const { width: w, height: h } = isoBounds(m);
+  if (field) files.push({ name: meta.lighting, data: I.encodePng(field) });
+  if (meta.isometric || meta.oblique) {
+    const projected = isoAtlas(original.data, !!meta.oblique);
+    const { width: w, height: h } = meta.oblique ? obliqueBounds(m) : isoBounds(m);
     const picture = I.create(w, h),
       sprites = new Map();
     walkIso(m, true, (id, x, y) => {
@@ -364,26 +437,38 @@ function pack(svc, doc, base) {
         );
       I.blit(picture, sprites.get(id), x, y);
     });
-    const iso = {
-      ...tiled,
-      orientation: 'isometric',
-      tilewidth: isoSize,
-      tilesets: [
-        {
-          ...tiled.tilesets[0],
-          tilewidth: isoSize,
-          tileheight: isoSize,
-          image: meta.isometric.tileset,
-          imagewidth: projected.w,
-          imageheight: projected.h,
-        },
-      ],
-    };
+    const output = meta.isometric || meta.oblique;
+    const projectedLight = lighting(m, m.skins, true);
+    lightPixels(picture.data, projectedLight);
     files.push(
-      { name: meta.isometric.tileset, data: I.encodePng(projected) },
-      { name: meta.isometric.map, data: Buffer.from(JSON.stringify(iso)) },
-      { name: meta.isometric.image, data: I.encodePng(picture) },
+      { name: output.tileset, data: I.encodePng(projected) },
+      { name: output.image, data: I.encodePng(picture) },
     );
+    if (meta.isometric) {
+      const isoLayers = layers.slice();
+      if (projectedLight) {
+        const name = base + '.iso.light.png';
+        isoLayers[isoLayers.length - 1] = { ...isoLayers.at(-1), image: name, y: -20 };
+        files.push({ name, data: I.encodePng(projectedLight) });
+      }
+      const iso = {
+        ...tiled,
+        layers: isoLayers,
+        orientation: 'isometric',
+        tilewidth: isoSize,
+        tilesets: [
+          {
+            ...tiled.tilesets[0],
+            tilewidth: isoSize,
+            tileheight: isoSize,
+            image: meta.isometric.tileset,
+            imagewidth: projected.w,
+            imageheight: projected.h,
+          },
+        ],
+      };
+      files.push({ name: meta.isometric.map, data: Buffer.from(JSON.stringify(iso)) });
+    }
   }
   if (background) files.push({ name: background, data: I.encodePng(horizon(m)) });
   return files;

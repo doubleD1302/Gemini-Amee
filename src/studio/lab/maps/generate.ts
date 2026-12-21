@@ -6,6 +6,8 @@ export const initial: Settings = {
   genre: 'adventure',
   theme: 'grove',
   projection: 'top',
+  style: 'storybook',
+  light: 'day',
   seed: 57,
   density: 55,
   cols: 36,
@@ -69,7 +71,171 @@ export function generate(settings: Settings): Layout {
   }
   let start = point(0.08, 0.76),
     end = point(0.91, 0.19);
-  if (genre === 'farm') {
+  if (genre === 'citadel') {
+    // A fortified keep, inner courtyard, four corner towers and a drawbridge.
+    meadows();
+    decor();
+    start = [mx, h - 1];
+    end = [mx, Math.floor(h * 0.3)];
+    const rx = Math.floor(w * 0.37),
+      ry = Math.floor(h * 0.35);
+    area([mx, my], rx + 1, ry + 1, 2, true);
+    area([mx, my], rx, ry, 1, true);
+    area([mx, my], rx - 1, ry - 1, 0, true);
+    area(end, Math.floor(rx * 0.4), Math.floor(ry * 0.3), 1, true);
+    for (const s of [-1, 1]) {
+      for (const t of [-1, 1]) {
+        at(mx + s * rx, my + t * ry, 'tower');
+        at(mx + s * (rx - 1), my + t * (ry - 1), 'torch');
+      }
+      const x = mx + s * (rx - 3);
+      // Twin gardens flank the central avenue. Scale the courtyards with
+      // the map, keeping room for the two patrol lanes on small grids.
+      if (rx >= 8 && ry >= 5) {
+        const garden = mx + s * Math.floor((rx - 3) / 2);
+        const radius = Math.max(1, Math.floor((rx - 6) / 2));
+        const bottom = my + Math.max(1, ry - 4);
+        area([garden, my], radius, ry - 4, 6, true);
+        area([garden, my], Math.max(0, radius - 1), Math.max(0, ry - 5), 2);
+        at(garden, my, 'buoy');
+        for (const u of [-radius, radius]) {
+          at(garden + u, bottom, 'tree');
+          at(garden + u, my - ry + 4, 'tree');
+        }
+        at(garden, bottom, 'well');
+        at(mx + s, my + ry - 2, 'lamp');
+        at(mx + s, end[1] + Math.floor(ry * 0.3) + 1, 'torch');
+      }
+      road([
+        [x, my - ry + 2],
+        [x, my + ry - 2],
+        [mx, my + ry - 2],
+      ]);
+      for (let y = my - ry + 2; y < my + ry - 2; y += 3) {
+        at(x + s, y, rnd() < d ? 'house' : 'tree');
+        if (rnd() < d) at(x, y, 'enemy');
+      }
+      at(x, my - ry + 1, s === 1 ? 'chest' : 'key');
+      at(mx + s, my + ry, 'banner');
+      at(mx + s, end[1], 'tower');
+    }
+    road([start, end]);
+    at(mx, my + ry, 'door');
+    at(mx, my, 'crystal');
+  } else if (genre === 'boss') {
+    // Concentric lava channels with a ring path, radial crossings and a dais.
+    terrain.fill(1);
+    const phase = rnd() * Math.PI;
+    each((x, y, i) => {
+      const r = Math.hypot((x - mx) / (mx - 1), (y - my) / (my - 1));
+      if (r <= 1) terrain[i] = r < 0.3 ? 4 : r < 0.54 ? 7 : r < 0.69 ? 2 : r < 0.88 ? 3 : 0;
+    });
+    start = [mx, h - 2];
+    end = [mx, 1];
+    for (let n = 0; n < 6; n++) {
+      const a = phase + (n * Math.PI) / 3;
+      const p: Point = [mx + Math.round((mx - 1) * 0.81 * Math.cos(a)), my + Math.round((my - 1) * 0.81 * Math.sin(a))];
+      road([p, [mx, my]]);
+      place(p, n % 2 === 0 ? 'torch' : rnd() < d ? 'enemy' : 'medkit');
+    }
+    road([start, end]);
+    for (const s of [-1, 1]) {
+      at(mx + s * 2, my, 'crystal');
+      at(mx + s, 1, 'banner');
+    }
+    at(mx, my, 'enemy');
+    at(mx, my - 2, 'portal');
+  } else if (genre === 'canyon') {
+    start = [1, my];
+    end = [w - 2, my];
+    terrain.fill(1);
+    const bends = 3 + roll(3),
+      path: Point[] = [start];
+    for (let n = 1; n <= bends; n++) path.push(point(n / (bends + 1), (n % 2 ? 0.21 : 0.69) + rnd() * 0.09));
+    path.push(end);
+    road(path, 7, Math.max(2, Math.floor(h * 0.12)));
+    road(path, 4, 1);
+    each((x, y, i) => {
+      if (terrain[i] === 7 && rnd() < d * 0.45) at(x, y, rnd() < 0.7 ? 'rock' : 'ore');
+    });
+    road(
+      [
+        [mx - 1, 0],
+        [mx + 1, h - 1],
+      ],
+      2,
+      1,
+    );
+    road(path);
+    path.slice(1, -1).forEach((p, i) => place(p, i % 2 ? 'chest' : 'campfire'));
+  } else if (genre === 'shrines') {
+    terrain.fill(2);
+    const center: Point = [mx, my];
+    const ring = Array.from({ length: 6 }, (_, n) => {
+      const a = (n * Math.PI) / 3;
+      return point(0.5 + 0.38 * Math.cos(a), 0.5 + 0.4 * Math.sin(a));
+    });
+    start = ring[3];
+    end = center;
+    for (const p of [...ring, center]) {
+      const size = p === center ? 0.15 : 0.095;
+      const rx = Math.max(2, Math.floor(w * size)),
+        ry = Math.max(2, Math.floor(h * size));
+      area(p, rx + 1, ry, 4);
+      area(p, rx, ry - 1, 0);
+      if (rnd() < d) at(p[0] - 1, p[1] - 1, 'tree');
+      at(p[0] + 1, p[1] - 1, 'tower');
+    }
+    road([...ring, ring[0]]);
+    road([ring[0], center]);
+    // Give each shrine a planted edge, a landing and an unbroken entrance.
+    for (const [k, p] of [...ring, center].entries()) {
+      const [cx, cy] = p;
+      const r = Math.max(2, Math.floor(w * (p === center ? 0.15 : 0.095)));
+      const depth = Math.max(2, Math.floor(h * (p === center ? 0.15 : 0.095)));
+      for (let y = cy - depth; y <= cy + depth; y++)
+        for (let x = cx - r; x <= cx + r; x++) {
+          if (x < 0 || y < 0 || x >= w || y >= h || (x === cx && y === cy)) continue;
+          const i = y * w + x;
+          if (objects[i] || terrain[i] !== 0) continue;
+          if (Math.abs(x - cx) + Math.abs(y - cy) >= r - 1 && rnd() < 0.23 + d * 0.46) {
+            terrain[i] = 6;
+            at(x, y, rnd() < 0.78 ? 'tree' : 'rock');
+          }
+        }
+      const dock = cy + depth + 1;
+      if (dock < h && terrain[dock * w + cx] === 2) at(cx, dock, k % 2 ? 'buoy' : 'boat');
+      if (p === center) {
+        for (const s of [-1, 1]) {
+          at(cx + s, cy + 1, 'torch');
+          if (terrain[cy * w + cx + s * 2] === 0) at(cx + s * 2, cy, 'tower');
+        }
+      }
+    }
+    ring.forEach((p, i) => place(p, i === 0 ? 'door' : i % 2 ? 'key' : 'crystal'));
+    at(mx, my - 1, 'portal');
+  } else if (genre === 'skyway') {
+    // Short airborne platforms, with a coin arc over each gap.
+    let x = 0,
+      y = Math.floor(h * 0.64);
+    start = [1, y - 1];
+    while (x < w) {
+      const right = Math.min(w - 1, x + 3 + roll(4));
+      for (let col = x; col <= right; col++) {
+        const depth = Math.min(3, col - x, right - col);
+        for (let k = 0; k <= depth; k++) terrain[(y + k) * w + col] = 1;
+      }
+      if (right - x > 2) at(x + 2, y - 1, rnd() < d ? 'enemy' : 'checkpoint');
+      end = [right, y - 1];
+      x = right + 3;
+      if (x < w) {
+        at(right, y - 1, 'spring');
+        at(right + 1, y - 3, 'coin');
+        at(right + 2, y - 4, 'coin');
+      }
+      y = Math.max(5, Math.min(h - 4, y + roll(5) - 2));
+    }
+  } else if (genre === 'farm') {
     start = [1, my];
     end = [w - 2, my];
     area([mx, my], 1, h, 3, true);
@@ -512,15 +678,29 @@ export function generate(settings: Settings): Layout {
         ]);
     }
     decor();
-    road([start, places[1], places[2], end]);
+    if (town) road([start, places[1], places[2], end]);
+    else {
+      // Cross the river perpendicular to the bank. Keep two clearings and
+      // connect a smaller camp via a northern forest trail.
+      const ford = my + roll(3) - 1;
+      for (const p of places) area(p, 2, 1, 0);
+      road([start, places[1], [places[1][0], ford], [places[2][0], ford], places[2], end]);
+      const camp = point(0.31, 0.15);
+      road([places[0], camp]);
+      place(camp, 'campfire');
+      at(camp[0], camp[1] - 1, 'tent');
+      for (const x of [river[ford][0] - 3, river[ford][0] + 3]) at(x, ford, 'lamp');
+    }
     road([places[0], [places[0][0], places[1][1]], places[1]]);
     road([places[2], [places[3][0], places[2][1]], places[3]]);
     if (town) road([places[0], [places[2][0], places[0][1]], places[2]]);
     places.forEach((p, k) => {
       objects[index(p)] = [7, 8, 6, 9][k];
       if (!town) {
-        const i = index(p) - w;
-        if (![2, 3, 5].includes(terrain[i])) objects[i] = 3;
+        const site = [-w, -w - 1, -w + 1, 1, -1]
+          .map((offset) => index(p) + offset)
+          .find((i) => !objects[i] && [0, 4, 6, 7].includes(terrain[i]));
+        if (site !== undefined) objects[site] = props.indexOf((['tower', 'house', 'windmill', 'well'] as const)[k]);
       }
     });
   }

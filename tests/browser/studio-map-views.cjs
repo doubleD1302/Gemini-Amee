@@ -5,7 +5,7 @@ const fs = require('node:fs'),
   path = require('node:path'),
   os = require('node:os');
 const { ProjectStore } = require('../../desktop/projects.cjs');
-const { isoBounds, projectPoint } = require('../../desktop/studio/mapProjection.cjs');
+const { isoBounds, projectPoint, obliqueBounds, obliquePoint } = require('../../desktop/studio/mapProjection.cjs');
 const I = require('../../desktop/studio/images.cjs');
 
 test('Map Studio · new genres, 45 sprites, isometric editing, 3D cameras and saved projection', async (t) => {
@@ -16,7 +16,14 @@ test('Map Studio · new genres, 45 sprites, isometric editing, 3D cameras and sa
   fs.writeFileSync(path.join(root, 'package.json'), '{"dependencies":{"phaser":"3"}}');
   new ProjectStore(path.join(profile, 'projects.json')).openFolder(root);
   const app = await _electron.launch({
-    args: [path.resolve('.'), '--user-data-dir=' + profile],
+    executablePath: process.env.AMEE_SPRITE_EXE || require('electron'),
+    args: [
+      ...(process.env.AMEE_SOFTWARE_GL
+        ? ['--use-angle=swiftshader', '--disable-gpu-compositing', '--disable-gpu-rasterization']
+        : []),
+      ...(process.env.AMEE_SPRITE_EXE ? [] : [path.resolve('.')]),
+      '--user-data-dir=' + profile,
+    ],
     env: { ...process.env, USERPROFILE: dir, HOME: dir },
   });
   const page = await app.firstWindow(),
@@ -45,8 +52,60 @@ test('Map Studio · new genres, 45 sprites, isometric editing, 3D cameras and sa
   await page.getByRole('button', { name: 'Map Studio', exact: true }).click();
   const grid = field('Bản đồ nhiều lớp');
   await expect(grid).toBeVisible();
-  await expect(dialog.locator('.ms-genres button')).toHaveCount(20);
+  await expect(dialog.locator('.ms-genres button')).toHaveCount(25);
+  const styles = new Set();
+  for (const name of ['Tranh vẽ', 'Đa giác', 'Bản khắc', 'Điện tử', 'Pixel']) {
+    await button(name).click();
+    await expect(button(name)).toHaveAttribute('aria-pressed', 'true');
+    styles.add(await grid.evaluate((c) => c.toDataURL()));
+  }
+  expect(styles.size).toBe(5);
+  await button('Tranh vẽ').click();
+  await button('Thành trì').click();
+  await button('Hoàng hôn').click();
+  await expect(button('Góc xiên')).toHaveAttribute('aria-pressed', 'true');
+  await expect(grid).toHaveAttribute('width', '1152');
+  await button('Toàn khung').click();
+  await expect(dialog.locator('.ms-left')).toBeHidden();
+  await capture('citadel');
+  await button('Toàn khung').click();
+  await button('Sa bàn').click();
+  await expect.poll(() => field('Xem cảnh 3D').evaluate((c) => c.width)).toBeGreaterThan(300);
+  await capture('diorama');
+  await button('Góc xiên').click();
+  const cells = { cols: 36, rows: 24 };
+  const [u, v] = obliquePoint(cells, 3.5, 6.5);
+  const flat = obliqueBounds(cells);
+  const rect = await grid.boundingBox();
+  await button('Nước').click();
+  await grid.click({ position: { x: (u * rect.width) / flat.width, y: (v * rect.height) / flat.height } });
+  await field('Tên bản đồ').fill('Old Keep');
+  await button('Lưu bản đồ').click();
+  await expect(button('Mở ảnh 2D')).toBeEnabled();
+  const keepId = await field('Mở bản đồ').inputValue();
+  const keep = await page.evaluate(async (id) => (await window.studio.asset.open(id)).doc.mapStudio, keepId);
+  expect(keep.terrain[6 * 36 + 3]).toBe(2);
+  expect(keep.light).toBe('sunset');
+  expect(keep.projection).toBe('oblique');
+  await field('Mở bản đồ').selectOption('');
+  await button('Đấu trùm').click();
+  await button('Điện tử').click();
+  await button('Ánh trăng').click();
+  await capture('boss');
+  await button('Hẻm núi').click();
+  await button('Bản khắc').click();
+  await button('Ban ngày').click();
+  await capture('ink');
+  await button('Đền nổi').click();
+  await button('Đa giác').click();
+  await capture('shrines');
+  await button('Tranh vẽ').click();
   for (const name of [
+    'Thành trì',
+    'Đấu trùm',
+    'Hẻm núi',
+    'Đền nổi',
+    'Đảo trên mây',
     'Sinh tồn',
     'Mê cung',
     'MOBA',

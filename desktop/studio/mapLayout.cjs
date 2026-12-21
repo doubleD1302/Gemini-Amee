@@ -1,10 +1,12 @@
 'use strict';
 // SINH TỰ ĐỘNG từ src/studio/lab/mapLayout.ts. Đừng sửa tay: chạy `node scripts/make-studio-anim.cjs`.
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.suggestedTheme = exports.defaultProjection = exports.sideScroller = exports.rowsForVersion = exports.atlasRows = exports.atlasCols = exports.unit = exports.slots = exports.solidProps = exports.props = exports.objectPacks = exports.ground = exports.projections = exports.themes = exports.genres = void 0;
+exports.onRoad = exports.roadOnly = exports.suggestedTheme = exports.defaultProjection = exports.sideScroller = exports.terrainKind = exports.rowsForVersion = exports.atlasRows = exports.propBase = exports.terrainBase = exports.baseRows = exports.atlasCols = exports.unit = exports.slots = exports.solidProps = exports.props = exports.objectPacks = exports.ground = exports.anchors = exports.lockKeys = exports.lights = exports.styles = exports.projections = exports.themes = exports.genres = void 0;
 exports.checkMap = checkMap;
 exports.tileIndex = tileIndex;
 exports.blocked = blocked;
+exports.badMarkers = badMarkers;
+exports.routeStops = routeStops;
 exports.routeFor = routeFor;
 exports.genres = [
     'adventure',
@@ -27,6 +29,11 @@ exports.genres = [
     'runner',
     'ascent',
     'mine',
+    'citadel',
+    'boss',
+    'canyon',
+    'shrines',
+    'skyway',
 ];
 exports.themes = [
     'grove',
@@ -40,7 +47,24 @@ exports.themes = [
     'lagoon',
     'steel',
 ];
-exports.projections = ['top', 'iso', 'side'];
+exports.projections = ['top', 'iso', 'side', 'oblique'];
+exports.styles = ['storybook', 'facets', 'ink', 'synth', 'pixel'];
+exports.lights = ['day', 'sunset', 'moon'];
+exports.lockKeys = ['genre', 'projection', 'theme', 'style', 'light'];
+exports.anchors = [
+    'nw',
+    'north',
+    'ne',
+    'west',
+    'center',
+    'east',
+    'sw',
+    'south',
+    'se',
+    'start',
+    'midway',
+    'exit',
+];
 exports.ground = ['ground', 'wall', 'water', 'road', 'sand', 'bridge', 'grass', 'soil'];
 exports.objectPacks = [
     ['tree', 'rock', 'house', 'start', 'exit', 'enemy', 'chest', 'npc', 'crystal'],
@@ -74,14 +98,27 @@ exports.solidProps = [
 const solids = new Set(exports.solidProps.map((p) => exports.props.indexOf(p)));
 exports.slots = [...exports.ground, ...exports.props.slice(1)];
 exports.unit = 24;
-exports.atlasCols = 8, exports.atlasRows = 16 + Math.ceil((exports.props.length - 1) / exports.atlasCols);
-const rowsForVersion = (version) => (version === 1 ? 18 : exports.atlasRows);
+exports.atlasCols = 8, exports.baseRows = 22, exports.terrainBase = exports.baseRows * exports.atlasCols, exports.propBase = exports.terrainBase + 8 * exports.atlasCols, exports.atlasRows = exports.baseRows + 8 + 3;
+const rowsForVersion = (version, style) => version === 1 ? 18 : style ? exports.atlasRows : exports.baseRows;
 exports.rowsForVersion = rowsForVersion;
-const sideScroller = (genre) => ['platform', 'runner', 'ascent'].includes(genre);
+const terrainKind = (id) => (id < 128 || (id >= exports.terrainBase && id < exports.propBase) ? id % exports.atlasCols : -1);
+exports.terrainKind = terrainKind;
+const sideScroller = (genre) => ['platform', 'runner', 'ascent', 'skyway'].includes(genre);
 exports.sideScroller = sideScroller;
-const defaultProjection = (genre) => (0, exports.sideScroller)(genre) ? 'side' : ['tactics', 'moba', 'farm', 'city', 'harbor'].includes(genre) ? 'iso' : 'top';
+const defaultProjection = (genre) => (0, exports.sideScroller)(genre)
+    ? 'side'
+    : ['citadel', 'canyon'].includes(genre)
+        ? 'oblique'
+        : ['tactics', 'moba', 'farm', 'city', 'harbor', 'shrines'].includes(genre)
+            ? 'iso'
+            : 'top';
 exports.defaultProjection = defaultProjection;
 exports.suggestedTheme = {
+    citadel: 'autumn',
+    boss: 'volcano',
+    canyon: 'dunes',
+    shrines: 'lagoon',
+    skyway: 'twilight',
     farm: 'harvest',
     survival: 'grove',
     maze: 'twilight',
@@ -102,8 +139,11 @@ function checkMap(data) {
     const integer = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
     const { version, atlas, cols, rows, genre, theme, seed, density, terrain, objects } = data;
     const projection = version === 1 ? (genre === 'platform' ? 'side' : 'top') : data.projection;
+    const { style, light } = data;
     if ((version !== 1 && version !== 2) ||
         !exports.projections.includes(projection) ||
+        (style !== undefined && !exports.styles.includes(style)) ||
+        (light !== undefined && (!style || !exports.lights.includes(light))) ||
         (version === 1 && (exports.genres.indexOf(genre) >= 8 || exports.themes.indexOf(theme) >= 6)) ||
         typeof atlas !== 'string' ||
         !/^[a-f0-9]{64}$/.test(atlas) ||
@@ -131,6 +171,7 @@ function checkMap(data) {
     return {
         version,
         projection,
+        ...(version === 2 && style ? { style, ...(light && { light }) } : {}),
         atlas,
         cols,
         rows,
@@ -144,33 +185,43 @@ function checkMap(data) {
     };
 }
 function tileIndex(m, i, layer) {
-    if (layer === 'objects')
-        return m.objects[i] ? 127 + m.objects[i] : -1;
+    const variant = () => Math.imul(i ^ (m.seed * 193), 0x9e3779b1) >>> 29;
+    if (layer === 'objects') {
+        const p = m.objects[i];
+        if (m.style && p >= 1 && p <= 3)
+            return exports.propBase + (p - 1) * exports.atlasCols + variant();
+        return p ? 127 + p : -1;
+    }
     const { cols: w, terrain: a } = m, v = a[i];
     const borders = Number(i >= w && a[i - w] !== v) +
         2 * Number(i % w < w - 1 && a[i + 1] !== v) +
         4 * Number(i + w < a.length && a[i + w] !== v) +
         8 * Number(i % w > 0 && a[i - 1] !== v);
-    return borders * exports.atlasCols + v;
+    return m.style && !borders ? exports.terrainBase + variant() * exports.atlasCols + v : borders * exports.atlasCols + v;
 }
 function blocked(m, i) {
     const tile = m.terrain[i];
     return tile === 1 || tile === 2 || ((0, exports.sideScroller)(m.genre) && tile === 5) || solids.has(m.objects[i]);
 }
-function routeFor(m) {
-    const { cols: w, objects, terrain, genre } = m;
+function badMarkers(map) {
+    return [4, 5].some((v) => {
+        const i = map.objects.indexOf(v);
+        return i < 0 || blocked(map, i) || ((0, exports.sideScroller)(map.genre) && ![1, 5].includes(map.terrain[i + map.cols]));
+    });
+}
+const roadOnly = (genre) => genre === 'circuit' || genre === 'defense';
+exports.roadOnly = roadOnly;
+const onRoad = (m, i) => m.terrain[i] === 3 || m.terrain[i] === 5;
+exports.onRoad = onRoad;
+function routeStops(m) {
+    const { cols: w, objects, genre } = m;
     const start = objects.indexOf(4), end = objects.indexOf(5);
-    const onRoad = (i) => terrain[i] === 3 || terrain[i] === 5;
-    const roadOnly = genre === 'circuit' || genre === 'defense';
-    const open = (i) => (!roadOnly || onRoad(i)) && !blocked(m, i);
-    if ((0, exports.sideScroller)(genre) || start < 0 || end < 0 || !open(start) || !open(end))
-        return [];
     const stops = [];
     if (genre === 'circuit') {
         const angle = (i) => Math.atan2(Math.floor(i / w) - (m.rows - 1) / 2, (i % w) - (w - 1) / 2);
         const turn = (i) => (angle(i) - angle(start) + 2 * Math.PI) % (2 * Math.PI);
         objects.forEach((v, i) => {
-            if (v === 9 && onRoad(i))
+            if (v === 9 && (0, exports.onRoad)(m, i))
                 stops.push(i);
         });
         if (stops.length > 64)
@@ -178,6 +229,17 @@ function routeFor(m) {
         stops.sort((a, b) => turn(a) - turn(b));
     }
     stops.push(end);
+    return stops;
+}
+function routeFor(m) {
+    const { cols: w, objects, genre } = m;
+    const start = objects.indexOf(4), end = objects.indexOf(5);
+    const open = (i) => (!(0, exports.roadOnly)(genre) || (0, exports.onRoad)(m, i)) && !blocked(m, i);
+    if ((0, exports.sideScroller)(genre) || start < 0 || end < 0 || !open(start) || !open(end))
+        return [];
+    const stops = routeStops(m);
+    if (!stops.length)
+        return [];
     const path = [start];
     const parent = new Int32Array(objects.length);
     for (const target of stops) {

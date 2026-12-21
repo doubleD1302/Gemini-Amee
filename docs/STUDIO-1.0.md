@@ -65,44 +65,52 @@ Chọn **Bàn vẽ → Tệp và ghi chú**, viết ghi chú rồi bấm **Lưu 
 
 Mở một thư mục dự án trong Amee, vào **Studio → Map Studio** rồi chọn game ở đầu cửa sổ. Bạn có thể làm map 2D ngay cả khi chưa kết nối AI.
 
-1. Tìm theo tên tiếng Việt hoặc tiếng Anh rồi chọn một trong 20 thể loại. Có 10 môi trường và năm cỡ từ 24 × 16 tới 80 × 48 ô. Mỗi ô có cạnh 24 px. Khi đổi thể loại, Studio đề xuất góc nhìn và màu phù hợp. Bạn có thể đổi lại mà vẫn giữ lưới.
+1. Tìm theo tên tiếng Việt hoặc tiếng Anh rồi chọn một trong 25 thể loại. Có 10 môi trường và năm cỡ từ 24 × 16 tới 80 × 48 ô. Mỗi ô có cạnh 24 px. Khi đổi thể loại, Studio đề xuất góc nhìn và màu phù hợp. Bạn có thể đổi lại mà vẫn giữ lưới.
 2. Đặt tên, chọn kích thước và mật độ rồi thử **Đổi bố cục**. Đổi thể loại, kích thước, mật độ hoặc hạt giống sẽ dựng lại địa hình và vật thể. Các ảnh đã gắn vẫn được giữ. Nhấn **Ctrl+Z** để quay lại bản vừa sửa.
 3. Vào **Asset → Bộ ô** để duyệt 8 ô địa hình và 45 vật thể trong 7 bộ. Thử tìm `cong nghe`, `bí ngô` hoặc `pumpkin`. Chọn một mẫu để bật cọ ở đúng lớp rồi nhấp hoặc kéo trên bản đồ. Nếu đang xem 3D, Studio sẽ quay lại góc 2D vừa dùng. Bạn cũng có thể chọn từ thanh **Địa hình** hoặc **Đặt vật thể** dưới map. Hai cờ xuất phát và đích nằm trong bộ **Cơ bản**. Dùng **Alt + nhấp** để lấy loại ô dưới con trỏ, kể cả khi nó thuộc bộ khác trên cùng lớp.
 4. Trong **Asset**, chọn một ảnh từ **Thư viện** hoặc **PNG · Game**. Với ảnh nhiều khung trong thư viện, Studio lấy khung đầu. Với sprite sheet, chọn **Cắt ô** rồi nhấp vào ô cần dùng. Bật **Xem từng ô** để phóng to các ô nhỏ và cuộn tới vị trí cần cắt. Chọn một loại ô dưới map và bấm **Gắn vào** để đổi hình của mọi ô cùng loại. **Trả về mẫu gốc** khôi phục hình mặc định. Map lưu một bản riêng của mẫu đã chọn.
 5. Bật **Va chạm** để xem các ô chặn và **Đường đi** để xem tuyến từ điểm đầu đến đích. Thủ thành đi theo đường và cầu. Đường đua đi qua các viên pha lê trên đường hoặc cầu theo chiều kim đồng hồ quanh tâm bản đồ, tối đa 64 mốc. Với đi cảnh, hãy kiểm tra tầm nhảy và trọng lực trong game.
 
+### Chọn phong cách và ánh sáng
+
+Chọn **Tranh vẽ**, **Đa giác**, **Bản khắc**, **Điện tử** hoặc **Pixel** rồi thử **Ban ngày**, **Hoàng hôn** và **Ánh trăng**. Đổi phong cách, ánh sáng hay môi trường giữ nguyên lưới, vị trí và ảnh tự gắn. Để có thêm chỗ vẽ, bấm **Toàn khung** bên cạnh tên map. Bấm lần nữa để mở lại hai bảng bên.
+
+Ví dụ, chọn **Thành trì → Tranh vẽ → Hoàng hôn → Góc xiên** để dựng sân trong bao quanh bởi hào nước. Với màn đối kháng, thử **Đấu trùm → Điện tử → Ánh trăng**. Mở **Sa bàn** để xem khối nhà, cây cối và bóng đổ.
+
 ### Chọn thể loại và asset
 
 | Kiểu màn chơi | Mẫu bản đồ | Bộ vật thể gợi ý |
 | --- | --- | --- |
-| Khám phá | Phiêu lưu, Hầm ngục, Quần đảo, Mê cung, Hầm mỏ | Cơ bản và Sinh tồn có rương, NPC, đuốc, chìa khóa, quặng |
+| Khám phá | Phiêu lưu, Hầm ngục, Quần đảo, Mê cung, Hầm mỏ, Hẻm núi, Đền nổi | Cơ bản và Sinh tồn có rương, NPC, đuốc, chìa khóa, quặng |
 | Xây dựng và đời sống | Nông trại, Sinh tồn, Thị trấn, Bến cảng, Đô thị | Nông trại, Đô thị & cảng có lúa, cối xay, giếng, thuyền, ô tô và cần cẩu |
-| Đối kháng và chiến thuật | Đấu trường, MOBA, Chiến thuật, Thủ thành | Chiến thuật có tháp, cờ hiệu, rào chắn và cứu thương |
+| Đối kháng và chiến thuật | Đấu trường, MOBA, Chiến thuật, Thủ thành, Thành trì, Đấu trùm | Chiến thuật có tháp, cờ hiệu, rào chắn và cứu thương |
 | Hành động | Đột nhập, Trạm vũ trụ, Đường đua | Công nghệ có máy tính, drone, tia laser, pin và cổng dịch chuyển |
-| Nhìn ngang | Đi cảnh, Chạy vượt ải, Leo tầng | Đi cảnh có xu, gai, lò xo, thang, cờ mốc và cửa |
+| Nhìn ngang | Đi cảnh, Chạy vượt ải, Leo tầng, Đảo trên mây | Đi cảnh có xu, gai, lò xo, thang, cờ mốc và cửa |
 
 Các ô có vai trò riêng ở trường `objects[].kind` trong tệp xuất. Studio lưu vị trí và va chạm. Game quyết định hành vi khi nhặt chìa khóa, chạm gai, leo thang hoặc kích hoạt cổng.
 
 ### Đổi góc nhìn
 
-- **Từ trên**, **Đẳng cự** và **Nhìn ngang** đều vẽ được. Đổi góc bằng thanh dưới tên map. Đẳng cự dùng ô hình thoi, điểm đặt vật thể nằm ở chân hình. Nhìn ngang có phông nền theo môi trường và hạt giống. Gắn ảnh vào loại **Nền** để thay bầu trời. Đổi góc chỉ thay cách hiển thị. Kiểu di chuyển vẫn phụ thuộc thể loại.
-- **Xoay 3D** cho phép kéo để xoay, cuộn để phóng to, kéo chuột phải để di chuyển khung nhìn. Chọn **Đặt lại** để đưa camera về ban đầu.
-- Với các map di chuyển trên mặt đất, chọn **Góc thứ nhất** hoặc **Góc thứ ba**, nhấp vào cảnh và dùng **WASD**. Kéo để nhìn quanh, phím mũi tên trái và phải để quay. Nhân vật bắt đầu ở cờ xuất phát và dừng trước ô chắn. Ba thể loại nhìn ngang chỉ hỗ trợ xoay cảnh trong chế độ 3D.
+- **Từ trên**, **Đẳng cự**, **Góc xiên** và **Nhìn ngang** đều vẽ được. Ở góc xiên, các cạnh ngang giữ nguyên hướng, các hàng lùi chéo và vật thể đứng thẳng. Đổi góc bằng thanh dưới tên map. Đẳng cự dùng ô hình thoi, điểm đặt vật thể nằm ở chân hình. Nhìn ngang có phông nền theo môi trường và hạt giống. Gắn ảnh vào loại **Nền** để thay bầu trời. Đổi góc chỉ thay cách hiển thị. Kiểu di chuyển vẫn phụ thuộc thể loại.
+- **Xoay 3D** dùng phối cảnh. **Sa bàn** dùng phép chiếu trực giao để các vật cùng cỡ ở xa và gần có kích thước giống nhau. Kéo để xoay, cuộn để phóng to, kéo chuột phải để di chuyển khung nhìn. Chọn **Đặt lại** để đưa camera về ban đầu.
+- Với các map di chuyển trên mặt đất, chọn **Góc thứ nhất** hoặc **Góc thứ ba**, nhấp vào cảnh và dùng **WASD**. Kéo để nhìn quanh, phím mũi tên trái và phải để quay. Nhân vật bắt đầu ở cờ xuất phát và dừng trước ô chắn. Bốn thể loại nhìn ngang hỗ trợ **Xoay 3D** và **Sa bàn**.
 - Cảnh 3D cần WebGL. Trên map di chuyển trên mặt đất, cả 17 loại vật thể chắn đường có hình khối riêng, từ cối xay, lều, tháp đến ô tô và lò năng lượng. Ảnh tự gắn được hiển thị dạng tấm và giữ nguyên quy tắc va chạm của vật thể. Bạn có thể lưu và xuất ngay khi đang xem 3D. Gói xuất dùng góc 2D đã chọn gần nhất.
 
-### Dùng bộ 20 map mẫu
+### Dùng bộ 25 map mẫu
 
-Mở `Map-Studio-20.html` bằng trình duyệt để so sánh bản đẳng cự và bản ô vuông, bật **Đường đi** hoặc **Va chạm** và tải từng mẫu. Để sửa trong Studio, dùng **Nhập tệp** rồi chọn tệp `.ameeasset`. Vào **Map Studio → Mở bản đồ**, chọn tên mẫu rồi bấm **Lưu cho game này** nếu bản đồ chưa liên kết với game.
+Mở `Map-Studio-25.html` bằng trình duyệt để so sánh góc đẳng cự hoặc góc xiên với lưới vuông, bật **Đường đi** hoặc **Va chạm** và tải từng mẫu. Để sửa trong Studio, dùng **Nhập tệp** rồi chọn tệp `.ameeasset`. Vào **Map Studio → Mở bản đồ**, chọn tên mẫu rồi bấm **Lưu cho game này** nếu bản đồ chưa liên kết với game.
 
 Trong gói ZIP, mỗi thư mục đánh số chứa một bản đồ cùng hình ảnh, dữ liệu và tệp Tiled của nó. Thư mục `Assets` có 53 ảnh PNG rời, mỗi ảnh 24 × 24 px. Tệp `Assets/index.json` ghi tên, mã ô và tọa độ của từng mẫu trong bộ ô. Màu của các PNG rời lấy từ môi trường Rừng xanh. Muốn dùng biến thể khác, hãy mở tệp `.tiles.png` của bản đồ tương ứng.
 
 ### Dựng hoặc sửa map cùng AI
 
-Trong **Asset**, bấm **Thêm mẫu cho AI** để đưa tối đa tám hình vào khay. Sang **AI**, chọn tài khoản hỗ trợ ảnh và chọn **Dựng mới** hoặc **Sửa map này**. Ví dụ, với một mẫu cầu và một mẫu rương, hãy thử yêu cầu sau.
+Trong **Asset**, bấm **Thêm mẫu cho AI** để đưa tối đa tám hình vào khay. Sang **AI**, chọn tài khoản hỗ trợ ảnh và chọn **Dựng mới**, **Sửa map** hoặc **Mỹ thuật**. Chế độ **Mỹ thuật** chỉ thay cách trình bày và mẫu gắn. Chọn các mục dưới **Giữ nguyên khi AI thiết kế** để khóa thể loại, góc nhìn, môi trường, phong cách hoặc ánh sáng. Chọn **Thử ý tưởng mẫu** để điền một gợi ý vào ô mô tả. Ví dụ, với một mẫu cầu và một mẫu rương, hãy thử yêu cầu sau.
 
 > Dựng quần đảo mùa thu, dùng mẫu 1 cho các cầu và mẫu 2 cho rương. Thêm một nhánh đường sang đảo phía đông có rương, giữ đường chính thông từ điểm đầu đến đích.
 
-Khi bấm **Tạo bản nháp AI**, Studio gửi mô tả, ảnh map, thông số bố cục, tên engine và các mẫu đã chọn đến AI. Chế độ sửa gửi thêm hai lưới ô hiện tại. AI đề xuất cách gắn mẫu và các thao tác vẽ. Studio kiểm tra dữ liệu rồi dựng bản xem trước tại máy. Bấm **So với bản gốc** để đối chiếu, **Bỏ bản nháp** để huỷ hoặc **Dùng bản nháp** để nhận toàn bộ thay đổi trong một bước hoàn tác. Kiểm tra lại đường đi và va chạm sau khi áp dụng.
+Khi bấm **Tạo bản nháp AI**, Studio gửi mô tả, ảnh map, thông số bố cục, tên engine và các mẫu đã chọn đến AI. Chế độ sửa gửi thêm hai lưới ô hiện tại. AI đề xuất cách gắn mẫu và các thao tác vẽ. Studio kiểm tra dữ liệu rồi dựng bản xem trước tại máy. Bấm **So với bản gốc** để đối chiếu, **Bỏ bản nháp** để huỷ hoặc **Dùng bản nháp** để nhận toàn bộ thay đổi trong một bước hoàn tác. Bản nháp cho biết số ô thay đổi và số hình được gắn. Khi AI đề xuất vật thể gần đầu, giữa hoặc cuối tuyến, Studio tìm ô trống có thể đi tới. Màn nhìn ngang dùng ô có bệ đỡ.
+
+Nếu thiếu đường đi, chọn **Nối lại đường** để xem cách mở lối qua ít ô bị chặn. Thao tác này có thể thay vật cản bằng đường hoặc cầu. Với màn nhìn ngang, **Thêm bệ đỡ** sửa vị trí đứng của hai cờ. Hãy kiểm tra bước nhảy bằng vật lý của game. Khi đang vẽ tay, có thể lùi thao tác bằng **Ctrl+Z**.
 
 ### Lưu, chuyển game và xuất
 
@@ -115,6 +123,8 @@ Khi bấm **Tạo bản nháp AI**, Studio gửi mô tả, ảnh map, thông s�
 | `.png`, `.json` | Ảnh toàn cảnh và thông tin ảnh theo quy trình xuất của dự án. |
 | `.tiles.png`, `.tmj` | Bộ ô và bản đồ [Tiled JSON](https://doc.mapeditor.org/en/stable/reference/json-map-format/) gồm hai lớp ô `terrain`, `objects` và hai nhóm ẩn `markers`, `collision`. Tọa độ trong nhóm tính theo pixel. Giữ hai tệp cùng thư mục. |
 | `.iso.tmj`, `.iso.tiles.png`, `.iso.png` | Bản đẳng cự có thêm lưới 48 × 24 px, bộ ô 48 × 48 px có khoảng trống cho phần nhô cao và ảnh xem trước. Vị trí vật thể theo [quy ước của Tiled](https://doc.mapeditor.org/en/stable/manual/layers/) dùng 24 đơn vị mỗi ô trên cả hai trục. |
+| `.oblique.png`, `.oblique.tiles.png` | Ảnh và bộ ô góc xiên. Trường `oblique` trong JSON chứa gốc và độ dịch theo hàng, cột. Tệp Tiled chính dùng lưới vuông. |
+| `.light.png`, `.iso.light.png` | Lớp ánh sáng riêng trong Tiled cho bản đồ có hiệu ứng sáng theo vùng. Ảnh toàn cảnh đã có ánh sáng. |
 | `.sky.png` | Nền rời cho góc nhìn ngang, được tham chiếu từ lớp `sky` trong Tiled khi chưa gắn ảnh nền riêng. |
 | `.map.json` | Dữ liệu cho mã game. `terrain` và `collision` đi từ trái sang phải, trên xuống dưới, tại chỉ số `y * cols + x`. Giá trị va chạm 1 là ô chặn. `objects` và `route` dùng tọa độ ô tính từ (0, 0) ở góc trên trái. Đi cảnh có `route` rỗng. |
 
