@@ -807,7 +807,7 @@ export const en: Record<string, string> = {
   "Ẩn thủ công": "Hide manual",
   "Dùng khi tab Gemini bị kẹt không tự gửi/nhận được": "Use when the Gemini tab is stuck and cannot send or receive by itself",
   "Công cụ Gemini đang soạn": "Tools Gemini is drafting",
-  "Đã mở đủ 8 phiên CLI và phiên nào cũng đang có việc. Đóng bớt một phiên rồi thử lại.": "All 8 CLI sessions are open and busy. Close one and try again.",
+  "Đã đạt giới hạn {n} phiên CLI đang mở. Hãy đóng một phiên để mở phiên mới.": "You have {n} open CLI sessions. Close one to open a new session.",
   "Đăng nhập": "Sign in",
   "Kiểm tra lại": "Check again",
   "Bấm để chép lệnh": "Click to copy the command",

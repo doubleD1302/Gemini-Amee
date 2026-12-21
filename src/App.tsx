@@ -39,7 +39,7 @@ import { ContextIndicator } from './components/ContextUsage';
 import { carryOnSwitch, chatHistoryForAgent } from './utils/chatCarry';
 import { AgentBackendPicker } from './components/AgentBackendPicker';
 import { isCliBackend, type AgentBackend, type CliKindId } from './utils/agentBackend';
-import { applyCliUpdate, forgetSession, nextCliId, targetSessionForNewTask } from './utils/cliSessions';
+import { applyCliUpdate, forgetSession, MAX_CLI_SESSIONS, nextCliId, restoredCliIds, targetSessionForNewTask } from './utils/cliSessions';
 import { AttachButton, AttachmentStrip, DropOverlay } from './components/ComposerAttachments';
 import { dragHasFiles, filesFromClipboard, readFiles, revokeAll, toPayload, type ComposerFile } from './utils/attachments';
 import { QueueList, SendModeToggle } from './components/SendQueue';
@@ -102,11 +102,8 @@ function StudioQueueBadge() {
 function folderCliIds(root?: string): string[] {
   try {
     const raw = localStorage.getItem('gps.cliSessions:' + projectFolderKey(root)) ?? localStorage.getItem('gps.cliSessions');
-    const ids = JSON.parse(raw || '[]');
-    if (Array.isArray(ids)) {
-      const valid = ids.filter(id => typeof id === 'string' && /^cli\d{1,3}$/.test(id)).slice(0, 8);
-      if (valid.length) return valid;
-    }
+    const ids = restoredCliIds(JSON.parse(raw || '[]'));
+    if (ids.length) return ids;
   } catch { /* dùng phiên mặc định */ }
   return ['cli1'];
 }
@@ -452,14 +449,17 @@ function MainApp() {
       cliLive.current[id] = st;
       setCliStates(prev => ({ ...prev, [id]: st }));
     };
-    for (const id of cliIds) window.studio.cli.state(id).then(st => { if (alive) put(id, st); }).catch(() => undefined);
+    // Khi thêm một phiên, không tải lại toàn bộ lịch sử các phiên đã mở.
+    for (const id of cliIds) {
+      if (!cliLive.current[id]) window.studio.cli.state(id).then(st => { if (alive) put(id, st); }).catch(() => undefined);
+    }
     const off = window.studio.cli.onState(st => {
       if (!alive || !sameProjectFolder(workspace.root, workspaceRootRef.current)) return;
       const merged = applyCliUpdate(cliLive.current[st.id], st);
       if (merged) put(st.id, merged);
       else window.studio.cli.state(st.id).then(full => { if (alive) put(st.id, full); }).catch(() => undefined);
       // Phiên được điều khiển từ điện thoại: hiện trong thanh trái nếu chưa có.
-      if (st.status === 'running') setCliIds(prev => (prev.includes(st.id) || prev.length >= 8 ? prev : [...prev, st.id]));
+      if (st.status === 'running') setCliIds(prev => (prev.includes(st.id) || prev.length >= MAX_CLI_SESSIONS ? prev : [...prev, st.id]));
     });
     return () => { alive = false; off(); };
   }, [cliIds, workspace?.root]);
@@ -638,7 +638,7 @@ function MainApp() {
   // Việc mới bằng một CLI: dùng phiên CLI còn trống hoặc mở phiên mới — không bao giờ chen vào phiên đang chạy/đã có hội thoại.
   const openCliForTask = useCallback((kind: CliKindId, handoff?: string): boolean => {
     const target = targetSessionForNewTask(activeCliId, cliIds, cliStates);
-    if (!target) { inform(t('Đã mở đủ 8 phiên CLI và phiên nào cũng đang có việc. Đóng bớt một phiên rồi thử lại.')); return false; }
+    if (!target) { inform(t('Đã đạt giới hạn {n} phiên CLI đang mở. Hãy đóng một phiên để mở phiên mới.', { n: MAX_CLI_SESSIONS })); return false; }
     if (target.create) setCliIds(prev => (prev.includes(target.id) ? prev : [...prev, target.id]));
     setActiveCliId(target.id);
     if (handoff) setCliHandoff({ id: `ho_${Date.now()}`, text: handoff });
@@ -2375,7 +2375,7 @@ Bạn là Kỹ sư Phần mềm cao cấp. Nhiệm vụ của bạn là viết h
 
                 <div className="session-group-label">
                   <span>CLI</span>
-                  {cliIds.length < 8 && (
+                  {cliIds.length < MAX_CLI_SESSIONS && (
                     <button type="button" className="session-group-add" title={t("Mở thêm một phiên CLI song song")} onClick={addCliSession}>
                       <Plus size={12} />
                     </button>

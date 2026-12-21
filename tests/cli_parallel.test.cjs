@@ -22,10 +22,34 @@ function loadTs(rel) {
 const S = loadTs('utils/cliSessions.ts');
 
 /* ---------- hàm thuần ---------- */
-test('nextCliId picks the first free cliN and stops at 8 sessions', () => {
+test('a ninth CLI session can be opened and restored in the same folder', () => {
   assert.equal(S.nextCliId([]), 'cli1');
   assert.equal(S.nextCliId(['cli1', 'cli3']), 'cli2');
-  assert.equal(S.nextCliId(['cli1', 'cli2', 'cli3', 'cli4', 'cli5', 'cli6', 'cli7', 'cli8']), '');
+  const ids = Array.from({ length: 8 }, (_, i) => 'cli' + (i + 1));
+  assert.equal(S.nextCliId(ids), 'cli9');
+  assert.deepEqual(S.restoredCliIds([...ids, 'cli9', 'cli10', 'cli1', null, 'cli0', '../bad', 'cli1000']), [...ids, 'cli9', 'cli10']);
+  assert.equal(S.MAX_CLI_SESSIONS, cliLib.MAX_CLI_SESSIONS);
+  assert.equal(S.nextCliId(Array.from({ length: S.MAX_CLI_SESSIONS }, (_, i) => 'cli' + (i + 1))), '');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amee-cli-many-'));
+  cleanup.push(dir);
+  const svc = new cliLib.CliService({ getRoot: () => dir, sessionDir: path.join(dir, 'slots') });
+  for (const id of ids) {
+    const s = svc.session(id);
+    s._push({ role: 'user', text: id, status: 'done' });
+    s.state.status = 'done';
+    s._saveQueue();
+  }
+  const previous = ids.map(id => svc.session(id).snapshot());
+  const ninth = svc.session('cli9');
+  assert.equal(S.isBlankSession(ninth.snapshot()), true);
+  ninth._push({ role: 'user', text: 'new', status: 'done' });
+  ninth._saveQueue();
+  assert.deepEqual(ids.map(id => svc.session(id).snapshot()), previous);
+  svc.disposeAll();
+  for (const id of ids) assert.equal(svc.session(id).snapshot().items[0].text, id);
+  assert.equal(svc.session('cli9').snapshot().items[0].text, 'new');
+  svc.disposeAll();
 });
 
 test('a new CLI task never lands in a running session or one that already has a conversation', () => {
@@ -34,16 +58,22 @@ test('a new CLI task never lands in a running session or one that already has a 
   const queued = { status: 'idle', items: [], queue: [{}] };
   // phiên đang chọn còn trống ⇒ dùng luôn
   assert.deepEqual(S.targetSessionForNewTask('cli1', ['cli1'], { cli1: { status: 'idle', items: [] } }), { id: 'cli1', create: false });
-  assert.deepEqual(S.targetSessionForNewTask('cli1', ['cli1'], {}), { id: 'cli1', create: false }, 'no state yet = blank');
+  assert.deepEqual(S.targetSessionForNewTask('cli1', ['cli1'], {}), { id: 'cli2', create: true }, 'unloaded history is not blank');
+  assert.equal(S.isBlankSession({ thread: 'existing', items: [] }), false);
+  assert.equal(S.isBlankSession({ pending: { text: 'waiting' } }), false);
   // phiên đang chạy OpenCode ⇒ mở phiên mới
   assert.deepEqual(S.targetSessionForNewTask('cli1', ['cli1'], { cli1: running }), { id: 'cli2', create: true });
   // đã có phiên trống khác ⇒ dùng lại phiên đó
   assert.deepEqual(S.targetSessionForNewTask('cli1', ['cli1', 'cli2', 'cli3'], { cli1: running, cli2: used, cli3: { status: 'idle', items: [] } }), { id: 'cli3', create: false });
   // hàng đợi chặng cũng tính là đang có việc
   assert.deepEqual(S.targetSessionForNewTask('cli1', ['cli1'], { cli1: queued }), { id: 'cli2', create: true });
-  // đủ 8 phiên bận ⇒ null
+  // Bảy phiên đã xong và phiên thứ tám đang chạy vẫn cho phép mở phiên mới.
   const ids = ['cli1', 'cli2', 'cli3', 'cli4', 'cli5', 'cli6', 'cli7', 'cli8'];
-  assert.equal(S.targetSessionForNewTask('cli1', ids, Object.fromEntries(ids.map(i => [i, used]))), null);
+  const states = Object.fromEntries(ids.map(id => [id, used]));
+  states.cli8 = running;
+  assert.deepEqual(S.targetSessionForNewTask('cli8', ids, states), { id: 'cli9', create: true });
+  states.cli3 = queued;
+  assert.deepEqual(S.targetSessionForNewTask('cli1', ids, states), { id: 'cli9', create: true });
 });
 
 test('each session keeps its own profile; choosing a CLI in one session does not switch the others', () => {
@@ -70,9 +100,9 @@ test('each session keeps its own profile; choosing a CLI in one session does not
   assert.equal(S.forgetSession(f, 'cli9'), f);
   // giới hạn số phiên được nhớ
   let many = { profileId: '' };
-  for (let i = 0; i < 30; i++) many = S.rememberSessionProfile(many, `cli${i}`, 'codex:main');
-  assert.equal(Object.keys(many.bySession).length, 16);
-  assert.ok('cli29' in many.bySession && !('cli0' in many.bySession));
+  for (let i = 1; i <= 30; i++) many = S.rememberSessionProfile(many, `cli${i}`, 'codex:main');
+  assert.equal(Object.keys(many.bySession).length, 30);
+  assert.ok('cli30' in many.bySession && 'cli1' in many.bySession);
 });
 
 /* ---------- CliService: hai phiên chạy cùng lúc ---------- */

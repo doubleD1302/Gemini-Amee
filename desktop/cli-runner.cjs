@@ -33,6 +33,7 @@ const THREAD_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/;
 const KIND_NAME = Object.freeze({ codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode' });
 const CLI_KINDS = Object.freeze(Object.keys(KIND_NAME));
 const MAX_ITEMS = 400;
+const MAX_CLI_SESSIONS = 999; // cli1 … cli999, cùng định dạng với các tệp phiên đã lưu
 const MAX_TEXT = 60_000;
 const MAX_TOOL_OUT = 4000;
 const MAX_PROMPT = 100_000;
@@ -1398,7 +1399,7 @@ class CliService {
     const sid = /^[a-z0-9_-]{1,40}$/i.test(String(id || '')) ? String(id) : 'cli1';
     let s = this.sessions.get(sid);
     if (!s) {
-      if (this.sessions.size >= 8) throw new Error('Tối đa 8 phiên CLI.');
+      if (this.sessions.size >= MAX_CLI_SESSIONS) throw new Error(`Tối đa ${MAX_CLI_SESSIONS} phiên CLI đang mở.`);
       // Ghim cả các lượt tự chạy tiếp, thử lại và lưu lịch sử vào thư mục ban đầu.
       const root = this.getRoot();
       s = new CliSession({ id: sid, profiles: this.profiles, getRoot: () => root, getFolders: () => this.getFolders?.(root) || [], spawnImpl: this.spawnImpl, env: this.env, attachDir: this.attachDir, sessionDir: this.sessionDir, onSave: this.onSave, progress: this.progress, switcher: this.switcher, windowOf: (pid, model) => this._contextWindow(pid, model) });
@@ -1618,7 +1619,7 @@ class CliService {
 }
 
 module.exports = {
-  cliHistoryId,
+  cliHistoryId, MAX_CLI_SESSIONS,
   CliSession, CliService, codexEventOps, agyEventOps, parseCodexModels, parseAgyModels, parseAgyUsage, parseCodexRateLimits,
   lastRateLimits, newestRollout, resolveCodex, resolveAgy, resolveOpencode, windowLabel, AGY_EFFORTS, isQuotaError,
   opencodeParser, parseOpencodeModels, parseOpencodeModelLines, mergeOpencodeModels, parseOpencodeLimits, summarizeOpencodeStats, parseOpencodeAuth,

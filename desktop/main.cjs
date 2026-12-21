@@ -27,7 +27,7 @@ const { WebPreview } = require('./web-preview.cjs');
 const { CliProfileStore } = require('./cli-profiles.cjs');
 const { CliWatcher } = require('./cli-watch.cjs');
 const { UsageHistory } = require('./cli-history.cjs');
-const { parseCodexRateLimits, CliService, cliHistoryId, KIND_NAME: CLI_KIND_NAME } = require('./cli-runner.cjs');
+const { parseCodexRateLimits, CliService, cliHistoryId, MAX_CLI_SESSIONS, KIND_NAME: CLI_KIND_NAME } = require('./cli-runner.cjs');
 const { WorkHistory, ChatHistory } = require('./work-history.cjs');
 const attachmentsLib = require('./attachments.cjs');
 const { planDelivery } = require('./delivery.cjs');
@@ -686,21 +686,20 @@ app.whenReady().then(async () => {
       target.resume({ continueRun: false });
       return { slot: target.slot || 'main' };
     }
-    const original = cli.sessions.get(row.slot) || (cli.sessions.size < 8 ? cli.session(row.slot) : null);
+    const original = cli.sessions.get(row.slot) || (cli.sessions.size < MAX_CLI_SESSIONS ? cli.session(row.slot) : null);
     const live = [...cli.sessions.values()].find(s => s.state.historyId === row.nativeId);
     if (live) return { slot: live.id };
     let target = original;
-    if (!target || target.state.status === 'running' || target.state.queue.length) {
-      const available = [...cli.sessions.values()].filter(s => !s.state.queue.length && s.state.status !== 'running');
-      target = available.find(s => !s.state.items.length);
-      if (!target && cli.sessions.size < 8) {
-        let i = 1;
-        while (cli.sessions.has('cli' + i)) i++;
-        target = cli.session('cli' + i);
-      }
-      if (!target || target.state.queue.length) target = available[0];
-      if (!target) throw new Error('Phiên CLI đang bận. Hãy mở lại khi phiên hoàn thành.');
+    // Mã phiên cũ có thể đã được dùng cho hội thoại khác. Chỉ khôi phục vào phiên trống.
+    const blank = s => s && s.state.status !== 'running' && !s.state.thread && !s.state.pending && !s.state.queue.length && !s.state.items.length;
+    if (!blank(target)) target = [...cli.sessions.values()].find(blank);
+    for (let i = 1; !target && i <= MAX_CLI_SESSIONS && cli.sessions.size < MAX_CLI_SESSIONS; i++) {
+      if (cli.sessions.has('cli' + i)) continue;
+      const candidate = cli.session('cli' + i);
+      if (candidate.state.historyId === row.nativeId) return { slot: candidate.id };
+      if (blank(candidate)) target = candidate;
     }
+    if (!target) throw new Error('Hãy đóng một phiên CLI để mở lại hội thoại này.');
     target._saveQueue();
     target.restoreSaved(currentRoot, { ...data, queue: [] });
     target._emit(true);

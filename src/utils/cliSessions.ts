@@ -1,17 +1,23 @@
 // Nhiều phiên CLI song song: mỗi phiên giữ profile (loại CLI) riêng; chọn CLI khác không đụng phiên đang chạy/đang có hội thoại.
 // Hàm thuần để test được bằng node.
 
-export const MAX_CLI_SESSIONS = 8;
-const MAX_REMEMBERED = 16;
+// Các tệp phiên và lịch sử dùng mã cli1 … cli999. Hội thoại cũ không chiếm lượt chạy.
+export const MAX_CLI_SESSIONS = 999;
 
 interface ProfileLike { id: string; kind: string; loggedIn: boolean }
-interface SessionLike { status?: string; profileId?: string; items?: unknown[]; queue?: unknown[] }
+interface SessionLike { status?: string; thread?: string; pending?: unknown; items?: unknown[]; queue?: unknown[] }
+
+export function restoredCliIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((id): id is string => typeof id === 'string' && /^cli[1-9]\d{0,2}$/.test(id)))];
+}
 
 /** Id phiên kế tiếp dạng cliN chưa dùng; '' khi đã đủ MAX_CLI_SESSIONS. */
 export function nextCliId(ids: string[]): string {
-  if (ids.length >= MAX_CLI_SESSIONS) return '';
+  const used = new Set(ids);
+  if (used.size >= MAX_CLI_SESSIONS) return '';
   let n = 1;
-  while (ids.includes(`cli${n}`)) n++;
+  while (used.has(`cli${n}`)) n++;
   return `cli${n}`;
 }
 
@@ -36,8 +42,8 @@ export function applyCliUpdate<T extends UpdateLike>(prev: T | undefined, next: 
 
 /** Phiên trống: chưa chạy, chưa có transcript, không có hàng đợi ⇒ dùng lại được cho việc mới. */
 export function isBlankSession(st: SessionLike | undefined): boolean {
-  if (!st) return true;
-  return st.status !== 'running' && !(st.items && st.items.length) && !(st.queue && st.queue.length);
+  // Khi đang tải lại dự án, chưa nhận được trạng thái không có nghĩa là phiên trống.
+  return !!st && st.status !== 'running' && !st.thread && !st.pending && !st.items?.length && !st.queue?.length;
 }
 
 /**
@@ -82,10 +88,10 @@ export function followSwitch<T extends SwitchPrefs>(prefs: T, sessionId: string,
   return { ...rememberSessionProfile(prefs, sessionId, to), switchSeen: { ...prefs.switchSeen, [sessionId]: switched.at }, model: keep(prefs.model, used.model), effort: keep(prefs.effort, used.effort), speed: keep(prefs.speed, used.speed) };
 }
 
-/** Ghi lựa chọn profile cho một phiên (và làm mặc định cho phiên mới); giữ tối đa 16 phiên gần nhất. */
+/** Nhớ profile riêng của từng phiên đang mở, kể cả khi có nhiều hội thoại cũ. */
 export function rememberSessionProfile<T extends { profileId: string; bySession?: Record<string, string> }>(prefs: T, sessionId: string, profileId: string): T {
   const rest = Object.entries(prefs.bySession || {}).filter(([k]) => k !== sessionId);
-  const bySession = Object.fromEntries([...rest, [sessionId, profileId]].slice(-MAX_REMEMBERED));
+  const bySession = Object.fromEntries([...rest, [sessionId, profileId]].slice(-MAX_CLI_SESSIONS));
   return { ...prefs, profileId, bySession };
 }
 
