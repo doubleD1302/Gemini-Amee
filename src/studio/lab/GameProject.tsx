@@ -1,12 +1,23 @@
 import { useMemo, useEffect, useState, useRef } from 'react';
-import { FolderOpen, PanelsTopLeft, Gamepad2, RefreshCw, Link2, Check, TriangleAlert } from 'lucide-react';
+import {
+  FolderOpen,
+  PanelsTopLeft,
+  Gamepad2,
+  RefreshCw,
+  Link2,
+  Check,
+  TriangleAlert,
+  Map as MapIcon,
+} from 'lucide-react';
 import { api, errText, type GameScan, type GameReport, type GameLimits, type GameAudit } from '../types';
 import { diagnostic } from '../diagnostic';
+import { useConfirm } from '../../components/ConfirmDialog';
 import type { Notify } from '../EditorFrame';
 import type { ProjectLibrary } from '../../types';
 import { Dialog, tr } from './UI';
 import './game-project.css';
 import { GameKit } from './GameKit';
+import { MapStudio } from './maps/MapStudio';
 
 export interface GameWorkspace {
   project?: string;
@@ -44,10 +55,10 @@ export function GameProject(
   p: Props & { children: (workspace: React.ReactNode, tools: React.ReactNode) => React.ReactNode },
 ) {
   const [active, set] = useState(false);
-  const [kit, startKit] = useState(false);
-  const launch = (gameKit: boolean) => {
+  const [mode, setMode] = useState<'kit' | 'maps' | 'project'>('project');
+  const launch = (target: typeof mode) => {
     if (!p.project) return p.choose();
-    startKit(gameKit);
+    setMode(target);
     set(true);
   };
   const folders = p.library.projects.flatMap((project) =>
@@ -97,10 +108,13 @@ export function GameProject(
   );
   const tools = (
     <>
-      <button className="st-btn gp-kit" title="Game Kit" onClick={() => launch(true)}>
+      <button className="st-btn gp-maps" title="Map Studio" onClick={() => launch('maps')}>
+        <MapIcon size={16} /> Map Studio
+      </button>
+      <button className="st-btn gp-kit" title="Game Kit" onClick={() => launch('kit')}>
         <Gamepad2 size={16} /> Game Kit
       </button>
-      <button className="st-btn" title={tr('Dự án game', 'Game project')} onClick={() => launch(false)}>
+      <button className="st-btn" title={tr('Dự án game', 'Game project')} onClick={() => launch('project')}>
         <PanelsTopLeft size={16} />
         {tr('Dự án game', 'Game project')}
       </button>
@@ -109,7 +123,7 @@ export function GameProject(
   return (
     <>
       {p.children(workspace, tools)}
-      {active && <Dashboard {...p} initialKit={kit} close={() => set(false)} />}
+      {active && <Dashboard {...p} initialKit={mode === 'kit'} maps={mode === 'maps'} close={() => set(false)} />}
     </>
   );
 }
@@ -121,8 +135,18 @@ function Dashboard({
   onError,
   close,
   initialKit,
-}: Props & { close: () => void; initialKit: boolean }) {
+  maps,
+}: Props & { close: () => void; initialKit: boolean; maps: boolean }) {
   const [kit, showKit] = useState(!!initialKit);
+  const [mapModified, setMapModified] = useState(false);
+  const confirmDiscard = useConfirm();
+  const beforeLeave = async () =>
+    !mapModified ||
+    (await confirmDiscard(
+      tr('Bỏ thay đổi', 'Discard changes'),
+      tr('Bạn sẽ mất các chỉnh sửa bản đồ chưa lưu. Tiếp tục?', 'Unsaved map edits will be lost. Continue?'),
+      true,
+    ));
   const [scan, setScan] = useState<GameScan | null>(null),
     [busy, wait] = useState(false),
     [error, fail] = useState('');
@@ -190,7 +214,8 @@ function Dashboard({
       open(next);
     }
   };
-  const change = () => {
+  const change = async () => {
+    if (!(await beforeLeave())) return;
     close();
     choose();
   };
@@ -245,7 +270,12 @@ function Dashboard({
     engine('');
   };
   return (
-    <Dialog title={kit ? 'Game Kit' : tr('Dự án game', 'Game project')} close={close}>
+    <Dialog
+      title={maps ? 'Map Studio' : kit ? 'Game Kit' : tr('Dự án game', 'Game project')}
+      close={async () => {
+        if (await beforeLeave()) close();
+      }}
+    >
       <fieldset className="gp" disabled={busy} aria-busy={busy}>
         <div className="gp-top">
           <button className="st-btn" onClick={change}>
@@ -280,7 +310,10 @@ function Dashboard({
         {scan && kit && (
           <GameKit key={scan.ticket} scan={scan} current={id} go={go} work={run} back={() => showKit(false)} />
         )}
-        {scan && !kit && (
+        {scan && maps && (
+          <MapStudio scan={scan} current={id} go={go} modified={setMapModified} beforeLeave={beforeLeave} />
+        )}
+        {scan && !maps && !kit && (
           <div className="gp-main">
             <section className="lab-stack">
               <div className="gp-tabs">

@@ -1,11 +1,12 @@
-import { Globe2 } from 'lucide-react';
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Eraser, Globe2, Play, Square } from 'lucide-react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { BrainContext } from '../context';
 import { useConcepts } from '../Concepts';
 import { BrainPicker } from '../Brain';
 import { api, type WorldMap, type Op } from '../types';
 import { make, ctx2 } from '../canvas';
 import { Action, Dialog, Range, tr } from './UI';
+import { drawGrid, MapSeed, MapToolbar, TilePalette, useMapTools } from './MapTools';
 import { upload } from './Rig';
 import { cols, rows, random, terrain, mask, palettes, environment, daylight } from './terrain';
 
@@ -72,6 +73,22 @@ function render(w: WorldMap, k: number) {
   }
   return c;
 }
+function tileImages(biome: number) {
+  const cells = Array<number>(cols * rows).fill(0);
+  for (let i = 1; i <= 4; i++) cells[cols + 2 * i] = i;
+  const atlas = render({ cells, biome, hour: 12, seed: 1 }, 3);
+  return [
+    '',
+    ...[1, 2, 3, 4].map((i) => {
+      const c = make(24, 24);
+      const g = ctx2(c);
+      g.imageSmoothingEnabled = false;
+      const s = i === 3 ? 24 : size;
+      g.drawImage(atlas, i * 32 + (size - s) / 2, 2 * size - s, s, s, 0, 0, 24, 24);
+      return c.toDataURL();
+    }),
+  ];
+}
 export function World({
   onOpen,
   initial,
@@ -85,7 +102,7 @@ export function World({
   return (
     <>
       <button className="st-tool" onClick={() => O(true)}>
-        <Globe2 size={14}/> World
+        <Globe2 size={14} /> World
       </button>
       {open && <Editor initial={initial} blender={blender} close={() => O(false)} onOpen={onOpen} />}
     </>
@@ -104,44 +121,37 @@ function Editor({
 }) {
   const [w, set] = useState<WorldMap>(() => initial || { seed: 51, hour: 12, biome: 0, cells: terrain(51) });
   const concepts = useConcepts();
-  const [brush, B] = useState(1),
-    [play, P] = useState(false),
+  const [play, P] = useState(false),
     [brief, F] = useState(''),
     brain = useContext(BrainContext)!;
-  const ref = useRef<HTMLCanvasElement>(null),
-    art = useMemo(() => layers.map((_, i) => render(w, i)), [w]);
+  const editor = useMapTools({
+    cells: w.cells,
+    seed: w.seed,
+    cols,
+    tileCount: 5,
+    apply: (next) => set({ ...w, ...next }),
+  });
+  const { overlay, draft, canvasRef } = editor;
+  const images = useMemo(() => tileImages(w.biome), [w.biome]);
+  const backdrop = useMemo(() => [0, 1, 2].map((i) => render(w, i)), [w.biome, w.seed, w.hour]);
+  const art = useMemo(() => [...backdrop, render(w, 3)], [backdrop, w]);
+  const preview = useMemo(() => (draft ? render({ ...w, cells: draft }, 3) : art[3]), [w, draft, art]);
+  const generate = (seed: number) => editor.commit(terrain(seed), seed);
   useEffect(() => {
-    const g = ctx2(ref.current!);
+    const g = ctx2(canvasRef.current!);
     let raf = 0;
     const draw = (t: number) => {
       art.forEach((c, i) => {
         const dx = play ? Math.floor((t * 0.05 * speeds[i]) % W) : 0;
-        g.drawImage(c, -dx, 0);
+        g.drawImage(i === 3 && !play ? preview : c, -dx, 0);
         if (dx) g.drawImage(c, W - dx, 0);
       });
       if (play) raf = requestAnimationFrame(draw);
-      else {
-        g.fillStyle = '#ffffff33';
-        for (let x = 0; x < W; x += size) g.fillRect(x, 0, 1, H);
-        for (let y = 0; y < H; y += size) g.fillRect(0, y, W, 1);
-      }
+      else drawGrid(g, overlay, '#ffffff33');
     };
     draw(0);
     return () => cancelAnimationFrame(raf);
-  }, [art, play]);
-  const paint = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (play) return;
-    const r = e.currentTarget.getBoundingClientRect(),
-      x = Math.floor(((e.clientX - r.left) * cols) / r.width),
-      y = Math.floor(((e.clientY - r.top) * rows) / r.height);
-    if (x < 0 || x >= cols || y < 0 || y >= rows) return;
-    const value = e.buttons & 2 ? 0 : brush;
-    set((prev) => {
-      const cells = prev.cells.slice();
-      cells[y * cols + x] = value;
-      return { ...prev, cells };
-    });
-  };
+  }, [art, preview, play, overlay, canvasRef]);
   const name = ['Grove', 'Dunes', 'Dream'][w.biome] + ' ' + w.seed;
   const build = async (model = false, ai = false) => {
     const ops: Op[] = model
@@ -175,17 +185,22 @@ function Editor({
     if (ai) {
       const c = make(W, H);
       art.forEach((layer) => ctx2(c).drawImage(layer, 0, 0));
-      await concepts({ target: 'chat', id: null, options: {
-        create, initialOps: ops,
-        text:
-          brief +
-          '\nDesign this 2D level in pixel art. Keep the tile grid, playable platforms, parallax layers, time of day and palette. Add scenery in separate layers.',
-        images: [await upload(c)],
-        mode: 'edit',
-        review: true,
-        auto: false,
-        brain: brain.choice!,
-      } });
+      await concepts({
+        target: 'chat',
+        id: null,
+        options: {
+          create,
+          initialOps: ops,
+          text:
+            brief +
+            '\nDesign this 2D level in pixel art. Keep the tile grid, playable platforms, parallax layers, time of day and palette. Add scenery in separate layers.',
+          images: [await upload(c)],
+          mode: 'edit',
+          review: true,
+          auto: false,
+          brain: brain.choice!,
+        },
+      });
       return close();
     } else {
       s = await api().create(create);
@@ -196,57 +211,64 @@ function Editor({
   };
   return (
     <Dialog title="World · 32 × 18" close={close}>
-      <div className="lab-grid">
+      <div className="lab-grid world-editor" onKeyDown={play ? undefined : editor.keyDown}>
         <div className="lab-stack">
+          {!play && <MapToolbar editor={editor} />}
           <div className="lab-stage">
             <canvas
-              ref={ref}
+              ref={canvasRef}
+              tabIndex={0}
+              autoFocus
+              aria-label={tr('Địa hình', 'Terrain')}
               width={W}
               height={H}
               style={{ width: '100%', imageRendering: 'pixelated', cursor: play ? 'default' : 'crosshair' }}
-              onContextMenu={(e) => e.preventDefault()}
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId);
-                paint(e);
-              }}
-              onPointerMove={(e) => {
-                if (e.buttons && e.currentTarget.hasPointerCapture(e.pointerId)) paint(e);
-              }}
+              {...(!play && editor.canvas)}
             />
           </div>
+          {!play && (
+            <TilePalette
+              editor={editor}
+              images={images}
+              labels={[
+                tr('Xoá', 'Erase'),
+                tr('Đất', 'Ground'),
+                tr('Nước', 'Water'),
+                tr('Cây', 'Tree'),
+                tr('Bệ', 'Platform'),
+              ]}
+            />
+          )}
           <div className="lab-row">
-            {[
-              tr('Xoá', 'Erase'),
-              tr('Đất', 'Ground'),
-              tr('Nước', 'Water'),
-              tr('Cây', 'Tree'),
-              tr('Bệ', 'Platform'),
-            ].map((s, i) => (
+            <button className="st-btn" onClick={() => P(!play)}>
+              {play ? <Square size={14} /> : <Play size={14} />}
+              {play ? tr('Sửa bản đồ', 'Edit map') : 'Parallax'}
+            </button>
+            {!play && (
               <button
-                className={'st-btn ' + (brush === i ? 'cta' : '')}
-                key={i}
-                onClick={() => {
-                  B(i);
-                  P(false);
-                }}
+                className="st-btn"
+                disabled={!w.cells.some(Boolean)}
+                onClick={() => editor.commit(w.cells.map(() => 0))}
               >
-                {s}
+                <Eraser size={14} />
+                {tr('Xoá địa hình', 'Clear terrain')}
               </button>
-            ))}
+            )}
           </div>
-          <button className="st-btn" onClick={() => P(!play)}>
-            {play ? tr('Sửa bản đồ', 'Edit map') : '▶ Parallax'}
-          </button>
           <p>
             {tr(
-              'Kéo để vẽ, chuột phải để xoá. Các ô nối cạnh tự động. Mỗi lần tạo sẽ lưu một asset mới trong cùng bộ.',
-              'Drag to paint, right-click to erase. Tile edges connect automatically. Each build creates a new asset in the same set.',
+              'Alt + nhấp để lấy mẫu · Chuột phải để xoá · Esc để huỷ nét đang vẽ.',
+              'Alt + click to sample · Right-click to erase · Esc to cancel a stroke.',
             )}
           </p>
         </div>
         <div className="lab-side">
           <b>{name}</b>
-          <select value={w.biome} onChange={(e) => set({ ...w, biome: +e.target.value })}>
+          <select
+            aria-label={tr('Kiểu địa hình', 'Biome')}
+            value={w.biome}
+            onChange={(e) => set({ ...w, biome: +e.target.value })}
+          >
             {['Grove', 'Dunes', 'Dream'].map((n, i) => (
               <option value={i} key={n}>
                 {n}
@@ -254,19 +276,17 @@ function Editor({
             ))}
           </select>
           <Range name={tr('Giờ', 'Hour')} v={w.hour} min={0} max={23} set={(hour) => set({ ...w, hour })} />
-          <button
-            className="st-btn"
-            onClick={() => {
-              const seed = (w.seed % 999) + 1;
-              set({ ...w, seed, cells: terrain(seed) });
-            }}
-          >
+          <MapSeed seed={w.seed} generate={generate} />
+          <button className="st-btn" onClick={() => generate((w.seed % 999) + 1)}>
             {tr('Tạo địa hình khác', 'Regenerate terrain')}
           </button>
           <Action run={() => build()}>2D · {tr('Tạo bản đồ', 'Create map')}</Action>
           <Action disabled={!blender} run={() => build(true)}>
             3D · {tr('Dựng cảnh', 'Build scene')}
           </Action>
+          <p>
+            {tr('Mỗi lần tạo sẽ lưu một asset mới trong cùng bộ.', 'Each build creates a new asset in the same set.')}
+          </p>
           <b>AI · Pixel art</b>
           <BrainPicker brain={brain} />
           <textarea

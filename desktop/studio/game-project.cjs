@@ -35,7 +35,7 @@ function atlas(doc, p) {
   const tw = Math.floor(doc.w * scale),
     th = Math.floor(doc.h * scale);
   const safe =
-    tw > 0 && th > 0 && !doc.layers.some((l) => l.locked) && !doc.grid && !doc.auto && !doc.nine && !doc.world;
+    tw > 0 && th > 0 && !doc.layers.some((l) => l.locked) && !doc.grid && !doc.auto && !doc.nine && !doc.world && !doc.mapStudio;
   return {
     w,
     h,
@@ -210,6 +210,14 @@ class GameProjects {
     if (!sheet && over) {
       const issue = check.issues.find((i) => i.code === 'budget');
       if (issue) issue.level = 'error';
+    }
+    if (doc.mapStudio) {
+      const { unit, blocked, routeFor, sideScroller } = require('./mapLayout.cjs');
+      const m = doc.mapStudio;
+      if (doc.w !== m.cols * unit || doc.h !== m.rows * unit || doc.frames.length !== 1)
+        check.issues.push({ level: 'error', code: 'map_size', text: 'Map Studio · Kích thước lưới hoặc số khung không hợp lệ.' });
+      if (sideScroller(m.genre) ? [4, 5].some(t => blocked(m, m.objects.indexOf(t))) : !routeFor(m).length)
+        check.issues.push({ level: 'error', code: 'map_route', text: 'Map Studio · Kiểm tra điểm đầu, đích và các ô chặn đường.' });
     }
     if (doc.kit?.kind === 'map') {
       try {

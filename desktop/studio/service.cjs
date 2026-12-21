@@ -722,6 +722,7 @@ class StudioService {
       const tags=Engines.actions(doc);
       const files=[{name:base+'.png',data:I.encodePng(s.img)},{name:base+'.json',data:json({...meta,kit:doc.kit,columns:s.cols,rows:s.rows,frames:s.frames,animations:format==='sheet'?doc.tags:tags,states:doc.game?.states})}];
       if(doc.kit?.kind==='sound')files.push({name:base+'.wav',data:require('./game-kit.cjs').wav(doc.kit)});
+      if(doc.mapStudio)files.push(...require('./map-studio.cjs').pack(this,doc,base));
       if(format==='godot2d')files.unshift(Engines.godot(base,s.frames,tags));
       if(format==='unreal2d')files.push(Engines.paper(base,s));
       if(format==='unity2d')files.push({name:'AmeeSpriteImporter.cs.txt',data:fs.readFileSync(path.join(__dirname,'AmeeSpriteImporter.cs.txt'))});

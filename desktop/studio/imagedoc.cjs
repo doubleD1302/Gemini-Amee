@@ -677,13 +677,14 @@ function sanitizeImage(raw) {
   OPS.set_meta(d, Object.fromEntries(['type', 'style', 'notes', 'brief', 'tile', 'palette', 'grid', 'auto', 'nine'].filter(k => raw[k] !== undefined).map(k => [k, raw[k]])));
   OPS.set_tags(d, { tags: raw.tags || [] });
   if (raw.world) OPS.set_world(d,raw.world);
+  if (raw.mapStudio) d.mapStudio = require('./mapLayout.cjs').checkMap(raw.mapStudio);
   if (raw.kit) d.kit = require('./gameplay.cjs').validateKit(raw.kit);
   if (raw.design) d.design = designRef(raw.design);
   if (raw.poses) cleanPoses(d,raw.poses);
   if (raw.game) OPS.set_game(d,raw.game);
   return d;
 }
-const blobsOfImage = d => new Set([...(d.frames || []).flatMap(f => Object.values(f.cels)), ...(d.layers || []).map(l => l.mask).filter(Boolean), ...(d.design?[d.design.blob]:[])]);
+const blobsOfImage = d => new Set([...(d.frames || []).flatMap(f => Object.values(f.cels)), ...(d.layers || []).map(l => l.mask).filter(Boolean), ...(d.design?[d.design.blob]:[]), ...(d.mapStudio?[d.mapStudio.atlas]:[])]);
 
 /** Tài liệu lệnh 2D cho AI. */
 const IMAGE_REFERENCE = `Coordinates are pixels, origin top-left. layer/frame default to the first one; frame:"all" applies to every frame. Any pixel op accepts region:{x,y,w,h}: pixels outside are never changed.

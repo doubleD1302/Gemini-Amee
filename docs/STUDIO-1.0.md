@@ -61,6 +61,81 @@ Khi bấm **Góp ý** hoặc yêu cầu AI xử lý, Studio gửi yêu cầu và
 
 Chọn **Bàn vẽ → Tệp và ghi chú**, viết ghi chú rồi bấm **Lưu gói Amee**. Chuyển tệp `.ameeasset` cho bạn cùng làm. Người nhận dùng **Nhập tệp** để mở một bản riêng có các lớp, khung, xương, mẫu đã khóa và ghi chú. Mỗi người sửa bản của mình rồi chuyển lại gói mới. Các bản không tự đồng bộ. Khi đã duyệt tranh, dùng **Xuất** để lấy tài nguyên cho game.
 
+## Map Studio cho nhiều game
+
+Mở một thư mục dự án trong Amee, vào **Studio → Map Studio** rồi chọn game ở đầu cửa sổ. Bạn có thể làm map 2D ngay cả khi chưa kết nối AI.
+
+1. Tìm theo tên tiếng Việt hoặc tiếng Anh rồi chọn một trong 20 thể loại. Có 10 môi trường và năm cỡ từ 24 × 16 tới 80 × 48 ô. Mỗi ô có cạnh 24 px. Khi đổi thể loại, Studio đề xuất góc nhìn và màu phù hợp. Bạn có thể đổi lại mà vẫn giữ lưới.
+2. Đặt tên, chọn kích thước và mật độ rồi thử **Đổi bố cục**. Đổi thể loại, kích thước, mật độ hoặc hạt giống sẽ dựng lại địa hình và vật thể. Các ảnh đã gắn vẫn được giữ. Nhấn **Ctrl+Z** để quay lại bản vừa sửa.
+3. Vào **Asset → Bộ ô** để duyệt 8 ô địa hình và 45 vật thể trong 7 bộ. Thử tìm `cong nghe`, `bí ngô` hoặc `pumpkin`. Chọn một mẫu để bật cọ ở đúng lớp rồi nhấp hoặc kéo trên bản đồ. Nếu đang xem 3D, Studio sẽ quay lại góc 2D vừa dùng. Bạn cũng có thể chọn từ thanh **Địa hình** hoặc **Đặt vật thể** dưới map. Hai cờ xuất phát và đích nằm trong bộ **Cơ bản**. Dùng **Alt + nhấp** để lấy loại ô dưới con trỏ, kể cả khi nó thuộc bộ khác trên cùng lớp.
+4. Trong **Asset**, chọn một ảnh từ **Thư viện** hoặc **PNG · Game**. Với ảnh nhiều khung trong thư viện, Studio lấy khung đầu. Với sprite sheet, chọn **Cắt ô** rồi nhấp vào ô cần dùng. Bật **Xem từng ô** để phóng to các ô nhỏ và cuộn tới vị trí cần cắt. Chọn một loại ô dưới map và bấm **Gắn vào** để đổi hình của mọi ô cùng loại. **Trả về mẫu gốc** khôi phục hình mặc định. Map lưu một bản riêng của mẫu đã chọn.
+5. Bật **Va chạm** để xem các ô chặn và **Đường đi** để xem tuyến từ điểm đầu đến đích. Thủ thành đi theo đường và cầu. Đường đua đi qua các viên pha lê trên đường hoặc cầu theo chiều kim đồng hồ quanh tâm bản đồ, tối đa 64 mốc. Với đi cảnh, hãy kiểm tra tầm nhảy và trọng lực trong game.
+
+### Chọn thể loại và asset
+
+| Kiểu màn chơi | Mẫu bản đồ | Bộ vật thể gợi ý |
+| --- | --- | --- |
+| Khám phá | Phiêu lưu, Hầm ngục, Quần đảo, Mê cung, Hầm mỏ | Cơ bản và Sinh tồn có rương, NPC, đuốc, chìa khóa, quặng |
+| Xây dựng và đời sống | Nông trại, Sinh tồn, Thị trấn, Bến cảng, Đô thị | Nông trại, Đô thị & cảng có lúa, cối xay, giếng, thuyền, ô tô và cần cẩu |
+| Đối kháng và chiến thuật | Đấu trường, MOBA, Chiến thuật, Thủ thành | Chiến thuật có tháp, cờ hiệu, rào chắn và cứu thương |
+| Hành động | Đột nhập, Trạm vũ trụ, Đường đua | Công nghệ có máy tính, drone, tia laser, pin và cổng dịch chuyển |
+| Nhìn ngang | Đi cảnh, Chạy vượt ải, Leo tầng | Đi cảnh có xu, gai, lò xo, thang, cờ mốc và cửa |
+
+Các ô có vai trò riêng ở trường `objects[].kind` trong tệp xuất. Studio lưu vị trí và va chạm. Game quyết định hành vi khi nhặt chìa khóa, chạm gai, leo thang hoặc kích hoạt cổng.
+
+### Đổi góc nhìn
+
+- **Từ trên**, **Đẳng cự** và **Nhìn ngang** đều vẽ được. Đổi góc bằng thanh dưới tên map. Đẳng cự dùng ô hình thoi, điểm đặt vật thể nằm ở chân hình. Nhìn ngang có phông nền theo môi trường và hạt giống. Gắn ảnh vào loại **Nền** để thay bầu trời. Đổi góc chỉ thay cách hiển thị. Kiểu di chuyển vẫn phụ thuộc thể loại.
+- **Xoay 3D** cho phép kéo để xoay, cuộn để phóng to, kéo chuột phải để di chuyển khung nhìn. Chọn **Đặt lại** để đưa camera về ban đầu.
+- Với các map di chuyển trên mặt đất, chọn **Góc thứ nhất** hoặc **Góc thứ ba**, nhấp vào cảnh và dùng **WASD**. Kéo để nhìn quanh, phím mũi tên trái và phải để quay. Nhân vật bắt đầu ở cờ xuất phát và dừng trước ô chắn. Ba thể loại nhìn ngang chỉ hỗ trợ xoay cảnh trong chế độ 3D.
+- Cảnh 3D cần WebGL. Trên map di chuyển trên mặt đất, cả 17 loại vật thể chắn đường có hình khối riêng, từ cối xay, lều, tháp đến ô tô và lò năng lượng. Ảnh tự gắn được hiển thị dạng tấm và giữ nguyên quy tắc va chạm của vật thể. Bạn có thể lưu và xuất ngay khi đang xem 3D. Gói xuất dùng góc 2D đã chọn gần nhất.
+
+### Dùng bộ 20 map mẫu
+
+Mở `Map-Studio-20.html` bằng trình duyệt để so sánh bản đẳng cự và bản ô vuông, bật **Đường đi** hoặc **Va chạm** và tải từng mẫu. Để sửa trong Studio, dùng **Nhập tệp** rồi chọn tệp `.ameeasset`. Vào **Map Studio → Mở bản đồ**, chọn tên mẫu rồi bấm **Lưu cho game này** nếu bản đồ chưa liên kết với game.
+
+Trong gói ZIP, mỗi thư mục đánh số chứa một bản đồ cùng hình ảnh, dữ liệu và tệp Tiled của nó. Thư mục `Assets` có 53 ảnh PNG rời, mỗi ảnh 24 × 24 px. Tệp `Assets/index.json` ghi tên, mã ô và tọa độ của từng mẫu trong bộ ô. Màu của các PNG rời lấy từ môi trường Rừng xanh. Muốn dùng biến thể khác, hãy mở tệp `.tiles.png` của bản đồ tương ứng.
+
+### Dựng hoặc sửa map cùng AI
+
+Trong **Asset**, bấm **Thêm mẫu cho AI** để đưa tối đa tám hình vào khay. Sang **AI**, chọn tài khoản hỗ trợ ảnh và chọn **Dựng mới** hoặc **Sửa map này**. Ví dụ, với một mẫu cầu và một mẫu rương, hãy thử yêu cầu sau.
+
+> Dựng quần đảo mùa thu, dùng mẫu 1 cho các cầu và mẫu 2 cho rương. Thêm một nhánh đường sang đảo phía đông có rương, giữ đường chính thông từ điểm đầu đến đích.
+
+Khi bấm **Tạo bản nháp AI**, Studio gửi mô tả, ảnh map, thông số bố cục, tên engine và các mẫu đã chọn đến AI. Chế độ sửa gửi thêm hai lưới ô hiện tại. AI đề xuất cách gắn mẫu và các thao tác vẽ. Studio kiểm tra dữ liệu rồi dựng bản xem trước tại máy. Bấm **So với bản gốc** để đối chiếu, **Bỏ bản nháp** để huỷ hoặc **Dùng bản nháp** để nhận toàn bộ thay đổi trong một bước hoàn tác. Kiểm tra lại đường đi và va chạm sau khi áp dụng.
+
+### Lưu, chuyển game và xuất
+
+- Bấm **Lưu bản đồ** để lưu vào thư viện và liên kết với game đang chọn. Để sửa tiếp, chọn map ở danh sách bên cạnh tên. **Mở ảnh 2D** cho phép vẽ lên ảnh kết quả. Nét vẽ trong trình sửa ảnh không cập nhật lưới ô. Hãy dùng **Tạo bản sao** trong Map Studio để giữ ảnh đã sửa tay.
+- Khi nhiều game cùng nằm trong thư mục dự án, đổi game ở đầu cửa sổ rồi bấm **Lưu cho game này**. Studio tạo một bản riêng. Với hai thư mục dự án khác nhau, xuất **Gói Amee (.ameeasset)** từ ảnh 2D và nhập vào thư viện dự án đích. Mở lại trong Map Studio để dùng cả bố cục và bộ ô đã gắn.
+- Chọn **Xuất → Kiểm tra gói xuất**, xem danh sách tệp và xử lý lỗi trước khi **Xuất vào game**. Nếu cần, dùng **Hoàn tác lần xuất**. Studio tạo tệp trong thư mục đích hiển thị ở thẻ Xuất. Bạn cần kết nối chúng với logic nhân vật, vật lý và nhiệm vụ của từng game.
+
+| Tệp | Nội dung |
+| --- | --- |
+| `.png`, `.json` | Ảnh toàn cảnh và thông tin ảnh theo quy trình xuất của dự án. |
+| `.tiles.png`, `.tmj` | Bộ ô và bản đồ [Tiled JSON](https://doc.mapeditor.org/en/stable/reference/json-map-format/) gồm hai lớp ô `terrain`, `objects` và hai nhóm ẩn `markers`, `collision`. Tọa độ trong nhóm tính theo pixel. Giữ hai tệp cùng thư mục. |
+| `.iso.tmj`, `.iso.tiles.png`, `.iso.png` | Bản đẳng cự có thêm lưới 48 × 24 px, bộ ô 48 × 48 px có khoảng trống cho phần nhô cao và ảnh xem trước. Vị trí vật thể theo [quy ước của Tiled](https://doc.mapeditor.org/en/stable/manual/layers/) dùng 24 đơn vị mỗi ô trên cả hai trục. |
+| `.sky.png` | Nền rời cho góc nhìn ngang, được tham chiếu từ lớp `sky` trong Tiled khi chưa gắn ảnh nền riêng. |
+| `.map.json` | Dữ liệu cho mã game. `terrain` và `collision` đi từ trái sang phải, trên xuống dưới, tại chỉ số `y * cols + x`. Giá trị va chạm 1 là ô chặn. `objects` và `route` dùng tọa độ ô tính từ (0, 0) ở góc trên trái. Đi cảnh có `route` rỗng. |
+
+## Vẽ và sửa bản đồ
+
+Chọn **Game Kit → Bản đồ** để làm màn chơi nhìn từ trên (20 × 12 ô). Chọn **World** để vẽ địa hình nhìn ngang (32 × 18 ô), xem các lớp cuộn bằng **Parallax** hoặc dựng cảnh 3D khi có Blender.
+
+Chọn loại ô ở dưới bản đồ, sau đó chọn công cụ trên thanh phía trên. Giữ chuột để xem trước, thả để áp dụng. Khi đang kéo, nhấn **Esc** để huỷ nét mà vẫn giữ cửa sổ mở.
+
+| Thao tác | Cách dùng |
+| --- | --- |
+| Cọ (**B**) và Đường thẳng (**L**) | Chọn cỡ 1 × 1, 3 × 3 hoặc 5 × 5 rồi kéo. |
+| Hình chữ nhật (**R**) | Kéo từ một góc đến góc đối diện để tô kín vùng. |
+| Tô vùng (**F**) | Nhấp vào ô để thay tất cả ô cùng loại nối với nó qua cạnh. Các ô chỉ chạm góc giữ nguyên. |
+| Lấy mẫu (**I**) | Nhấp vào ô có sẵn hoặc dùng **Alt + nhấp** để lấy loại ô đó và trở về cọ. |
+| Chọn nhanh, xoá | Nhấn số **0–9** trong Game Kit, **0–4** trong World. Kéo chuột phải để xoá. |
+| Lưới (**G**) | Ẩn hoặc hiện lưới. Toạ độ X, Y tính từ 0 ở góc trên trái. |
+| Lùi và làm lại | **Ctrl+Z** lùi một nét, **Ctrl+Y** hoặc **Ctrl+Shift+Z** làm lại. Lịch sử giữ tối đa 40 lần sửa trong phiên chỉnh map. |
+
+Nhập **Hạt giống** từ 1 đến 999 rồi nhấn **Enter** hoặc rời ô nhập để tạo lại địa hình. **Xoá địa hình** trong Game Kit chỉ xoá đá và nước, giữ các vật thể. Trong World, thao tác này xoá toàn bộ ô vẽ và giữ các lớp nền. Có thể hoàn tác cả hai thao tác. Chọn **2D · Tạo bản đồ** trong World để lưu thành asset mới. Mở asset đó rồi chọn **World** để sửa tiếp.
+
 ## Chơi thử một màn trong Game Kit
 
 1. Mở thư mục dự án trong Amee. Trong **Studio**, chọn game ở danh sách dự án rồi bấm **Game Kit**. Nếu một kho mã có nhiều game, kiểm tra tên engine và đường dẫn ở đầu hộp thoại.
@@ -87,7 +162,9 @@ Chọn **Bàn vẽ → Tệp và ghi chú**, viết ghi chú rồi bấm **Lưu 
 | Giao diện | Thanh trạng thái chia đoạn hoặc nút có bốn trạng thái |
 | Âm thanh | Chuông, nhặt đồ, dịch chuyển, cao độ, âm lượng và thời lượng, xuất WAV đơn kênh 22.05 kHz |
 
-**Sửa map.** Chọn cọ và kéo trên lưới. Chọn **Lối đi** để xóa vật cản. **Lùi nét** trở về trước lần vẽ hoặc lần đổi địa hình. Đường chấm đánh dấu lối ngắn nhất tới cổng, chưa tính các điểm phải ghé để hoàn thành nhiệm vụ. Studio kiểm tra số điểm đầu và cuối, đường đi, mục tiêu tiếp cận được, năng lượng và loại phép cần cho nhiệm vụ. Hãy chơi thử để cân bằng độ khó.
+Chọn **Xuất phát** hoặc **Đích** rồi nhấp vào vị trí mới để di chuyển điểm đó. Hai điểm này được giữ nguyên khi vẽ hoặc xoá địa hình. Chọn **Lối đi** để dọn vật cản theo ý muốn.
+
+Bật **Đường đi** để xem lối ngắn nhất tới cổng. Viền đỏ đánh dấu đích và vật thể không thể tiếp cận. Nếu đường tới cổng bị chặn, viền vàng đánh dấu các ô đá hoặc nước mà **Mở đường** sẽ dọn. Công cụ ưu tiên dọn ít ô nhất. Nhấn **Ctrl+Z** để khôi phục chúng. Đường gợi ý chưa tính các điểm phải ghé để hoàn thành nhiệm vụ. Hãy kiểm tra mục tiêu, năng lượng và loại phép rồi chơi thử để cân bằng độ khó.
 
 **Sửa hình.** Game Kit xem trước hình sinh từ mẫu. Dùng **Mở trình sửa** để chỉnh lớp, khung và điểm ảnh. Gói xuất và bản HTML dùng hình đã lưu của các asset liên kết. Khi lớp gốc đã được vẽ tay, tạo bản sao nếu muốn đổi mẫu mà vẫn giữ bản vẽ. Độ hiếm và giới hạn xếp chồng là dữ liệu cho engine. Bản chơi thử dùng vật phẩm ngay khi nhặt và có giao diện trạng thái riêng.
 

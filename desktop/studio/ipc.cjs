@@ -126,6 +126,26 @@ function createStudio(deps, shared, root) {
   on('catalog', () => { getExe(); return svc.catalog(); });
   on('list', () => svc.list());
   on('game-scan', (id,dir) => svc.games.inspect(id,dir));
+  const maps = require('./map-studio.cjs');
+  on('map-image', (ticket,source) => maps.image(svc.games,ticket,source));
+  on('map-open', (ticket,id) => maps.open(svc.games,ticket,id));
+  on('map-save', (ticket,options) => maps.save(svc.games,ticket,options));
+  const plans = new Map();
+  on('map-plan', async (ticket,request) => {
+    const brain = cliSpec(request?.brain);
+    if (!agent || !brain) throw new Error('Chưa chọn AI.');
+    control.assertAvailable(brain);
+    svc.games.current(ticket);
+    plans.get(ticket)?.abort();
+    const controller = new AbortController();
+    plans.set(ticket,controller);
+    try {
+      return await maps.plan(svc.games,ticket,agent,brain,request,controller.signal);
+    } finally {
+      if (plans.get(ticket)===controller) plans.delete(ticket);
+    }
+  });
+  on('map-stop',ticket => plans.get(ticket)?.abort());
   on('game-save', (ticket,settings,id,link) => svc.games.save(ticket,settings,id,link));
   on('game-create', (ticket,options) => svc.games.create(ticket,options));
   on('game-kit', (ticket,options) => require('./game-kit.cjs').saveKit(svc.games,ticket,options));
@@ -142,7 +162,7 @@ function createStudio(deps, shared, root) {
   on('game-test', (ticket,id,rig) => svc.games.test(ticket,id,rig===true));
   on('game-audit', ticket => svc.games.audit(ticket));
   on('game-godot', (ticket,id,receipt) => svc.games.godot(ticket,id,receipt,getGodot()));
-  on('game-close', ticket => {if(ticket===svc.games.ticket)svc.games.reset();});
+  on('game-close', ticket => {plans.get(ticket)?.abort();if(ticket===svc.games.ticket)svc.games.reset();});
   on('game-optimize', (ticket,id,receipt) => svc.games.optimize(ticket,id,receipt));
   on('game-export', (ticket,id,receipt,replace) => svc.games.export(ticket,id,receipt,replace===true));
   on('create', opts => svc.create(opts && typeof opts === 'object' ? opts : {}));

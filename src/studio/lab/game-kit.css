@@ -88,6 +88,13 @@ dialog.lab:has(.gk) {
 .gk-row b {
   margin-right: auto;
 }
+.gk-row .gk-route {
+  margin-left: auto;
+}
+.gk .gk-terrain button {
+  flex: 1;
+  padding: 3px 5px;
+}
 .gk-row select {
   max-width: 68%;
   flex: 1;

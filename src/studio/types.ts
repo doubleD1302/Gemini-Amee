@@ -26,6 +26,7 @@ export interface WorldMap {cells:number[];seed:number;hour:number;biome:number}
 export interface PoseValue { layer:string; angle:number; dx:number; dy:number }
 export interface SavedPose { name:string; joints:PoseValue[] }
 export interface ImageDoc {
+  mapStudio?: import('./lab/mapLayout').StoredMap;
   design?: {blob:string; traits:string; palette:string[]};
   kit?:Kit;
   poses?:SavedPose[];
@@ -48,7 +49,7 @@ export interface Snapshot { blenderOpen?: boolean;
   id: string; doc: Doc; undo: number; redo: number; undoLabel: string; redoLabel: string; chat: ChatMsg[];
   history: { label: string; by: 'user' | 'agent'; at: number; n: number }[]; draft: Draft | null; created?: string[]; conflicts?: string[];
 }
-export interface AssetRow { id: string; name: string; kind: 'model' | 'image'; type: string; style: string; updated: number; parts: number; thumb: number; set: string; draft: '' | 'running' | 'ready' }
+export interface AssetRow { id: string; name: string; kind: 'model' | 'image'; type: string; style: string; updated: number; parts: number; thumb: number; set: string; draft: '' | 'running' | 'ready'; mapStudio?:boolean }
 export type FieldType = 'num' | 'int' | 'bool' | 'enum' | 'text' | 'color' | 'vec2' | 'vec3' | 'points2' | 'points3' | 'nums' | 'cells' | 'blob' | 'part' | 'src' | 'ids' | 'edges' | 'edge' | 'expect';
 export interface FieldDef { t: FieldType; def?: unknown; min?: number; max?: number; of?: string[]; label?: string; optional?: boolean }
 export interface ShapeDef { label: string; help: string; edit?: boolean; fields: Record<string, FieldDef> }
@@ -110,6 +111,11 @@ export type ConceptRequest =
   | { target: 'restyle'; options: { ids: string[]; style: string; brain: unknown } };
 export type TabletInput = {target:number}&({kind:'undo'|'redo'}|{kind:'stroke';size:number;color:string;erase:boolean;points:[number,number,number][]});
 export interface StudioApi {
+  mapImage(ticket:string,source:{id:string}|{file:string}):Promise<Uint8Array>;
+  mapOpen(ticket:string,id:string):Promise<{name:string; map:import('./lab/mapLayout').StoredMap; revision:string; linked:boolean; atlas:Uint8Array}>;
+  mapSave(ticket:string,options:{name:string; map:import('./lab/mapLayout').Layout; skins:Record<string,string>; atlas:Uint8Array; id?:string; revision?:string}): Promise<{id:string;revision:string}>;
+  mapPlan(ticket:string,request:{text:string; mode:'new'|'edit'; map:import('./lab/mapLayout').Layout; brain:import('./Brain').BrainChoice; english:boolean; preview:Uint8Array; samples:string[]; sheet?:Uint8Array}):Promise<string>;
+  mapStop(ticket:string):Promise<void>;
   tabletList():Promise<TabletDevice[]>;
   tabletConnect(id:string,serial:string,english:boolean):Promise<TabletStatus>;
   tabletStatus():Promise<TabletStatus|null>;

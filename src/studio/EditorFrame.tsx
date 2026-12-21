@@ -27,7 +27,7 @@ export function Menu({ button, title, children, align = 'left', className = '', 
     if (!open) return;
     const anchor = ref.current!;
     const menu = anchor.querySelector<HTMLElement>('.st-pop')!;
-    const dock = anchor.closest('.draft-inspector');
+    const dock = anchor.closest('.draft-inspector, .ms-options');
     function place() {
       const box = anchor.getBoundingClientRect();
       const above = box.top - 55, below = window.innerHeight - box.bottom - 12;

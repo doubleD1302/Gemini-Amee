@@ -247,6 +247,9 @@ export const en: Record<string, string> = {
 
 /** Thông báo từ tiến trình chính và Blender. Chỉ thay ngôn ngữ khi hiển thị. */
 export const diagnostics: Record<string, string> = {
+  'Map Studio · Asset đã thay đổi hoặc có bản nháp. Hãy mở lại bản đồ.': 'Map Studio · Asset changed or has a draft. Reopen the map.',
+  'Map Studio · Kích thước lưới hoặc số khung không hợp lệ.': 'Map Studio · Invalid grid size or frame count.',
+  'Map Studio · Kiểm tra điểm đầu, đích và các ô chặn đường.': 'Map Studio · Check start, exit and blocked cells.',
   'Hãy chọn và chốt một mẫu trước khi tạo asset.': 'Select and approve a design before building an asset.',
   'AI chưa vẽ được đủ mẫu khác nhau. Hãy thử lại.': 'The AI did not return enough distinct designs. Please try again.',
   'Asset đã thay đổi. Hãy tạo lại mẫu.': 'The asset changed. Please generate new designs.',

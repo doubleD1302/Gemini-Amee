@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Play, RotateCcw, Undo2, Redo2, Pause, Volume2, Plus, Square } from 'lucide-react';
+import { ArrowLeft, Play, RotateCcw, Eraser, Pause, Route, Volume2, Plus, Square } from 'lucide-react';
 import { api, type GameScan } from '../types';
 import { make, ctx2 } from '../canvas';
 import { tr } from './UI';
+import { drawGrid, MapSeed, MapToolbar, TilePalette, useMapTools } from './MapTools';
+import { levelGuide } from './levelGuide';
 import {
   kinds,
   recipes,
   cols,
-  rows,
   tiles,
   preset,
   level,
-  route,
   checkLevel,
   startLevel,
   play,
@@ -40,6 +40,16 @@ export function preview(kind: Kind) {
   return thumbnails.get(kind)!;
 }
 const icons: Partial<Record<number, Kind>> = { 3: 'hero', 5: 'item', 6: 'enemy', 7: 'npc', 8: 'shop', 9: 'relic' };
+function tileImages(team: Team, variant: number, color: string) {
+  const atlas = picture({ ...preset('map'), variant, color, cells: tiles.map((_, i) => i) });
+  return tiles.map((_, i) => {
+    const kind = icons[i];
+    if (kind) return picture(team[kind] || preset(kind)).toDataURL();
+    const c = make(16, 16);
+    ctx2(c).drawImage(atlas, -16 * i, 0);
+    return c.toDataURL();
+  });
+}
 const controls: Record<string, number | 'wait' | 'cast'> = {
   ArrowLeft: -1,
   ArrowRight: 1,
@@ -87,9 +97,8 @@ function Stage({
   kit,
   team,
   run,
-  paint,
+  editor,
   guide,
-  brush,
   playing,
   index,
   scrub,
@@ -98,28 +107,26 @@ function Stage({
   kit: Kit;
   team: Team;
   run: Run | null;
-  paint: (i: number, start: boolean) => void;
-  guide: boolean;
-  brush: number;
+  editor: ReturnType<typeof useMapTools>;
+  guide: ReturnType<typeof levelGuide> | null;
   playing: boolean;
   index: number;
   scrub: React.RefObject<HTMLInputElement | null>;
   onMove: (action: number | 'cast' | 'wait') => void;
 }) {
-  const ref = useRef<HTMLCanvasElement>(null),
-    map = kit.kind === 'map';
+  const map = kit.kind === 'map';
   const graphics = useMemo(() => frames(kit), [kit]);
   const sprites = useMemo(
     () =>
       map ? Object.fromEntries(kinds.filter((k) => k !== 'map').map((k) => [k, frames(team[k] || preset(k))])) : {},
     [map, team],
   );
-  const path = useMemo(() => (map && guide ? route(kit.cells!).path : []), [kit, guide, map]);
+  const { overlay, canvasRef } = editor;
   useEffect(() => {
-    if (run) ref.current?.focus({ preventScroll: true });
-  }, [!!run]);
+    if (map) canvasRef.current?.focus({ preventScroll: true });
+  }, [!!run, map, canvasRef]);
   useEffect(() => {
-    const c = ref.current!,
+    const c = canvasRef.current!,
       ctx = ctx2(c);
     ctx.imageSmoothingEnabled = false;
     const ms = map ? 85 : recipes[kit.kind].ms;
@@ -137,12 +144,9 @@ function Stage({
             frame = list[step % list.length];
           ctx.drawImage(frame, (i % cols) * 16 + 8 - size / 2, Math.floor(i / cols) * 16 + 8 - size / 2, size, size);
         };
-        if (!run) {
-          ctx.fillStyle = '#11162728';
-          for (let i = 0; i < cols; i++) ctx.fillRect(16 * i, 0, 1, c.height);
-          for (let i = 0; i < rows; i++) ctx.fillRect(0, 16 * i, c.width, 1);
+        if (!run && guide) {
           ctx.fillStyle = '#fff9bd';
-          for (const p of path) ctx.fillRect((p % cols) * 16 + 7, Math.floor(p / cols) * 16 + 7, 3, 3);
+          for (const p of guide.path) ctx.fillRect((p % cols) * 16 + 7, Math.floor(p / cols) * 16 + 7, 3, 3);
         }
         (run?.cells || kit.cells!).forEach((tile, i) => {
           const kind = icons[tile];
@@ -159,7 +163,18 @@ function Stage({
             );
           }
         });
-        if (run) {
+        if (!run) {
+          if (guide) {
+            const mark = (i: number) => ctx.strokeRect((i % cols) * 16 + 1, Math.floor(i / cols) * 16 + 1, 14, 14);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ff617b';
+            guide.inaccessible.forEach(mark);
+            ctx.strokeStyle = '#ffd35c';
+            guide.clear.forEach(mark);
+            ctx.lineWidth = 1;
+          }
+          drawGrid(ctx, overlay, '#11162728');
+        } else {
           const radius = (team.skill || preset('skill')).stats.radius;
           ctx.strokeStyle = '#d4ffdf88';
           ctx.beginPath();
@@ -185,43 +200,17 @@ function Stage({
     draw();
     if (animate) timer = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(timer);
-  }, [map, graphics, sprites, path, kit, run, playing, index, scrub]);
-  const lastCell = useRef(-1);
-  function point(e: React.PointerEvent<HTMLCanvasElement>, start: boolean) {
-    if (!map || run) return;
-    const b = e.currentTarget.getBoundingClientRect(),
-      x = Math.floor(((e.clientX - b.left) * cols) / b.width),
-      y = Math.floor(((e.clientY - b.top) * rows) / b.height);
-    if (x < 0 || x >= cols || y < 0 || y >= rows) {
-      lastCell.current = -1;
-      return;
-    }
-    const from = lastCell.current;
-    lastCell.current = y * cols + x;
-    if (start || from < 0 || brush === 3 || brush === 4) return paint(lastCell.current, start);
-    const x0 = from % cols,
-      y0 = Math.floor(from / cols);
-    const steps = Math.max(Math.abs(x - x0), Math.abs(y - y0));
-    for (let n = 1; n <= steps; n++) {
-      paint(Math.round(y0 + ((y - y0) * n) / steps) * cols + Math.round(x0 + ((x - x0) * n) / steps), false);
-    }
-  }
+  }, [canvasRef, map, graphics, sprites, guide, overlay, kit, run, playing, index, scrub]);
   return (
     <canvas
       className={map ? 'gk-map' : 'gk-icon'}
-      ref={ref}
+      ref={canvasRef}
       tabIndex={0}
       aria-label={map ? tr('Sân chơi', 'Playfield') : title(kit.kind)}
       width={graphics[0].width}
       height={graphics[0].height}
-      style={{ cursor: map && !run ? (brush === 0 ? 'cell' : 'crosshair') : 'default' }}
-      onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        point(e, true);
-      }}
-      onPointerMove={(e) => {
-        if (e.buttons && e.currentTarget.hasPointerCapture(e.pointerId)) point(e, false);
-      }}
+      style={{ cursor: map && !run ? 'crosshair' : 'default' }}
+      {...(map && !run && editor.canvas)}
       onKeyDown={(e) => {
         if (run && Object.hasOwn(controls, e.key)) {
           e.preventDefault();
@@ -243,19 +232,12 @@ export function GameKit({ scan, current, back, go, work }: Props) {
   const first = scan.kits.find((a) => a.id === current);
   const [edit, setEdit] = useState(first),
     [kit, set] = useState<Kit>(() => first?.kit || preset('map'));
-  const [name, rename] = useState(first?.name || recipes.map.name),
-    [brush, select] = useState(1);
+  const [name, rename] = useState(first?.name || recipes.map.name);
   const [run, simulate] = useState<Run | null>(null),
     [guide, trace] = useState(true),
     [playing, toggle] = useState(() => !reducedMotion()),
     [index, jump] = useState(0);
-  const [history, remember] = useState<Kit[]>([]);
-  const [future, redo] = useState<Kit[]>([]);
   const scrub = useRef<HTMLInputElement>(null);
-  const checkpoint = () => {
-    redo([]);
-    remember((prev) => [...prev.slice(-39), kit]);
-  };
   const [linking, showLinks] = useState(false);
   const audio = useRef<AudioContext | null>(null);
   useEffect(
@@ -267,17 +249,40 @@ export function GameKit({ scan, current, back, go, work }: Props) {
   const map = kit.kind === 'map',
     r = recipes[kit.kind];
   const team = useMemo(() => teamOf(kit, scan.kits), [kit.links, scan.kits]);
-  const problems = map ? checkLevel(kit, team) : [];
-  if (kit.links && Object.keys(kit.links).some((k) => !team[k as Kind])) problems.push('link');
-  const path = map ? route(kit.cells!) : null;
+  const editor = useMapTools({
+    cells: kit.cells || [],
+    seed: kit.stats.seed,
+    cols,
+    tileCount: tiles.length,
+    markers: [3, 4],
+    apply: ({ cells, seed }) => set({ ...kit, cells, stats: { ...kit.stats, seed } }),
+  });
+  const generate = (seed: number) => editor.commit(level(seed), seed);
+  const display = useMemo(() => (editor.draft ? { ...kit, cells: editor.draft } : kit), [kit, editor.draft]);
+  const images = useMemo(
+    () => (map ? tileImages(team, kit.variant, kit.color) : []),
+    [team, map, kit.variant, kit.color],
+  );
+  const problems = useMemo(() => {
+    const issues = map ? checkLevel(kit, team) : [];
+    if (kit.links && Object.keys(kit.links).some((k) => !team[k as Kind])) issues.push('link');
+    return issues;
+  }, [kit, team, map]);
+  const path = useMemo(() => (map ? levelGuide(display.cells!) : null), [map, display.cells]);
+  const clearPath = () => {
+    if (!path?.clear.length) return;
+    const cells = kit.cells!.slice();
+    for (const i of path.clear) cells[i] = 0;
+    editor.commit(cells);
+    editor.canvasRef.current?.focus({ preventScroll: true });
+  };
   const load = (kind: Kind, asset?: KitAsset) => {
     const next = asset?.kit || preset(kind);
     setEdit(asset);
     set(next);
     rename(asset?.name || recipes[kind].name);
     simulate(null);
-    remember([]);
-    redo([]);
+    editor.reset();
     jump(0);
     toggle(!reducedMotion());
     showLinks(false);
@@ -299,28 +304,11 @@ export function GameKit({ scan, current, back, go, work }: Props) {
   }
   const move = (action: number | 'cast' | 'wait') => {
     if (!run) return;
-    document.querySelector<HTMLCanvasElement>('.gk-map')?.focus({ preventScroll: true });
+    editor.canvasRef.current?.focus({ preventScroll: true });
     const next = play(run, team, action);
     if (team.sound && next.turns !== run.turns && ['item', 'cast', 'bought', 'relic'].includes(next.message))
       sound(team.sound);
     simulate(next);
-  };
-  const paint = (i: number, start: boolean) => {
-    if (start) checkpoint();
-    set((prev) => {
-      if (prev.cells![i] === brush) return prev;
-      const cells = prev.cells!.map((t) => ((brush === 3 || brush === 4) && t === brush ? 0 : t));
-      cells[i] = brush;
-      return { ...prev, cells };
-    });
-  };
-  const travel = (forward: boolean) => {
-    const stack = forward ? future : history;
-    const target = stack.at(-1);
-    if (!target) return;
-    patch({ cells: target.cells, stats: target.stats });
-    (forward ? redo : remember)(stack.slice(0, -1));
-    (forward ? remember : redo)((prev) => [...prev, kit]);
   };
   const save = (update = false, starter = false) =>
     void work(async () => {
@@ -341,24 +329,22 @@ export function GameKit({ scan, current, back, go, work }: Props) {
     );
   const fresh = map && !edit && !Object.keys(kit.links || {}).length;
   return (
-    <div
-      className="gk"
-      onKeyDown={(e) => {
-        if (!map || run || !(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).matches('input,textarea,select'))
-          return;
-        const key = e.key.toLowerCase();
-        if (key !== 'z' && key !== 'y') return;
-        e.preventDefault();
-        travel(key === 'y' || e.shiftKey);
-      }}
-    >
+    <div className="gk" onKeyDown={map && !run ? editor.keyDown : undefined}>
       <nav>
         <button className="st-tool" onClick={back}>
           <ArrowLeft size={14} />
           {tr('Dự án game', 'Game project')}
         </button>
         {kinds.map((k) => (
-          <button key={k} className="gk-kind" aria-pressed={kit.kind === k} disabled={!!run} onClick={() => load(k)}>
+          <button
+            key={k}
+            className="gk-kind"
+            aria-pressed={kit.kind === k}
+            disabled={!!run}
+            onClick={() => {
+              if (k !== 'map' || !map) load(k);
+            }}
+          >
             <img alt="" src={preview(k)} />
             {title(k)}
           </button>
@@ -386,14 +372,14 @@ export function GameKit({ scan, current, back, go, work }: Props) {
             </select>
           )}
         </div>
+        {map && !run && <MapToolbar editor={editor} />}
         <div className="gk-stage">
           <Stage
-            kit={kit}
+            kit={display}
             team={team}
             run={run}
-            brush={brush}
-            paint={paint}
-            guide={guide}
+            editor={editor}
+            guide={guide ? path : null}
             playing={playing}
             index={index}
             scrub={scrub}
@@ -455,45 +441,7 @@ export function GameKit({ scan, current, back, go, work }: Props) {
                 </small>
               </div>
             ) : (
-              <>
-                <div className="gk-row">
-                  {tiles.map((t, i) => (
-                    <button className="st-btn" key={i} aria-pressed={brush === i} onClick={() => select(i)}>
-                      {tr(...t)}
-                    </button>
-                  ))}
-                </div>
-                <div className="gk-row">
-                  <button className="st-btn" disabled={!history.length} title="Ctrl+Z" onClick={() => travel(false)}>
-                    <Undo2 size={13} />
-                    {tr('Lùi nét', 'Undo stroke')}
-                  </button>
-                  <button
-                    className="st-btn"
-                    title="Ctrl+Y"
-                    disabled={!future.length}
-                    aria-label={tr('Làm lại nét', 'Redo stroke')}
-                    onClick={() => travel(true)}
-                  >
-                    <Redo2 size={14} />
-                  </button>
-                  <button
-                    className="st-btn"
-                    onClick={() => {
-                      const seed = (kit.stats.seed % 999) + 1;
-                      checkpoint();
-                      patch({ cells: level(seed), stats: { seed } });
-                    }}
-                  >
-                    <RotateCcw size={13} />
-                    {tr('Đổi địa hình', 'New terrain')}
-                  </button>
-                  <label>
-                    <input type="checkbox" checked={guide} onChange={(e) => trace(e.target.checked)} />
-                    {tr('Đường đi', 'Route')} · {Math.max(0, path!.path.length - 1)} {tr('bước', 'steps')}
-                  </label>
-                </div>
-              </>
+              <TilePalette editor={editor} labels={tiles.map((t) => tr(...t))} images={images} />
             )}
             <div className="gk-row">
               <button
@@ -509,12 +457,45 @@ export function GameKit({ scan, current, back, go, work }: Props) {
                   {tr('Chơi lại', 'Restart')}
                 </button>
               )}
+              {problems.includes('blocked') && (
+                <>
+                  <p role="alert">{message('blocked', team)}</p>
+                  <button
+                    className="st-btn"
+                    onClick={clearPath}
+                    disabled={!!editor.draft}
+                    aria-label={tr('Mở đường', 'Open route')}
+                    title={tr(
+                      'Dọn ít ô đá hoặc nước nhất để đến đích.',
+                      'Clear the fewest rocks or water tiles needed to reach the exit.',
+                    )}
+                  >
+                    <Route size={14} />
+                    {tr('Mở đường', 'Open route')} · {path!.clear.length}{' '}
+                    {tr('ô', path!.clear.length === 1 ? 'tile' : 'tiles')}
+                  </button>
+                </>
+              )}
+              {!run && (
+                <label className="gk-route">
+                  <input type="checkbox" checked={guide} onChange={(e) => trace(e.target.checked)} />
+                  {tr('Đường đi', 'Route')}
+                  {!!path!.path.length && (
+                    <>
+                      {' '}
+                      · {path!.path.length - 1} {tr('bước', 'steps')}
+                    </>
+                  )}
+                </label>
+              )}
             </div>
-            {problems.map((code) => (
-              <p role="alert" key={code}>
-                {message(code, team)}
-              </p>
-            ))}
+            {problems
+              .filter((code) => code !== 'blocked')
+              .map((code) => (
+                <p role="alert" key={code}>
+                  {message(code, team)}
+                </p>
+              ))}
           </>
         ) : (
           <>
@@ -594,26 +575,26 @@ export function GameKit({ scan, current, back, go, work }: Props) {
             {tr('Màu chính', 'Main color')}
             <input type="color" value={kit.color} onChange={(e) => patch({ color: e.target.value })} />
           </label>
-          {r.fields.map(([key, min, max, , vi, en]) => (
-            <label key={key}>
-              {tr(vi, en)}
-              <input
-                type="number"
-                min={min}
-                max={max}
-                value={Number.isNaN(kit.stats[key]) ? '' : kit.stats[key]}
-                onChange={(e) => {
-                  const value = e.target.valueAsNumber;
-                  if (value > max || value < 0 || (Number.isFinite(value) && !Number.isInteger(value))) return;
-                  const stats = { ...kit.stats, [key]: value };
-                  if (key === 'seed' && value >= min && value <= max) {
-                    checkpoint();
-                    patch({ stats, cells: level(value) });
-                  } else patch({ stats });
-                }}
-              />
-            </label>
-          ))}
+          {r.fields.map(([key, min, max, , vi, en]) =>
+            key === 'seed' ? (
+              <MapSeed key={key} seed={kit.stats.seed} generate={generate} />
+            ) : (
+              <label key={key}>
+                {tr(vi, en)}
+                <input
+                  type="number"
+                  min={min}
+                  max={max}
+                  value={Number.isNaN(kit.stats[key]) ? '' : kit.stats[key]}
+                  onChange={(e) => {
+                    const value = e.target.valueAsNumber;
+                    if (value > max || value < 0 || (Number.isFinite(value) && !Number.isInteger(value))) return;
+                    patch({ stats: { ...kit.stats, [key]: value } });
+                  }}
+                />
+              </label>
+            ),
+          )}
           {r.line && (
             <textarea
               aria-label={tr('Lời thoại', 'Dialogue')}
@@ -625,6 +606,21 @@ export function GameKit({ scan, current, back, go, work }: Props) {
           )}
           {map && (
             <>
+              <div className="gk-row gk-terrain">
+                <button className="st-btn" onClick={() => generate((kit.stats.seed % 999) + 1)}>
+                  <RotateCcw size={13} />
+                  {tr('Đổi địa hình', 'New terrain')}
+                </button>
+                <button
+                  className="st-btn"
+                  disabled={!kit.cells!.some((v) => v === 1 || v === 2)}
+                  title={tr('Xoá đá và nước, giữ lại các vật thể.', 'Clear rocks and water, keep all objects.')}
+                  onClick={() => editor.commit(kit.cells!.map((v) => (v === 1 || v === 2 ? 0 : v)))}
+                >
+                  <Eraser size={13} />
+                  {tr('Xoá địa hình', 'Clear terrain')}
+                </button>
+              </div>
               <button className="st-btn" aria-expanded={linking} onClick={() => showLinks(!linking)}>
                 {tr('Liên kết map', 'Level links')} · {Object.keys(kit.links || {}).length} {linking ? '−' : '+'}
               </button>
@@ -656,6 +652,21 @@ export function GameKit({ scan, current, back, go, work }: Props) {
                     </select>
                   </label>
                 ))}
+              {!linking && !run && (
+                <p>
+                  {guide && !!path!.inaccessible.length
+                    ? tr(
+                        'Viền đỏ chỉ nơi không thể tới. Viền vàng gợi ý ô cần dọn để mở đường đến đích.',
+                        'Red marks unreachable tiles. Gold marks obstacles to clear for a route to the exit.',
+                      )
+                    : editor.single
+                      ? tr('Nhấp vào ô mới để di chuyển điểm đã chọn.', 'Click a new tile to move the selected marker.')
+                      : tr(
+                          'Alt + nhấp để lấy mẫu · Chuột phải để xoá · Esc để huỷ nét đang vẽ.',
+                          'Alt + click to sample · Right-click to erase · Esc to cancel a stroke.',
+                        )}
+                </p>
+              )}
             </>
           )}
         </fieldset>

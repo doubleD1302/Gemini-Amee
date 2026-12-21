@@ -1,0 +1,134 @@
+.studio .map-tools,
+.studio .map-tiles {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 12px;
+}
+.studio .map-tools {
+  flex-wrap: wrap;
+}
+.studio .map-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.studio :is(.map-tools, .map-tiles) button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px;
+  gap: 5px;
+  min-width: 0;
+  height: 30px;
+  color: var(--text-muted);
+  background: var(--bg-elev-2);
+  border-radius: 7px;
+}
+.studio :is(.map-tools, .map-tiles) button:hover:not(:disabled) {
+  background: var(--bg-elev-3);
+  color: var(--text-main);
+}
+.studio :is(.map-tools, .map-tiles) button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--st-tone);
+  box-shadow: inset 0 0 0 1px var(--st-line);
+}
+.studio .map-tools select {
+  height: 30px;
+  width: 68px;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.map-tools output {
+  flex: 1;
+  color: var(--text-muted);
+  font: 11px ui-monospace, monospace;
+  text-align: center;
+  white-space: pre;
+}
+.studio .map-tiles button {
+  justify-content: flex-start;
+  color: var(--text-main);
+  padding: 0 9px;
+  height: 35px;
+  gap: 8px;
+}
+.map-tiles img {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+.map-tiles kbd {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.world-editor .map-seed {
+  display: grid;
+  grid-template-columns: 1fr 90px;
+  align-items: center;
+}
+.world-editor .lab-stage {
+  min-height: 0;
+  border: 1px solid var(--border-medium);
+  border-radius: 12px;
+  padding: 8px;
+}
+.world-editor .lab-stage canvas {
+  max-height: none;
+}
+.world-editor .lab-stack {
+  background: var(--bg-app);
+}
+.world-editor .lab-side > button {
+  flex: none;
+}
+.world-editor .lab-side textarea {
+  min-height: 70px;
+}
+@container (max-width: 705px) {
+  .studio .map-tools button {
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .map-tiles button kbd {
+    display: none;
+  }
+  .studio .map-tiles button {
+    height: 32px;
+    padding: 0 5px;
+    gap: 5px;
+    justify-content: center;
+  }
+}
+@container (max-width: 645px) {
+  .map-tools button span {
+    display: none;
+  }
+}
+@container (max-width: 520px) {
+  .studio .map-tiles button {
+    padding: 0 3px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .map-tiles img {
+    width: 18px;
+    height: 18px;
+  }
+}
+@container (max-width: 445px) {
+  .map-tools output,
+  .map-tiles button span {
+    display: none;
+  }
+  .studio .map-tools button {
+    flex: 1;
+    padding: 0 4px;
+  }
+}
