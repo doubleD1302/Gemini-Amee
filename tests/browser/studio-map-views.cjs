@@ -52,7 +52,17 @@ test('Map Studio · new genres, 45 sprites, isometric editing, 3D cameras and sa
   await page.getByRole('button', { name: 'Map Studio', exact: true }).click();
   const grid = field('Bản đồ nhiều lớp');
   await expect(grid).toBeVisible();
-  await expect(dialog.locator('.ms-genres button')).toHaveCount(25);
+  await expect(dialog.locator('.ms-genres button')).toHaveCount(26);
+  await field('Đổi thể loại').selectOption('valley');
+  await expect(button('Thung lũng tu tiên')).toHaveAttribute('aria-pressed', 'true');
+  await expect(field('Thể loại nháp')).toHaveValue('valley');
+  await expect(button('Đẳng cự')).toHaveAttribute('aria-pressed', 'true');
+  await capture('valley');
+  await button('Từ trên').click();
+  await capture('valley-top');
+  await button('Lùi nét').click();
+  await button('Lùi nét').click();
+  await expect(field('Đổi thể loại')).toHaveValue('adventure');
   const styles = new Set();
   for (const name of ['Tranh vẽ', 'Đa giác', 'Bản khắc', 'Điện tử', 'Pixel']) {
     await button(name).click();
@@ -187,7 +197,8 @@ test('Map Studio · new genres, 45 sprites, isometric editing, 3D cameras and sa
   const base = path.join(root, 'assets', 'amee', 'clover-farm');
   const tmj = JSON.parse(fs.readFileSync(base + '.iso.tmj'));
   expect(tmj.orientation).toBe('isometric');
-  expect(tmj.layers[1].data[185]).toBe(139);
+  expect(tmj.layers.find((l) => l.name === 'objects').data[185]).toBe(139);
+  expect(tmj.layers.find((l) => l.name === 'landscape').image).toBe('clover-farm.iso.landscape.png');
   const picture = I.decodePng(fs.readFileSync(base + '.iso.png'));
   expect(picture.w).toBe(bounds.width);
   const drawing = await grid.evaluate((c) => c.toDataURL().split(',')[1]);

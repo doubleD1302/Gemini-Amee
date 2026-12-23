@@ -31,8 +31,17 @@ const {
   walkIso,
   horizon,
   lighting,
+  spriteSize,
   lightPixels,
 } = require('./mapProjection.cjs');
+const { paintedFloor, paintedProps, hasScenery } = require('./mapPainting.cjs');
+let kit;
+function artwork(m) {
+  if (!hasScenery(m)) return;
+  const read = (file) =>
+    I.decodePng(require('node:fs').readFileSync(path.join(__dirname, '../../public/map-art', file + '.png')));
+  return (kit ??= { earth: read('earth'), garden: read('garden'), village: read('village'), items: read('items') });
+}
 const useHorizon = (m) => m.version === 2 && m.projection === 'side' && !m.skins.ground;
 
 async function image(games, ticket, source) {
@@ -72,15 +81,30 @@ function layers(map, atlas) {
   const tiles = new Map();
   const field = lighting(map, map.skins);
   function render(layer) {
+    const props = layer === 'objects' && paintedProps(map, map.skins, atlas.data, false, artwork(map));
+    if (props) {
+      lightPixels(props.data, field);
+      return props;
+    }
     const sky = layer === 'terrain' && useHorizon(map);
     const img = sky ? horizon(map) : I.create(w, h);
     for (let i = 0; i < map.terrain.length; i++) {
       const id = tileIndex(map, i, layer);
       if (id < 0 || (sky && map.terrain[i] === 0)) continue;
-      if (!tiles.has(id))
-        tiles.set(id, I.crop(atlas, (id % atlasCols) * unit, Math.floor(id / atlasCols) * unit, unit, unit));
-      I.blit(img, tiles.get(id), (i % map.cols) * unit, Math.floor(i / map.cols) * unit);
+      const size = layer === 'objects' ? spriteSize(map, map.skins, id) : unit;
+      if (!tiles.has(id)) {
+        const tile = I.crop(atlas, (id % atlasCols) * unit, Math.floor(id / atlasCols) * unit, unit, unit);
+        tiles.set(id, size === unit ? tile : I.resize(tile, size, size));
+      }
+      I.blit(
+        img,
+        tiles.get(id),
+        (i % map.cols) * unit + Math.round((unit - size) / 2),
+        Math.floor(i / map.cols) * unit + unit - size,
+      );
     }
+    const surface = layer === 'terrain' && paintedFloor(map, map.skins, atlas.data, false, artwork(map));
+    if (surface) I.blit(img, surface, 0, 0);
     lightPixels(img.data, field);
     return img;
   }
@@ -158,16 +182,22 @@ function save(games, ticket, request) {
 
 async function plan(games, ticket, agent, brain, request, signal) {
   const { game } = games.current(ticket);
+  if (
+    brain?.kind !== 'cli' ||
+    /(?:^|[/:])(?:ollama|lmstudio|localhost|127\.0\.0\.1|local|llama\.cpp)(?:$|[/:])/i.test(brain.model || '')
+  )
+    throw Error('Map Studio · Hãy chọn CLI agent dùng mô hình trực tuyến.');
   const m = checkMap({ ...request.map, version: 2, atlas: '0'.repeat(64), skins: {} });
-  const { text, samples, mode, locks = [] } = request;
+  const { text, samples, mode, locks = [], targetGenre } = request;
   if (
     !['new', 'edit', 'restyle'].includes(mode) ||
+    (targetGenre !== undefined && (mode !== 'new' || !genres.includes(targetGenre))) ||
     !Array.isArray(locks) ||
     locks.length > lockKeys.length ||
     locks.some((k) => !lockKeys.includes(k)) ||
     typeof text !== 'string' ||
     !text.trim() ||
-    text.length > 2000 ||
+    text.length > 2400 ||
     !Array.isArray(samples) ||
     samples.length > 8 ||
     samples.some((x) => typeof x !== 'string')
@@ -188,6 +218,8 @@ async function plan(games, ticket, agent, brain, request, signal) {
     density: m.density,
   };
   context.locked = Object.fromEntries(locks.map((key) => [key, context[key]]));
+  if (targetGenre) context.locked.genre = targetGenre;
+  if (m.design && mode !== 'new') context.design = m.design;
   if (mode === 'edit') {
     const cell = (i) => [i % m.cols, Math.floor(i / m.cols)];
     context.start = cell(m.objects.indexOf(4));
@@ -220,12 +252,19 @@ async function plan(games, ticket, agent, brain, request, signal) {
       '.',
     'projection = top (overhead), iso (diamond), oblique (three-quarter), side (horizontal platform games). The reference image uses grid coordinates even for projected maps. Choose side for platform, runner, ascent or skyway. Prefer iso for farms, ports and tactics, oblique for citadels and canyons, top for mazes and circuits.',
     mode === 'new'
-      ? 'Choose a procedural genre from ' +
-        genres.join(', ') +
-        '. Choose integer seed 1..999, density 0..100. The reference picture is the previous map, not the generated grid. Prefer landmarks over guessed coordinates on the new grid. Use a coherent visual style and a short original name.'
+      ? (targetGenre
+          ? 'Required genre = ' + targetGenre
+          : 'Choose the best genre for the brief from ' + genres.join(', ')) +
+        '. Choose integer seed 1..999, density 0..100. Omit size to keep the current dimensions. Only when asked to resize, set size to 24x16, 36x24, 54x36, 64x24 or 80x48 and use those bounds. ' +
+        'Author the complete original layout yourself. The previous image is only a reference. You start on a blank map, no automatic template. REQUIRED layout: {"fill":"ground","start":[2,6],"exit":[21,8]} with valid terrain fill and distinct spawn and goal. Choose coordinates to suit the new dimensions. Required paint: design waterways, irregular shores, paths, bridges, clustered scenery and rewards with 12-80 precise operations. Build support ledges in side games. Use valley for cultivation or xianxia. ' +
+        'Plan an arrival, a focal area and a reward. Use scatter for foliage, paint a trail connecting start to exit, then place landmarks. Give the world an original name.'
       : mode === 'edit'
         ? 'Apply only the requested changes to this grid. Preserve unrelated art, landmarks and paths. Genre, dimensions, density and seed are fixed. Use start, exit and route waypoints to check positions.'
         : 'Art pass only. Change style, light, theme, projection or sample bindings. Preserve positions, genre, geometry, seed and density. Both paint and landmarks must be empty arrays.',
+    'For a NEW map you MUST also draw design, a reusable asset kit. For restyle draw a replacement design matching the requested aesthetic. For targeted edits only include design when changing art and provide only changed assets. Style names are base render techniques, NOT limitations on visual direction. Express the user’s exact art style, architecture, biome, characters and world through original artwork. Do not call local models or any tools.',
+    'design format: {"name":"art direction","palette":["#91b346","#284039","#428457","#43b9c9","#eed5a8","#cc5032"],"assets":[{"role":"hero","name":"Scout","size":38,"layers":[["#156384","M50 4 Q5 30 12 92 L88 92 Q95 30 50 4 Z"]]}]}. Palette six hex colors in order ground, soil, grass, water, path, accent. Use your own colors.',
+    'For new maps draw hero plus 3-8 important object roles actually placed on the map, e.g. tree, house, npc, crystal, exit. No terrain roles. Each unique role has a name, integer size in pixels 12..96 at 24 px per tile, and 6-24 layered silhouette, shading, highlight and detail paths back to front. Each layer is a pair [#rrggbb,closed path]. Transparent 100x100 viewBox, feet bottom center. Absolute uppercase M x y, L x y, Q cx cy x y, C cx1 cy1 cx2 cy2 x y, Z only. Explicit command for EVERY segment, close each shape with Z. No markup, no code. Maximum total 48000 path characters. Stay under 64000 JSON characters.',
+    'Foliage clusters: {"shape":"scatter","tile":"tree","x":0,"y":0,"x2":9,"y2":5,"chance":35} places objects on empty dry cells with 1..100 percent coverage. Place before paths. Use curved lines and interesting negative space.',
     'Water and walls block walking, as do ' +
       solidProps.join(', ') +
       '. Use bridges across water. Defense and circuit routes require continuous roads or bridges. Circuit crystals on these tiles are clockwise checkpoints (maximum 64). Side games require a wall or bridge directly under start and exit.',
@@ -234,7 +273,8 @@ async function plan(games, ticket, agent, brain, request, signal) {
       ' Empty arrays are valid. Summarize actual changes only in the user language, ' +
       (request.english ? 'English' : 'Vietnamese') +
       '. Use this language for the title too.',
-    'paint is an array of 0..160 exact operations on separate layers, e.g. {"shape":"dot","tile":"chest","x":4,"y":3} or {"shape":"line","tile":"road","x":2,"y":3,"x2":7,"y2":3}. A filled rectangle has shape "box". Use inclusive integer coordinates. Place start and exit with dot only. Never overlap or block them.',
+    'paint is an array of 0..160 exact operations on separate layers, e.g. {"shape":"dot","tile":"chest","x":4,"y":3} or {"shape":"line","tile":"fence","x":2,"y":3,"x2":7,"y2":3}. A filled rectangle has shape "box". Use inclusive integer coordinates. Place start and exit with dot only. Never overlap or block them.',
+    'Organic terrain: use overlapping {"shape":"ellipse","tile":"water","x":4,"y":3,"x2":9,"y2":6} patches for ponds and clearings. Avoid existing objects. For connected paths use {"shape":"trail","tile":"road","points":[[2,6],[5,4],[9,5]]} with 2..16 [x,y] waypoints. Trails remove solid props and automatically bridge water. Use sparingly.',
     'After paint, landmarks place objects on the closest reachable empty cells while protecting paths. Use up to 12 groups e.g. {"tile":"torch","near":"midway","count":2}. near = ' +
       anchors.join('|') +
       '. count = 1..5. Exclude markers, empty, boats and buoys. On platform, runner, ascent and skyway use only non-solid objects on supported ledges, for example coin, checkpoint or enemy. Use bindings like {"tile":"tree","sample":1} once per role only with an available sample.',
@@ -295,6 +335,10 @@ function pack(svc, doc, base) {
     collision,
     route: routeFor(m).map((i) => ({ x: i % width, y: Math.floor(i / width) })),
     skins: m.skins,
+    ...(m.design && {
+      design: m.design,
+      assets: m.design.assets.map((a) => ({ role: a.role, name: a.name, image: base + '.' + a.role + '.png' })),
+    }),
     tileset,
     background,
     image: base + '.png',
@@ -364,9 +408,11 @@ function pack(svc, doc, base) {
     }
   const layers = [...tiles, group('markers', markers), group('collision', solids)];
   const field = lighting(m, m.skins);
-  const lightLayer = (image) => ({
+  const surface = paintedFloor(m, m.skins, original.data, false, artwork(m));
+  const scenery = paintedProps(m, m.skins, original.data, false, artwork(m));
+  const imageLayer = (name, image) => ({
     id: id++,
-    name: 'lighting',
+    name,
     type: 'imagelayer',
     image,
     x: 0,
@@ -374,9 +420,18 @@ function pack(svc, doc, base) {
     opacity: 1,
     visible: true,
   });
+  if (surface) {
+    meta.landscape = base + '.landscape.png';
+    layers.splice(1, 0, imageLayer('landscape', meta.landscape));
+  }
+  if (scenery) {
+    meta.scenery = base + '.scenery.png';
+    tiles[1].visible = false;
+    layers.splice(layers.indexOf(tiles[1]) + 1, 0, imageLayer('scenery', meta.scenery));
+  }
   if (field) {
     meta.lighting = base + '.light.png';
-    layers.push(lightLayer(meta.lighting));
+    layers.push(imageLayer('lighting', meta.lighting));
   }
   if (background)
     layers.unshift({
@@ -423,20 +478,38 @@ function pack(svc, doc, base) {
     { name: base + '.tmj', data: Buffer.from(JSON.stringify(tiled)) },
     { name: base + '.map.json', data: Buffer.from(JSON.stringify(meta)) },
   ];
+  if (m.design) {
+    const { vectorImage } = require('./mapVector.cjs');
+    m.design.assets.forEach((asset, i) =>
+      files.push({ name: meta.assets[i].image, data: I.encodePng(vectorImage(asset)) }),
+    );
+  }
+  if (surface) files.push({ name: meta.landscape, data: I.encodePng(surface) });
+  if (scenery) files.push({ name: meta.scenery, data: I.encodePng(scenery) });
   if (field) files.push({ name: meta.lighting, data: I.encodePng(field) });
   if (meta.isometric || meta.oblique) {
-    const projected = isoAtlas(original.data, !!meta.oblique);
+    const projected = isoAtlas(original.data, !!meta.oblique, m, m.skins);
+    const floor = paintedFloor(m, m.skins, original.data, true, artwork(m));
+    const art = paintedProps(m, m.skins, original.data, true, artwork(m));
     const { width: w, height: h } = meta.oblique ? obliqueBounds(m) : isoBounds(m);
     const picture = I.create(w, h),
       sprites = new Map();
-    walkIso(m, true, (id, x, y) => {
-      if (!sprites.has(id))
-        sprites.set(
-          id,
-          I.crop(projected, (id % atlasCols) * isoSize, Math.floor(id / atlasCols) * isoSize, isoSize, isoSize),
-        );
-      I.blit(picture, sprites.get(id), x, y);
-    });
+    walkIso(
+      m,
+      !art,
+      (id, x, y) => {
+        if (!sprites.has(id))
+          sprites.set(
+            id,
+            I.crop(projected, (id % atlasCols) * isoSize, Math.floor(id / atlasCols) * isoSize, isoSize, isoSize),
+          );
+        I.blit(picture, sprites.get(id), x, y);
+      },
+      () => {
+        if (floor) I.blit(picture, floor, 0, 0);
+        if (art) I.blit(picture, art, 0, 0);
+      },
+    );
     const output = meta.isometric || meta.oblique;
     const projectedLight = lighting(m, m.skins, true);
     lightPixels(picture.data, projectedLight);
@@ -446,6 +519,17 @@ function pack(svc, doc, base) {
     );
     if (meta.isometric) {
       const isoLayers = layers.slice();
+      if (art) {
+        const name = base + '.iso.scenery.png';
+        const index = isoLayers.findIndex((l) => l.name === 'scenery');
+        isoLayers[index] = { ...isoLayers[index], image: name, y: -20 };
+        files.push({ name, data: I.encodePng(art) });
+      }
+      if (floor) {
+        const name = base + '.iso.landscape.png';
+        isoLayers[1] = { ...isoLayers[1], image: name, y: -20 };
+        files.push({ name, data: I.encodePng(floor) });
+      }
       if (projectedLight) {
         const name = base + '.iso.light.png';
         isoLayers[isoLayers.length - 1] = { ...isoLayers.at(-1), image: name, y: -20 };

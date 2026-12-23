@@ -18,7 +18,7 @@ function compile(file, modules = {}) {
   return api;
 }
 const { generate, initial } = compile('maps/generate', { '../terrain': compile('terrain'), '../mapLayout': layout });
-const { composePlan, layouts, repairRoute } = compile('maps/compose', {
+const { composePlan, layouts, repairRoute, requestsNewMap } = compile('maps/compose', {
   '../mapLayout': layout,
   '../mapBrush': compile('mapBrush'),
   './generate': { generate },
@@ -26,8 +26,82 @@ const { composePlan, layouts, repairRoute } = compile('maps/compose', {
 });
 const { unit, atlasCols, atlasRows, checkMap, routeFor, blocked, tileIndex } = layout;
 const projection = require('../desktop/studio/mapProjection.cjs');
+const { playable } = compile('maps/playMap', {
+  '../mapLayout': layout,
+  './walk': compile('maps/walk', { '../mapLayout': layout }),
+});
+const { fox, vectorImage } = require('../desktop/studio/mapVector.cjs');
 const stored = (map) => ({ ...map, version: 2, atlas: '0'.repeat(64), skins: {} });
+test('Map Studio · CLI draws original layouts and editable vector art without running code', () => {
+  assert.equal(
+    fs.readFileSync(path.join(__dirname, '../desktop/studio/mapVector.cjs'), 'utf8').replaceAll('\r\n', '\n'),
+    build('lab/mapVector.ts'),
+  );
+  const base = { name: 'base', map: generate(initial), skins: {} };
+  const design = { name: 'Ink', palette: Array(6).fill('#668877'), assets: [fox, { ...fox, role: 'npc' }] };
+  const raw = {
+    genre: 'town',
+    design,
+    layout: { fill: 'grass', start: [1, 2], exit: [7, 2] },
+    paint: [
+      { shape: 'dot', tile: 'npc', x: 6, y: 3 },
+      { shape: 'scatter', tile: 'tree', x: 1, y: 1, x2: 8, y2: 1, chance: 100 },
+    ],
+  };
+  const compose = (plan) => composePlan(JSON.stringify(plan), base, 'new', [], [], undefined, true).scene.map;
+  const m = compose(raw);
+  assert.equal(
+    m.terrain.every((t) => t === 6),
+    true,
+  );
+  assert.equal(m.objects.filter((t) => t === 1).length, 8);
+  assert.equal(routeFor(m).length, 7);
+  assert.deepEqual(checkMap(stored(m)).design, design);
+  assert.ok(vectorImage(m.design.assets[0]).data.some((v) => v));
+  assert.throws(() => compose({ ...raw, layout: undefined }));
+  assert.throws(() => compose({ ...raw, design: undefined }));
+  assert.throws(() => compose({ ...raw, design: { ...design, assets: [fox, fox] } }));
+  for (const path of ['M1 1 L999 0 Z', '<image href="file"/>', 'M0 Q0 Z', 'M0 0 Q4 5 6 7']) {
+    assert.throws(() => layout.checkDesign({ ...design, assets: [{ ...fox, layers: [['#110011', path]] }] }));
+  }
+});
+test('Map Studio · click-to-walk avoids walls and play does not consume editor loot', () => {
+  const m = generate(initial);
+  m.objects.fill(0);
+  m.terrain.fill(0);
+  m.objects[0] = 4;
+  m.objects[1] = layout.props.indexOf('coin');
+  m.objects[4] = 5;
+  m.terrain[2] = 1;
+  const original = structuredClone(m);
+  const run = playable(m);
+  run.route(4);
+  for (let i = 0; i < 200; i++) run.tick(1 / 90, 0, 0, false);
+  assert.equal(run.status().won, true);
+  assert.equal(run.taken.size, 1);
+  assert.deepEqual(m, original);
+  assert.equal(playable(m).taken.size, 0);
+});
+test('Map Studio · platform jump clears a gap and lands on the next ledge', () => {
+  const m = generate({ ...initial, genre: 'platform', projection: 'side' });
+  m.objects.fill(0);
+  m.terrain.fill(0);
+  const from = 10 * m.cols + 1;
+  m.objects[from] = 4;
+  m.objects[from + 6] = 5;
+  m.terrain.fill(1, 11 * m.cols);
+  m.terrain.fill(0, 11 * m.cols + 3, 11 * m.cols + 5);
+  const run = playable(m);
+  for (let i = 0; i < 120; i++) run.tick(1 / 90, i < 90 ? 1 : 0, 0, i === 0);
+  assert.ok(run.status().grounded);
+  assert.ok(run.status().won);
+  assert.equal(run.status().hearts, 3);
+});
 test('Map Studio · shared format, repeatable layouts and paths for all genre, size, density and seed combinations', () => {
+  assert.equal(
+    fs.readFileSync(path.join(__dirname, '../desktop/studio/mapPainting.cjs'), 'utf8').replaceAll('\r\n', '\n'),
+    build('lab/mapPainting.ts'),
+  );
   assert.equal(
     fs.readFileSync(path.join(__dirname, '../desktop/studio/mapProjection.cjs'), 'utf8').replaceAll('\r\n', '\n'),
     build('lab/mapProjection.ts'),
@@ -151,6 +225,102 @@ test('Map Studio · AI uses extended tile IDs, projection and sample assignments
   assert.equal(scene.map.projection, 'iso');
   assert.equal(scene.skins.windmill.name, 'Mill');
   assert.throws(() => composePlan(JSON.stringify({ ...proposal, projection: 'other' }), base, 'new', [{}]));
+});
+test('Map Studio · new briefs, explicit draft genres and supported resize presets respect the original', () => {
+  for (const brief of ['Tạo mới map tân thủ', 'Hãy tạo bản đồ mới', 'Đổi thể loại sang MOBA', 'Build a new level'])
+    assert.equal(requestsNewMap(brief), true, brief);
+  for (const brief of ['Tạo mới 2 đuốc ven sông', 'Sửa đường đi', 'Keep the current level'])
+    assert.equal(requestsNewMap(brief), false, brief);
+  const base = { name: 'Original', map: generate({ ...initial, theme: 'autumn' }), skins: {} };
+  const before = structuredClone(base);
+  const plan = JSON.stringify({ genre: 'town', size: '54x36', density: 24, seed: 726, paint: [] });
+  const draft = composePlan(plan, base, 'new', [], ['theme'], 'valley').scene.map;
+  assert.equal(draft.projection, 'iso');
+  assert.equal(draft.genre, 'valley');
+  assert.equal(draft.theme, 'autumn');
+  assert.equal(draft.terrain.length, 54 * 36);
+  for (const key of ['tower', 'house', 'chest', 'key', 'npc'])
+    assert.ok(draft.objects.includes(layout.props.indexOf(key)), key);
+  assert.ok(routeFor(draft).some((i) => draft.terrain[i] === 5));
+  assert.deepEqual(base, before);
+  assert.throws(() => composePlan(plan.replace('54x36', '1000x800'), base, 'new', []));
+  assert.throws(() => composePlan(plan, base, 'edit', [], [], 'valley'));
+});
+test('Map Studio · AI pond and four-way trail cross water, clear blockers and reject malformed coordinates', () => {
+  const map = generate(initial);
+  const w = map.cols;
+  map.terrain.fill(0);
+  map.objects.fill(0);
+  map.objects[0] = 4;
+  map.objects[9 * w + 9] = 5;
+  map.objects[2 * w + 2] = 1;
+  const base = { name: 'Crossing', map, skins: {} };
+  const before = structuredClone(base);
+  const ellipse = { shape: 'ellipse', tile: 'water', x: 7, y: 7, x2: 3, y2: 3 };
+  const trail = {
+    shape: 'trail',
+    tile: 'road',
+    points: [
+      [0, 0],
+      [5, 5],
+      [9, 9],
+    ],
+  };
+  const apply = (...paint) => composePlan(JSON.stringify({ paint }), base, 'edit', []).scene.map;
+  const pond = apply(ellipse);
+  assert.equal(pond.terrain[3 * w + 3], 0);
+  assert.equal(pond.terrain[5 * w + 3], 2);
+  const next = apply(ellipse, trail);
+  assert.equal(next.objects[2 * w + 2], 0);
+  assert.equal(next.terrain[5 * w + 5], 5);
+  assert.equal(routeFor({ ...next, genre: 'defense' }).length, 19);
+  for (const op of [
+    { ...trail, points: [[0, 0]] },
+    {
+      ...trail,
+      points: [
+        [1, 2],
+        [w, 3],
+      ],
+    },
+    { ...trail, tile: 'tree' },
+    { ...ellipse, tile: 'start' },
+    { ...ellipse, x: -1 },
+  ])
+    assert.throws(() => apply(op), /Invalid AI/);
+  assert.deepEqual(base, before);
+});
+test('Map Studio · valley bridges have continuous decks between two dry paths', () => {
+  const m = generate({ ...initial, genre: 'valley', seed: 726, projection: 'iso' });
+  let spans = 0;
+  for (let i = 0; i < m.terrain.length; i++) {
+    if (m.terrain[i] !== 5) continue;
+    const left = i - 1;
+    while (m.terrain[i] === 5) i++;
+    assert.equal(Math.floor(left / m.cols), Math.floor(i / m.cols));
+    assert.equal(m.terrain[left], 3);
+    assert.equal(m.terrain[i], 3);
+    spans++;
+  }
+  assert.equal(spans, 2);
+});
+test('Map Studio · landscape blends shores, skips custom art and keeps legacy layers repeatable', () => {
+  const m = generate(initial);
+  m.terrain.fill(0);
+  m.terrain[1] = 2;
+  const atlas = I.create(unit * atlasCols, unit * atlasRows, [10, 70, 30, 255]);
+  I.rect(atlas, 2 * unit, 0, unit, atlas.h, [35, 90, 190]);
+  const render = (m, skins = {}) => projection.landscape(m, skins, atlas.data);
+  const floor = render(m);
+  const pixel = (x) => (12 * floor.w + x) * 4;
+  assert.equal(floor.data[pixel(12) + 2], 30);
+  assert.equal(floor.data[pixel(36) + 2], 190);
+  assert.ok(floor.data[pixel(24) + 2] > 30);
+  assert.equal(render(m, { water: 'imported' }).data[pixel(36) + 3], 0);
+  assert.equal(render({ ...m, landscape: undefined }), undefined);
+  assert.equal(render({ ...m, style: 'pixel' }), undefined);
+  assert.equal(projection.spriteSize(m, { tree: 'imported' }, layout.propBase), unit);
+  assert.ok(projection.spriteSize(m, {}, layout.propBase) > unit);
 });
 test('Map Studio · AI paints a copy, can move a marker and bind a sample, rejects malformed proposals', () => {
   const base = { map: generate(initial), name: 'Brook', skins: {} },
@@ -370,12 +540,22 @@ test('Map Studio · game-scoped assets, fresh library transfer and semantic expo
     data.collision,
     m.terrain.map((_, i) => Number(blocked(m, i))),
   );
-  for (const [n, layer] of ['terrain', 'objects'].entries())
+  assert.deepEqual(
+    tiled.layers.map((l) => l.name),
+    ['terrain', 'landscape', 'objects', 'scenery', 'markers', 'collision', 'lighting'],
+  );
+  for (const layer of ['terrain', 'objects'])
     assert.deepEqual(
-      tiled.layers[n].data,
+      tiled.layers.find((l) => l.name === layer).data,
       m.terrain.map((_, i) => tileIndex(m, i, layer) + 1),
     );
   assert.equal(tiled.tilesets[0].image, 'pine.tiles.png');
+  assert.equal(tiled.layers.find((l) => l.name === 'objects').visible, false);
+  assert.equal(tiled.layers.find((l) => l.name === 'scenery').image, data.scenery);
+  const scenery = I.decodePng(files.find((f) => f.name === data.scenery).data);
+  assert.equal(scenery.w, m.cols * unit);
+  assert.equal(scenery.h, m.rows * unit);
+  assert.ok(scenery.data.some((v, i) => i % 4 === 3 && v > 0));
   const second = await g.inspect(null, 'web');
   assert.throws(() => studio.open(g, ticket, saved.id));
   assert.equal(studio.open(g, second.ticket, saved.id).linked, false);
@@ -414,8 +594,12 @@ test('Map Studio · sends grid for edits only, cancels or rejects stale AI outpu
       return '{}';
     },
   };
-  const ask = () => studio.plan(g, ticket, agent, {}, input, ctrl.signal);
+  const ask = () => studio.plan(g, ticket, agent, { kind: 'cli' }, input, ctrl.signal);
+  await assert.rejects(studio.plan(g, ticket, agent, { kind: 'local' }, input, ctrl.signal));
+  await assert.rejects(studio.plan(g, ticket, agent, { kind: 'cli', model: 'ollama/tiny' }, input, ctrl.signal));
   await ask();
+  assert.match(prompt, /blank map/);
+  assert.match(prompt, /reusable asset kit/);
   assert.doesNotMatch(prompt, /"terrain":\[/);
   input.mode = 'edit';
   await ask();
@@ -430,5 +614,5 @@ test('Map Studio · sends grid for edits only, cancels or rejects stale AI outpu
     ctrl.abort();
     return '{}';
   };
-  await assert.rejects(studio.plan(g, next, agent, {}, input, ctrl.signal), { name: 'AbortError' });
+  await assert.rejects(studio.plan(g, next, agent, { kind: 'cli' }, input, ctrl.signal), { name: 'AbortError' });
 });

@@ -65,7 +65,9 @@ Chọn **Bàn vẽ → Tệp và ghi chú**, viết ghi chú rồi bấm **Lưu 
 
 Mở một thư mục dự án trong Amee, vào **Studio → Map Studio** rồi chọn game ở đầu cửa sổ. Bạn có thể làm map 2D ngay cả khi chưa kết nối AI.
 
-1. Tìm theo tên tiếng Việt hoặc tiếng Anh rồi chọn một trong 25 thể loại. Có 10 môi trường và năm cỡ từ 24 × 16 tới 80 × 48 ô. Mỗi ô có cạnh 24 px. Khi đổi thể loại, Studio đề xuất góc nhìn và màu phù hợp. Bạn có thể đổi lại mà vẫn giữ lưới.
+Chọn **Chơi thử** cạnh tên map để vào ngay bản đang sửa hoặc bản nháp chưa lưu. Dùng WASD, các phím mũi tên hoặc nhấp vào nơi muốn đi. Với màn đi cảnh, dùng A/D và Space để nhảy. Đi theo mũi tên vàng, nhặt vật phẩm và tránh quái, tia laser hoặc chông. Nhấn P để tạm dừng, R để chơi lại, Esc để quay về chỉnh sửa. Lượt chơi dùng bản sao riêng nên vật phẩm vẫn còn trên bản đồ sau khi thử. Để tự vẽ toàn bộ, chọn **Vẽ từ nền trống**. Có thể hoàn tác bằng Ctrl+Z.
+
+1. Mở danh sách **Thể loại** bên trái hoặc tìm tên tiếng Việt hay tiếng Anh rồi chọn một trong 26 thể loại. Có 10 môi trường và năm cỡ từ 24 × 16 tới 80 × 48 ô. Mỗi ô có cạnh 24 px. Khi đổi thể loại, Studio dựng ngay bố cục mới với góc nhìn và môi trường phù hợp. Sau đó bạn có thể đổi góc nhìn hoặc môi trường mà vẫn giữ lưới.
 2. Đặt tên, chọn kích thước và mật độ rồi thử **Đổi bố cục**. Đổi thể loại, kích thước, mật độ hoặc hạt giống sẽ dựng lại địa hình và vật thể. Các ảnh đã gắn vẫn được giữ. Nhấn **Ctrl+Z** để quay lại bản vừa sửa.
 3. Vào **Asset → Bộ ô** để duyệt 8 ô địa hình và 45 vật thể trong 7 bộ. Thử tìm `cong nghe`, `bí ngô` hoặc `pumpkin`. Chọn một mẫu để bật cọ ở đúng lớp rồi nhấp hoặc kéo trên bản đồ. Nếu đang xem 3D, Studio sẽ quay lại góc 2D vừa dùng. Bạn cũng có thể chọn từ thanh **Địa hình** hoặc **Đặt vật thể** dưới map. Hai cờ xuất phát và đích nằm trong bộ **Cơ bản**. Dùng **Alt + nhấp** để lấy loại ô dưới con trỏ, kể cả khi nó thuộc bộ khác trên cùng lớp.
 4. Trong **Asset**, chọn một ảnh từ **Thư viện** hoặc **PNG · Game**. Với ảnh nhiều khung trong thư viện, Studio lấy khung đầu. Với sprite sheet, chọn **Cắt ô** rồi nhấp vào ô cần dùng. Bật **Xem từng ô** để phóng to các ô nhỏ và cuộn tới vị trí cần cắt. Chọn một loại ô dưới map và bấm **Gắn vào** để đổi hình của mọi ô cùng loại. **Trả về mẫu gốc** khôi phục hình mặc định. Map lưu một bản riêng của mẫu đã chọn.
@@ -81,7 +83,7 @@ Ví dụ, chọn **Thành trì → Tranh vẽ → Hoàng hôn → Góc xiên** �
 
 | Kiểu màn chơi | Mẫu bản đồ | Bộ vật thể gợi ý |
 | --- | --- | --- |
-| Khám phá | Phiêu lưu, Hầm ngục, Quần đảo, Mê cung, Hầm mỏ, Hẻm núi, Đền nổi | Cơ bản và Sinh tồn có rương, NPC, đuốc, chìa khóa, quặng |
+| Khám phá | Phiêu lưu, Thung lũng tu tiên, Hầm ngục, Quần đảo, Mê cung, Hầm mỏ, Hẻm núi, Đền nổi | Cơ bản và Sinh tồn có rương, NPC, đuốc, chìa khóa, quặng |
 | Xây dựng và đời sống | Nông trại, Sinh tồn, Thị trấn, Bến cảng, Đô thị | Nông trại, Đô thị & cảng có lúa, cối xay, giếng, thuyền, ô tô và cần cẩu |
 | Đối kháng và chiến thuật | Đấu trường, MOBA, Chiến thuật, Thủ thành, Thành trì, Đấu trùm | Chiến thuật có tháp, cờ hiệu, rào chắn và cứu thương |
 | Hành động | Đột nhập, Trạm vũ trụ, Đường đua | Công nghệ có máy tính, drone, tia laser, pin và cổng dịch chuyển |
@@ -104,7 +106,15 @@ Trong gói ZIP, mỗi thư mục đánh số chứa một bản đồ cùng hìn
 
 ### Dựng hoặc sửa map cùng AI
 
-Trong **Asset**, bấm **Thêm mẫu cho AI** để đưa tối đa tám hình vào khay. Sang **AI**, chọn tài khoản hỗ trợ ảnh và chọn **Dựng mới**, **Sửa map** hoặc **Mỹ thuật**. Chế độ **Mỹ thuật** chỉ thay cách trình bày và mẫu gắn. Chọn các mục dưới **Giữ nguyên khi AI thiết kế** để khóa thể loại, góc nhìn, môi trường, phong cách hoặc ánh sáng. Chọn **Thử ý tưởng mẫu** để điền một gợi ý vào ô mô tả. Ví dụ, với một mẫu cầu và một mẫu rương, hãy thử yêu cầu sau.
+**Dựng mới** dùng CLI agent đã chọn để thiết kế đường đi, vị trí xuất phát, đích và bộ hình riêng từ một nền trống. Điền **Chỉ dẫn mỹ thuật** để mô tả cách vẽ ngoài các phong cách dựng sẵn. Agent gửi bảng màu và từng lớp hình vector của nhân vật, công trình hoặc vật phẩm. Studio kiểm tra và vẽ các lớp này bằng mã đồ họa. Luồng này không có bước tải hay chạy mô hình AI cục bộ. Khi CLI chưa sẵn sàng hoặc trả về dữ liệu thiếu, bản gốc được giữ nguyên.
+
+Trong **Asset → Asset của map**, chọn từng hình để xem và lưu riêng vào thư viện. Với hình do agent tạo, chỉnh màu từng lớp và kích thước trực tiếp. **Dùng lại mỹ thuật có sẵn** gỡ bộ mỹ thuật riêng nhưng giữ bố cục. Tệp `.ameeasset` giữ các lớp vector. Khi xuất map, mỗi hình vector có một ảnh PNG riêng 512 × 512 bên cạnh `.map.json` chứa dữ liệu thiết kế.
+
+Sau khi mở một map đã lưu, Studio chọn **Sửa map**. Để thử thể loại khác mà vẫn so sánh được với bản gốc, chọn **AI → Thể loại nháp**. Chọn một tên cụ thể để buộc bản nháp dùng thể loại đó, hoặc **Theo mô tả** để AI chọn. Studio tự chuyển sang **Dựng mới** khi bạn đổi thể loại nháp hoặc bắt đầu mô tả bằng “Tạo mới map…”. Bạn có thể chọn lại **Sửa map** trước khi gửi.
+
+Thử **Thung lũng tu tiên** với **Tranh vẽ**, **Đẳng cự** và **Rừng xanh**. Mô tả kích thước mong muốn khi dựng mới, chẳng hạn “Tạo mới map 54 × 36 ô, có làng ven suối, người hướng dẫn ở đầu đường và rương cạnh đền”. Nếu muốn dựng trực tiếp không cần AI, chọn cùng thể loại ở bảng bên trái.
+
+Trong **Asset**, bấm **Thêm mẫu cho AI** để đưa tối đa tám hình vào khay. Sang **AI**, chọn tài khoản hỗ trợ ảnh. Chế độ **Mỹ thuật** chỉ thay cách trình bày và mẫu gắn. Chọn các mục dưới **Giữ nguyên khi AI thiết kế** để khóa góc nhìn, môi trường, phong cách hoặc ánh sáng. Chọn **Thử ý tưởng mẫu** để điền một gợi ý vào ô mô tả. Ví dụ, với một mẫu cầu và một mẫu rương, hãy thử yêu cầu sau.
 
 > Dựng quần đảo mùa thu, dùng mẫu 1 cho các cầu và mẫu 2 cho rương. Thêm một nhánh đường sang đảo phía đông có rương, giữ đường chính thông từ điểm đầu đến đích.
 
@@ -125,6 +135,8 @@ Nếu thiếu đường đi, chọn **Nối lại đường** để xem cách m�
 | `.iso.tmj`, `.iso.tiles.png`, `.iso.png` | Bản đẳng cự có thêm lưới 48 × 24 px, bộ ô 48 × 48 px có khoảng trống cho phần nhô cao và ảnh xem trước. Vị trí vật thể theo [quy ước của Tiled](https://doc.mapeditor.org/en/stable/manual/layers/) dùng 24 đơn vị mỗi ô trên cả hai trục. |
 | `.oblique.png`, `.oblique.tiles.png` | Ảnh và bộ ô góc xiên. Trường `oblique` trong JSON chứa gốc và độ dịch theo hàng, cột. Tệp Tiled chính dùng lưới vuông. |
 | `.light.png`, `.iso.light.png` | Lớp ánh sáng riêng trong Tiled cho bản đồ có hiệu ứng sáng theo vùng. Ảnh toàn cảnh đã có ánh sáng. |
+| `.landscape.png`, `.iso.landscape.png` | Lớp `landscape` làm mềm bờ nước, đường và thảm cỏ ở phong cách Tranh vẽ. Trong Tiled, ẩn lớp này khi sửa ô bên dưới. Xuất lại từ Studio để cập nhật lớp ảnh. Khi đọc tệp, tìm các lớp theo tên thay vì dựa vào thứ tự. |
+| `.scenery.png`, `.iso.scenery.png` | Lớp `scenery` chứa cây, công trình và nhân vật vẽ vượt khung ô. Trong Tiled, ẩn `scenery` và bật `objects` khi sửa vật thể theo ô. Lớp ảnh không tự cập nhật khi chỉnh lưới trong Tiled. |
 | `.sky.png` | Nền rời cho góc nhìn ngang, được tham chiếu từ lớp `sky` trong Tiled khi chưa gắn ảnh nền riêng. |
 | `.map.json` | Dữ liệu cho mã game. `terrain` và `collision` đi từ trái sang phải, trên xuống dưới, tại chỉ số `y * cols + x`. Giá trị va chạm 1 là ô chặn. `objects` và `route` dùng tọa độ ô tính từ (0, 0) ở góc trên trái. Đi cảnh có `route` rỗng. |
 

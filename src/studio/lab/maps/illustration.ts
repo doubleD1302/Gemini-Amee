@@ -82,7 +82,16 @@ function brushes(g: Pen) {
 
 // Build edge treatments in the local frame of each shore or wall. The same
 // textures feed the square grid, the two projections and the 3D materials.
-export function surface(g: Pen, p: string[], style: ArtStyle, t: number, mask: number, variant: number, side: boolean) {
+export function surface(
+  g: Pen,
+  p: string[],
+  style: ArtStyle,
+  t: number,
+  mask: number,
+  variant: number,
+  side: boolean,
+  valley = false,
+) {
   const r = random(74591 + (variant + 1) * 2383 + mask * 149 + t * 37);
   const ink = style === 'ink',
     synth = style === 'synth',
@@ -91,9 +100,16 @@ export function surface(g: Pen, p: string[], style: ArtStyle, t: number, mask: n
   const { line, fill, oval, fade, glow } = brushes(g);
   const shadow = ink ? '#4d3326' : '#0e2138';
   const sand = mix(dust, light, 0.22);
-  const ground = [base, mix(stone, rock, 0.38), water, dust, sand, wood, mix(dark, leaf, 0.24), mix(wood, base, 0.21)][
-    t
-  ];
+  const ground = [
+    base,
+    mix(stone, rock, 0.38),
+    water,
+    dust,
+    sand,
+    wood,
+    style === 'storybook' ? mix(dark, base, 0.34) : mix(dark, leaf, 0.24),
+    mix(wood, base, 0.21),
+  ][t];
   g.fillStyle = ground;
   g.fillRect(0, 0, 24, 24);
   if (t === 0 && side) return;
@@ -113,6 +129,14 @@ export function surface(g: Pen, p: string[], style: ArtStyle, t: number, mask: n
     for (const y of [1, 22]) {
       line(shadow, 2.3, 0, y, 24, y);
       line(synth ? wave : dust, 1, 0, y - 0.5, 24, y - 0.5);
+      if (valley && style === 'storybook') {
+        line('#873829', 2.4, 0, y, 24, y);
+        line('#ffaf64', 0.8, 0, y - 0.8, 24, y - 0.8);
+        for (const x of [4, 20]) {
+          oval(shadow, x, y, 1.9, 1.9);
+          oval('#ffdb83', x, y - 0.3, 1.25, 1.25);
+        }
+      }
     }
     return;
   }
@@ -149,16 +173,20 @@ export function surface(g: Pen, p: string[], style: ArtStyle, t: number, mask: n
       oval(k % 2 ? '#fff7af17' : shadow + '0f', x, y, 1 + r() * 3, 0.3 + r() * 1.4, r() - 0.5);
     }
     if (t === 0 || t === 6) {
-      for (let k = 0; k < (t === 6 ? 10 : 3); k++) {
+      for (let k = 0; k < (t === 6 ? 6 : 2); k++) {
         const x = 1 + r() * 22,
           y = 2 + r() * 22;
         line(leaf + 'a0', 0.9, x - 1.5, y - 1, x, y, x + 1, y - 2);
         oval(light + 'bc', x - 0.8, y - 1.4, 0.65, 1.4, -0.45);
-        if (r() < 0.14) oval(r() < 0.5 ? '#ffe699' : '#fff1fc', x + 1, y - 2, 1.2, 0.95);
+        if (r() < 0.16) {
+          const petal = r() < 0.5 ? '#ffe699' : '#fff1fc';
+          oval(petal, x + 1, y - 2, 1.2, 0.95);
+          oval(petal, x + 3, y, 0.8, 0.65);
+        }
       }
     }
     if (t === 3 || t === 4 || t === 7) {
-      for (let k = 0; k < 6; k++) {
+      for (let k = 0; k < 4; k++) {
         const x = r() * 23,
           y = r() * 22;
         oval(shadow + '30', x + 0.5, y + 0.7, 1.5, 0.9);
@@ -171,6 +199,19 @@ export function surface(g: Pen, p: string[], style: ArtStyle, t: number, mask: n
       const x = r() * 18,
         y = r() * 23;
       line(i === 1 ? '#ffffff8c' : wave + 'ae', 0.88, x, y, x + 2, y, x + 3, y - 0.9, x + 4 + r() * 3, y - 0.9);
+    }
+    if (valley && style === 'storybook' && (variant === 3 || variant === 7)) {
+      for (const [x, y, radius] of [
+        [10, 14, 4.4],
+        [17, 10, 3.1],
+        [7, 7, 2.3],
+      ]) {
+        oval('#163e5066', x + 0.8, y + 1.4, radius, radius * 0.72);
+        oval(leaf, x, y, radius, radius * 0.76);
+        oval(mix(light, leaf, 0.42), x - 0.4, y - 0.6, radius * 0.9, radius * 0.54);
+      }
+      for (let j = -2; j <= 2; j++) oval('#ffb2ca', 10 + j, 12, 1.1, 2.7, j * 0.63);
+      oval('#fff4c5', 10, 12, 1.2, 1.2);
     }
   }
   if (ink) {

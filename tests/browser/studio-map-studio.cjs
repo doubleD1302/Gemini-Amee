@@ -27,7 +27,7 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
       ...(process.env.AMEE_SPRITE_EXE ? [] : [path.resolve('.')]),
       '--user-data-dir=' + profile,
     ],
-    env: { ...process.env, USERPROFILE: dir, HOME: dir },
+    env: { ...process.env, USERPROFILE: dir, HOME: dir, CODEX_HOME: path.join(dir, '.codex') },
   });
   const page = await app.firstWindow();
   const errors = [];
@@ -36,8 +36,11 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
       await page.screenshot({ path: path.join(process.env.AMEE_SPRITE_PREVIEW, 'studio-' + name + '.png') });
   };
   t.after(async () => {
-    await capture('last');
-    await app.close();
+    try {
+      await capture('last');
+    } finally {
+      await app.close();
+    }
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
   });
   page.setDefaultTimeout(9000);
@@ -45,8 +48,12 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   await app.evaluate(({ app, ipcMain, BrowserWindow }) => {
     const req = process.getBuiltinModule('module').createRequire(app.getAppPath() + '/package.json');
     const { CliProfileStore } = req('./desktop/cli-profiles.cjs');
+    // Keep the offline fixture independent of the host CLI and its usage history.
+    const { CliService } = req('./desktop/cli-runner.cjs');
+    CliService.prototype.quota = async () => ({ windows: [] });
     const user = { id: 'codex:offline', kind: 'codex', name: 'Map test', kindLabel: 'Codex', loggedIn: true };
     CliProfileStore.prototype.get = CliProfileStore.prototype.describe = () => user;
+    CliProfileStore.prototype.list = () => [user];
     const wc = BrowserWindow.getAllWindows()[0].webContents,
       send = wc.send.bind(wc);
     wc.send = (channel, ...args) => {
@@ -58,7 +65,58 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
     ipcMain.handle('cli:models', () => ({ models: [], efforts: [] }));
     const { CliBrain } = req('./desktop/studio/brains.cjs');
     CliBrain.prototype.turn = async ({ tools, prompt, images }) => {
+      const layout = { fill: 'ground', start: [3, 8], exit: [14, 8] };
+      const design = {
+        name: 'Làng lam',
+        palette: ['#468f68', '#534449', '#60a648', '#158bbc', '#ffca7b', '#ef4520'],
+        assets: [
+          {
+            role: 'hero',
+            name: 'Lữ khách',
+            size: 40,
+            layers: [
+              ['#313559', 'M23 92 Q15 20 48 4 Q85 20 82 92 Z'],
+              ['#efa965', 'M30 50 Q50 20 70 50 L68 65 L30 65 Z'],
+            ],
+          },
+          {
+            role: 'exit',
+            name: 'Cổng đá',
+            size: 56,
+            layers: [
+              ['#525131', 'M10 96 L10 18 Q50 0 90 18 L90 96 L72 96 L72 33 L28 33 L28 96 Z'],
+              ['#e9c431', 'M4 25 L50 3 L96 25 Z'],
+            ],
+          },
+        ],
+      };
       globalThis.planRequest = { tools, prompt, count: images.length };
+      if (prompt.includes('Thung lũng rộng'))
+        return {
+          text: JSON.stringify({
+            genre: 'adventure',
+            size: '54x36',
+            seed: 726,
+            density: 24,
+            name: 'Thanh Vân Cốc',
+            design,
+            layout,
+            paint: [
+              {
+                shape: 'trail',
+                tile: 'road',
+                points: [
+                  [3, 8],
+                  [14, 8],
+                ],
+              },
+            ],
+            landmarks: [
+              { tile: 'npc', near: 'start' },
+              { tile: 'crystal', near: 'exit' },
+            ],
+          }),
+        };
       if (prompt.includes('Art pass only'))
         return {
           text: JSON.stringify({
@@ -73,6 +131,8 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
         return {
           text: JSON.stringify({
             genre: 'adventure',
+            design,
+            layout,
             paint: [{ shape: 'box', tile: 'water', x: 0, y: 0, x2: 35, y2: 23 }],
           }),
         };
@@ -80,12 +140,23 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
       return {
         text: JSON.stringify({
           name: 'Blue Harbor',
+          design,
+          layout,
           genre: 'islands',
           theme: 'autumn',
           seed: 30,
           density: 25,
           summary: 'Quần đảo mùa thu',
           paint: [
+            { shape: 'dot', tile: 'rock', x: 8, y: 5 },
+            {
+              shape: 'trail',
+              tile: 'road',
+              points: [
+                [3, 8],
+                [14, 8],
+              ],
+            },
             { shape: 'box', tile: 'sand', x: 0, y: 0, x2: 3, y2: 2 },
             { shape: 'dot', tile: 'chest', x: 1, y: 1 },
           ],
@@ -106,8 +177,12 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   const field = (name) => dialog.getByLabel(name, { exact: true });
   const layer = field('Bản đồ nhiều lớp');
   await button('Map Studio').click();
-  await expect(layer).toBeVisible();
+  await expect(layer).toBeVisible({ timeout: 14000 });
   await capture('adventure');
+  await button('Chơi thử').click();
+  await expect(field('Chơi bản đồ')).toHaveAttribute('data-cell', /\d+/);
+  await capture('play');
+  await button('Về chỉnh sửa').click();
   await button('Mỹ thuật').click();
   await button('Giữ nguyên Rừng xanh').click();
   await button('Thử ý tưởng mẫu').click();
@@ -173,6 +248,28 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   expect(request.prompt).toContain('set.png #2');
   await expect(field('Tên bản đồ')).toHaveValue('Blue Harbor');
   await capture('ai');
+  await button('Chơi thử').click();
+  const game = field('Chơi bản đồ');
+  await expect(game).toHaveAttribute('data-cell', '291');
+  await page.keyboard.down('d');
+  try {
+    await expect(game).not.toHaveAttribute('data-cell', '291');
+  } finally {
+    await page.keyboard.up('d');
+  }
+  await button('Tạm dừng').click();
+  await expect(button('Tiếp tục')).toBeVisible();
+  await button('Tiếp tục').click();
+  await page.keyboard.down('d');
+  try {
+    await expect(dialog.getByText('Đã đến đích!')).toBeVisible({ timeout: 9000 });
+  } finally {
+    await page.keyboard.up('d');
+  }
+  await button('Thử lại').click();
+  await expect(game).toHaveAttribute('data-cell', '291');
+  await page.keyboard.press('Escape');
+  await expect(button('Dùng bản nháp')).toBeVisible();
   await button('So với bản gốc').click();
   await expect(field('Tên bản đồ')).toHaveValue('Willow Vale');
   await button('Bỏ bản nháp').click();
@@ -183,6 +280,13 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   await expect(field('Tên bản đồ')).toHaveValue('Willow Vale');
   await button('Làm lại nét').click();
   await expect(field('Tên bản đồ')).toHaveValue('Blue Harbor');
+  await button('Asset').click();
+  await button('Sửa asset Lữ khách').click();
+  await field('Cỡ hình').fill('49');
+  await capture('kit');
+  await button('Lưu asset vào thư viện').click();
+  await expect(dialog.getByText('Đã lưu asset vào thư viện')).toBeVisible();
+  await button('AI').click();
   await field('Ý tưởng bản đồ').fill('malformed');
   await button('Tạo bản nháp AI').click();
   await expect(dialog.getByRole('alert')).toContainText('không hợp lệ');
@@ -191,6 +295,8 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   const id = await field('Mở bản đồ').inputValue();
   const doc = () => page.evaluate(async (id) => (await window.studio.asset.open(id)).doc, id);
   const d = await doc();
+  expect(d.mapStudio.design.assets[0].size).toBe(49);
+  expect(d.mapStudio.design.assets[0].name).toBe('Lữ khách');
   expect(d.mapStudio.objects[37]).toBe(7);
   expect(d.mapStudio.skins.chest).toBe('set.png #2');
   expect(d.layers).toHaveLength(2);
@@ -205,9 +311,10 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   await button('Xuất vào game').click();
   await expect(button('Hoàn tác lần xuất')).toBeVisible();
   const base = path.join(root, 'assets', 'amee', 'blue-harbor');
+  expect(I.decodePng(fs.readFileSync(base + '.hero.png')).w).toBe(512);
   const tmj = JSON.parse(fs.readFileSync(base + '.tmj'));
-  expect(tmj.layers[1].data[37]).toBe(135);
-  expect(tmj.layers[3].objects.length).toBeGreaterThan(0);
+  expect(tmj.layers.find((l) => l.name === 'objects').data[37]).toBe(135);
+  expect(tmj.layers.find((l) => l.name === 'collision').objects.length).toBeGreaterThan(0);
   const png = I.decodePng(fs.readFileSync(base + '.png'));
   const i = ((24 + 10) * png.w + 24 + 10) * 4;
   expect([...png.data.slice(i, i + 4)]).toEqual([40, 120, 237, 255]);
@@ -224,6 +331,31 @@ test('Map Studio · compose with real project tiles and an offline AI fixture, s
   await button('Mở ảnh 2D').click();
   await expect(dialog).not.toBeVisible();
   await button('Map Studio').click();
+  await expect(field('Tên bản đồ')).toHaveValue('Blue Harbor');
+  await expect(button('Sửa map này')).toHaveAttribute('aria-pressed', 'true');
+  await field('Ý tưởng bản đồ').fill('Tạo mới map tân thủ. Thung lũng rộng');
+  await expect(button('Dựng mới')).toHaveAttribute('aria-pressed', 'true');
+  await button('Sửa map này').click();
+  await field('Thể loại nháp').selectOption('valley');
+  await expect(button('Dựng mới')).toHaveAttribute('aria-pressed', 'true');
+  await expect(field('Đổi thể loại')).toHaveValue('islands');
+  await button('Tạo bản nháp AI').click();
+  await expect(button('Dùng bản nháp')).toBeEnabled();
+  expect((await app.evaluate(() => globalThis.planRequest)).prompt).toContain('Required genre = valley');
+  await expect(field('Đổi thể loại')).toHaveValue('valley');
+  await expect(field('Kích thước')).toHaveValue('54');
+  await expect(dialog.locator('.map-tools output')).toHaveText('54 × 36');
+  await expect(field('Mật độ')).toHaveValue('24');
+  await expect(field('Hạt giống')).toHaveValue('726');
+  await capture('valley-proposal');
+  await button('So với bản gốc').click();
+  await expect(field('Đổi thể loại')).toHaveValue('islands');
+  await expect(field('Kích thước')).toHaveValue('36');
+  await button('Xem bản nháp').click();
+  await button('Dùng bản nháp').click();
+  await expect(field('Tên bản đồ')).toHaveValue('Thanh Vân Cốc');
+  await button('Lùi nét').click();
+  await expect(field('Đổi thể loại')).toHaveValue('islands');
   await expect(field('Tên bản đồ')).toHaveValue('Blue Harbor');
   await page.setViewportSize({ width: 920, height: 650 });
   await expect(layer).toBeInViewport();

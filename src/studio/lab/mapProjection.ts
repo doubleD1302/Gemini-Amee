@@ -1,4 +1,15 @@
-import { unit, atlasCols, terrainKind, tileIndex, props, ground, type Layout, type Layer } from './mapLayout';
+import {
+  unit,
+  atlasCols,
+  terrainKind,
+  terrainBase,
+  propBase,
+  tileIndex,
+  props,
+  ground,
+  type Layout,
+  type Layer,
+} from './mapLayout';
 
 export const isoSize = unit * 2;
 const pad = unit - 4;
@@ -36,6 +47,191 @@ export function obliqueCell(grid: Grid, x: number, y: number) {
 }
 export function obliqueTransform(g: CanvasRenderingContext2D, m: Grid) {
   g.transform(1, 0, -0.5, 0.75, (m.rows * unit) / 2, pad);
+}
+
+// Interpolate the materials of four neighbouring cell centres. Stronger
+// thresholds keep the middle of a one-cell trail or stream fully opaque.
+// This layer sits below the sprites. Collision and picking stay on the grid.
+export function landscape(
+  m: Layout,
+  skins: object,
+  atlas: Uint8ClampedArray | Uint8Array,
+  projected = false,
+  earth?: { data: Uint8ClampedArray; w: number },
+  scale = 1,
+) {
+  if (!m.landscape || m.style !== 'storybook' || m.projection === 'side') return;
+  const { cols, rows, terrain, seed } = m;
+  const iso = projected && m.projection === 'iso',
+    oblique = projected && m.projection === 'oblique';
+  const { width, height } = iso
+    ? isoBounds(m)
+    : oblique
+      ? obliqueBounds(m)
+      : { width: cols * unit, height: rows * unit };
+  const w = width * scale,
+    h = height * scale;
+  const data = new Uint8ClampedArray(w * h * 4);
+  const fixed = ground.map((key) => key in skins || key === 'wall' || key === 'bridge');
+  const garden = ['town', 'farm', 'city', 'heist', 'station', 'citadel', 'tactics'].includes(m.genre);
+  const custom = m.design?.palette.map((c) => parseInt(c.slice(1), 16));
+  const tone = custom && [custom[0], 0, custom[3], custom[4], custom[4], 0, custom[2], custom[1]];
+  const meadow = earth && ['grove', 'autumn', 'lagoon', 'harvest'].includes(m.theme);
+  const wetland = earth && !['volcano', 'steel', 'neon', 'twilight'].includes(m.theme);
+  const autumn = m.theme === 'autumn';
+  const daylight = m.light !== 'moon';
+  const warm = m.light === 'sunset';
+  // Reflect the brushwork at the texture boundary so the joins have
+  // continuous colour. Use world coordinates in all projections.
+  const mirror = (n: number) => 6 + Math.abs((n % 1228) - 614);
+  const brushX = Float32Array.from({ length: cols * unit }, (_, x) => 3.4 * x + 24 * Math.sin(x * 0.029 + seed));
+  const brushY = Float32Array.from({ length: rows * unit }, (_, y) => 3.4 * y + 18 * Math.cos(y * 0.034 - seed));
+  const waves = (n: number, phase: number) =>
+    Float32Array.from(
+      { length: n * unit },
+      (_, i) =>
+        Math.sin(i * 0.087 + phase) * 0.055 + Math.cos(i * 0.24 + phase * 2) * 0.023 + Math.sin(i * 0.59) * 0.01,
+    );
+  const rippleX = waves(cols, seed),
+    rippleY = waves(rows, -seed);
+  const stride = atlasCols * unit;
+  const offsets = terrain.map(
+    (_, i) => (terrainBase + (Math.imul(i ^ (seed * 193), 0x9e3779b1) >>> 29) * atlasCols) * unit * unit,
+  );
+  const weights = new Float32Array(ground.length);
+  const clamp = (v: number) => Math.max(0, Math.min(1, v));
+  const smooth = (v: number) => v * v * (3 - 2 * v);
+  const water = m.theme !== 'volcano';
+  for (let y = 0; y < h; y++) {
+    const dy = ((y + 0.5) / scale - pad) / unit;
+    for (let x = 0; x < w; x++) {
+      const dx = (x + 0.5) / (unit * scale);
+      const v = iso ? dy - (dx - rows) / 2 : oblique ? dy / 0.75 : (y + 0.5) / (unit * scale);
+      const u = iso ? dy + (dx - rows) / 2 : oblique ? dx - (rows - v) / 2 : dx;
+      if (u < 0 || v < 0 || u >= cols || v >= rows) continue;
+      const cx = Math.floor(u),
+        cy = Math.floor(v),
+        i = cy * cols + cx,
+        t = terrain[i];
+      if (fixed[t]) continue;
+      // Let raised wall faces and their overhangs occlude the painted ground.
+      if (
+        projected &&
+        ((cy > 0 && terrain[i - cols] === 1) ||
+          (cx > 0 && terrain[i - 1] === 1) ||
+          (cx && cy && terrain[i - cols - 1] === 1))
+      )
+        continue;
+      const px = Math.floor(u * unit),
+        py = Math.floor(v * unit);
+      // Perturb edges only. Tile centres stay faithful to the brush swatch.
+      const a = u - 0.5 + rippleY[py] * (garden ? 0.32 : 1) * Math.abs(2 * (u - cx) - 1);
+      const b = v - 0.5 + rippleX[px] * (garden ? 0.32 : 1) * Math.abs(2 * (v - cy) - 1);
+      const l = Math.floor(a),
+        top = Math.floor(b);
+      const left = Math.max(0, l),
+        right = Math.min(cols - 1, l + 1);
+      const north = Math.max(0, top) * cols,
+        south = Math.min(rows - 1, top + 1) * cols;
+      const nw = terrain[north + left],
+        ne = terrain[north + right];
+      const sw = terrain[south + left],
+        se = terrain[south + right];
+      const fx = a - l,
+        fy = b - top;
+      weights.fill(0);
+      weights[fixed[nw] ? t : nw] += (1 - fx) * (1 - fy);
+      weights[fixed[ne] ? t : ne] += fx * (1 - fy);
+      weights[fixed[sw] ? t : sw] += (1 - fx) * fy;
+      weights[fixed[se] ? t : se] += fx * fy;
+      const dst = (y * w + x) * 4;
+      const src = (offsets[i] + (py % unit) * stride + (px % unit)) * 4;
+      const soil = earth
+        ? (Math.floor(mirror(brushY[py] + seed * 7 + (scale > 1 ? (v * unit - py) * 3.4 : 0))) * earth.w +
+            Math.floor(mirror(brushX[px] + seed * 13 + (scale > 1 ? (u * unit - px) * 3.4 : 0)))) *
+          4
+        : 0;
+      let r = 0,
+        g = 0,
+        blue = 0,
+        total = 0;
+      for (let k = 0; k < weights.length; k++) {
+        if (!weights[k]) continue;
+        const weight = weights[k] ** (k === 0 || k === 6 ? (meadow ? 1.25 : 2) : 3);
+        const j = src + k * unit * 4;
+        let red = atlas[j],
+          green = atlas[j + 1],
+          b = atlas[j + 2];
+        if (earth && ((meadow && k !== 2) || (wetland && k === 2))) {
+          const lower = k !== 0 && k !== 6;
+          const idx = soil + (lower ? 627 * earth.w * 4 : 0) + (k === 6 || (lower && k !== 2) ? 627 * 4 : 0);
+          const tex = earth.data;
+          const f = k === 7 ? 0.44 : k === 4 ? 0.36 : k === 2 ? 0.78 : 0.72;
+          const intensity = k === 7 ? 0.69 : k === 6 ? 1.13 : 1;
+          const foliage = autumn && !lower;
+          red = red * (1 - f) + (foliage ? tex[idx + 1] * 1.19 : tex[idx]) * intensity * f;
+          green = green * (1 - f) + tex[idx + 1] * intensity * f * (foliage ? 0.71 : 1);
+          b = b * (1 - f) + tex[idx + 2] * intensity * f;
+          if (!daylight) {
+            red *= 0.48;
+            green *= 0.59;
+            b = b * 0.88 + 32;
+          }
+          if (warm) {
+            red *= 1.16;
+            green *= 0.78;
+            b *= 0.81;
+          }
+        }
+        if (tone) {
+          const rgb = tone[k];
+          const shade =
+            (red * 0.25 + green * 0.6 + b * 0.15 - (k === 3 || k === 4 ? 190 : k === 6 || k === 7 ? 103 : 139)) * 0.68;
+          red = (rgb >> 16) + shade;
+          green = ((rgb >> 8) & 255) + shade;
+          b = (rgb & 255) + shade;
+        }
+        r += red * weight;
+        g += green * weight;
+        blue += b * weight;
+        total += weight;
+      }
+      r /= total;
+      g /= total;
+      blue /= total;
+      const wet = weights[2],
+        path = weights[3];
+      if (wet > 0.06) {
+        // Dark bank, thin broken foam line, then luminous shallows.
+        const lip = clamp(1 - Math.abs(wet - 0.43) * 9) * 0.34;
+        const foam = clamp(1 - Math.abs(wet - 0.54) * 21) * 0.88;
+        const shallow = smooth(clamp(1 - Math.abs(wet - 0.65) * 3.5));
+        r = r * (1 - lip) + foam * 161 + shallow * (water ? 3 : 45);
+        g = g * (1 - lip) + foam * 126 + shallow * (water ? 52 : 72);
+        blue = blue * (1 - lip) + foam * (water ? 103 : 32) + shallow * (water ? 28 : 9);
+      } else if (path > 0.1 && path < 0.84) {
+        const rim = clamp(1 - Math.abs(path - 0.42) * 7) * 0.21;
+        r *= 1 - rim;
+        g *= 1 - rim;
+        blue *= 1 - rim;
+      }
+      data[dst] = r;
+      data[dst + 1] = g;
+      data[dst + 2] = blue;
+      data[dst + 3] = 255;
+    }
+  }
+  return { w, h, data };
+}
+
+// Larger crowns, roofs and towers extend past their collision footprint.
+export function spriteSize(m: Layout, skins: object, id: number) {
+  if (!m.landscape || m.style !== 'storybook' || m.projection === 'side') return unit;
+  const key = props[id >= propBase ? 1 + Math.floor((id - propBase) / atlasCols) : id - 127];
+  if (key in skins) return unit;
+  if (key === 'tree') return 31 + (id % 4) * 2;
+  if (key === 'house' || key === 'tower' || key === 'windmill') return 40;
+  return unit;
 }
 
 // Sample light and shadow in world space. Project the same field for the
@@ -262,7 +458,7 @@ export function horizon(m: Layout) {
 }
 // Produce matching Tiled and editor graphics. The tile footprint is 48×24,
 // with 24 extra pixels above it for walls and standing sprites.
-export function isoAtlas(input: Uint8ClampedArray | Uint8Array, oblique = false) {
+export function isoAtlas(input: Uint8ClampedArray | Uint8Array, oblique = false, map?: Layout, skins: object = {}) {
   const width = atlasCols * unit;
   const out = new Uint8ClampedArray(input.length * 4);
   const n = input.length / 4 / unit / unit;
@@ -277,15 +473,13 @@ export function isoAtlas(input: Uint8ClampedArray | Uint8Array, oblique = false)
     }
     const kind = terrainKind(id);
     if (kind < 0) {
-      const size = oblique ? 28 : 32;
+      const natural = map ? spriteSize(map, skins, id) : unit;
+      const size = natural === unit ? (oblique ? 28 : 32) : Math.min(oblique ? 36 : 44, natural + (oblique ? 0 : 8));
+      const x0 = (oblique ? 18 : 24) - Math.floor(size / 2);
+      const y0 = Math.max(0, (oblique ? 34 : 39) - size);
       for (let y = 0; y < size; y++)
         for (let x = 0; x < size; x++)
-          paint(
-            x + (oblique ? 4 : 8),
-            y + (oblique ? 6 : 7),
-            Math.floor((x * unit) / size),
-            Math.floor((y * unit) / size),
-          );
+          paint(x + x0, y + y0, Math.floor((x * unit) / size), Math.floor((y * unit) / size));
       continue;
     }
     const rise = kind === 1 ? 8 : 0;
@@ -317,7 +511,12 @@ export function isoAtlas(input: Uint8ClampedArray | Uint8Array, oblique = false)
   return { data: out, w: width * 2, h: out.length / 4 / (width * 2) };
 }
 // Draw back to front within each layer. The same sequence is used for PNG export.
-export function walkIso(m: Layout, objects: boolean, stamp: (id: number, x: number, y: number) => void) {
+export function walkIso(
+  m: Layout,
+  objects: boolean,
+  stamp: (id: number, x: number, y: number) => void,
+  beforeObjects?: () => void,
+) {
   function draw(layer: Layer) {
     if (m.projection === 'oblique') {
       for (let y = 0; y < m.rows; y++)
@@ -336,5 +535,6 @@ export function walkIso(m: Layout, objects: boolean, stamp: (id: number, x: numb
     }
   }
   draw('terrain');
+  beforeObjects?.();
   if (objects) draw('objects');
 }

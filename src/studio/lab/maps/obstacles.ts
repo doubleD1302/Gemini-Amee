@@ -86,6 +86,7 @@ export function obstacle(
   add: Add,
   frost = false,
   index = 0,
+  valley = false,
 ) {
   const [base, dark, highlight, leaf, , wood, water, , stone, light, roof] = palette;
   const steel = '#45506c',
@@ -95,24 +96,49 @@ export function obstacle(
   const part: Add = (shape, color, dx, dy, dz, w, h, d, tilt) =>
     add(shape, color, x + dx, y + dy, z + dz, w, h, d, tilt);
   switch (prop) {
-    case 'tree':
-      part('box', wood, 0, 0.35, 0, 0.21, 0.7, 0.21);
-      if (frost || index % 3 === 0) {
+    case 'tree': {
+      const blossom = valley && index % 4 === 3;
+      const scale = 0.87 + (index % 5) * 0.06;
+      part('cylinder', wood, 0, 0.42, 0, 0.19, 0.84, 0.19);
+      if (frost || index % 4 === 1) {
         part('cone', leaf, 0, 0.89, 0, 1.08, 1.3, 1.08);
-        part('cone', dark, 0, 1.3, 0, 0.88, 1.2, 0.88);
-        part('cone', frost ? '#f1faff' : highlight, 0, 1.68, 0, 0.61, 0.8, 0.61);
+        part('cone', dark, 0, 1.3, 0, 0.88, 1.2 * scale, 0.88);
+        part('cone', frost ? '#f1faff' : highlight, 0, 1.68, 0, 0.61, 0.8 * scale, 0.61);
       } else {
-        part('rock', leaf, 0, 0.97, 0, 1.08, 1.1, 1.08);
-        part('rock', base, -0.04, 1.24, 0, 0.99, 0.84, 0.97);
-        part('rock', highlight, 0.03, 1.5, 0, 0.62, 0.5, 0.6);
+        part('rock', blossom ? '#ae476e' : leaf, 0, 1.05, 0, 1.08 * scale, 0.85, 1.08 * scale);
+        for (const u of [-0.29, 0.29]) {
+          part('cylinder', wood, u / 2, 0.74, 0, 0.09, 0.56, 0.09, -u * 2.1);
+          part('rock', blossom ? '#ec8fac' : base, u, 1.23 + u * 0.28, u / 2, 0.84 * scale, 0.8, 0.89);
+        }
+        part('rock', blossom ? '#ffcbce' : highlight, 0.03, 1.51, 0, 0.87 * scale, 0.81 * scale, 0.87);
       }
       break;
+    }
     case 'rock':
       part('rock', stone, 0, 0.23, 0, 0.84, 0.59, 0.72);
       part('rock', light, 0.14, 0.32, 0, 0.5, 0.48, 0.51);
       break;
     case 'house':
     case 'tower': {
+      if (valley) {
+        const floors = prop === 'tower' ? 2 : 1;
+        part('box', stone, 0, 0.08, 0, 1.04, 0.16, 1.04);
+        for (let k = 0; k < floors; k++) {
+          const y = k * 0.94,
+            r = 0.43 - k * 0.1;
+          part('box', '#ffdf99', 0, y + 0.51, 0, 1.8 * r, 0.77, 1.8 * r);
+          for (const dx of [-r, r])
+            for (const dz of [-r, r]) {
+              part('cylinder', '#b93d33', dx, y + 0.52, dz, 0.1, 0.9, 0.1);
+              part('rock', '#ffb7ff', dx, y + 0.78, dz, 0.17, 0.21, 0.17);
+            }
+          part('box', wood, 0, y + 0.42, r, 0.31, 0.61, 0.045);
+          part('box', gold, 0, y + 0.93, 0, r * 3, 0.06, r * 3);
+          part('roof', '#29646a', 0, y + 1.24, 0, r * 3.3, 0.62, r * 3.3);
+        }
+        part('rock', gold, 0, floors * 0.94 + 0.61, 0, 0.14, 0.26, 0.14);
+        break;
+      }
       const h = prop === 'house' ? 0.93 : 1.55;
       part('box', prop === 'house' ? '#ffe4ac' : light, 0, h / 2, 0, 0.85, h, 0.84);
       part('roof', roof, 0, h + 0.3, 0, 1.1, 0.65, 1.1);

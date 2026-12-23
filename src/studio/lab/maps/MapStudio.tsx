@@ -1,6 +1,7 @@
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Gamepad2,
   Eye,
   PersonStanding,
   Grid2X2,
@@ -50,6 +51,7 @@ import {
   defaultProjection,
   sideScroller,
   suggestedTheme,
+  type Genre,
   type Settings,
   type Layer,
 } from '../mapLayout';
@@ -60,6 +62,9 @@ import {
   drawMap,
   drawLighting,
   lightCanvas,
+  terrainCanvas,
+  objectCanvas,
+  loadArt,
   extract,
   makeAtlas,
   png,
@@ -73,6 +78,7 @@ import {
   styleNames,
   lightNames,
   repairRoute,
+  requestsNewMap,
   genreKeywords,
   genreNames,
   layouts,
@@ -82,29 +88,34 @@ import {
   tileNames,
   type Scene,
 } from './compose';
+import { PlayView } from './PlayView';
+import { MapKit } from './MapKit';
 import { Assets, Samples } from './Assets';
 import './maps.css';
 const MapWorld = lazy(() => import('./MapWorld'));
 
+let thumbnails: string[] | undefined;
 function presets() {
+  if (thumbnails) return thumbnails;
   const cache = new Map<string, HTMLCanvasElement>();
-  return genres.map((genre) => {
+  thumbnails = genres.map((genre) => {
     const m = generate({
       ...initial,
       cols: 24,
       rows: 16,
       genre,
       projection: defaultProjection(genre),
-      theme: suggestedTheme[genre] ?? 'grove',
+      theme: suggestedTheme[genre],
     });
     const c = make(m.cols * unit, m.rows * unit),
       thumb = make(160, 94);
-    const key = m.theme + m.projection;
-    if (!cache.has(key)) cache.set(key, makeAtlas(m.theme, {}, sideScroller(genre), m.style));
+    const key = m.theme + m.projection + (genre === 'valley' ? genre : '');
+    if (!cache.has(key)) cache.set(key, makeAtlas(m.theme, {}, sideScroller(genre), m.style, m.light, genre));
     drawMap(ctx2(c), m, cache.get(key)!, true, {}, false);
     ctx2(thumb).drawImage(c, 0, 0, thumb.width, thumb.height);
     return thumb.toDataURL();
   });
+  return thumbnails;
 }
 function stylePreviews() {
   return styles.map((style) => {
@@ -147,6 +158,10 @@ function prompts(mode: DesignMode) {
     ];
   return [
     tr(
+      'Thung lũng tu tiên 2.5D rộng, rừng xanh, làng tân thủ cạnh suối. Đặt người hướng dẫn gần cờ và rương ở đền phía đông.',
+      'A spacious isometric cultivation valley with a riverside village. Place a guide near the start and a chest at the eastern shrine.',
+    ),
+    tr(
       'Thành cổ mùa thu, góc xiên, tranh vẽ lúc hoàng hôn. Đuốc bên cổng, rương ở sân trong.',
       'Oblique autumn citadel painted at sunset. Torches at the gate and a chest inside.',
     ),
@@ -160,7 +175,7 @@ function prompts(mode: DesignMode) {
     ),
   ];
 }
-type Saved = { id: string; revision: string; game?: string; scene: Scene };
+type Saved = { id: string; revision: string; game?: string; scene: Scene; upgrade?: boolean };
 type Preview = { scene: Scene; summary: string };
 type MapStudioProps = {
   scan: GameScan;
@@ -169,7 +184,45 @@ type MapStudioProps = {
   modified: (dirty: boolean) => void;
   beforeLeave: () => Promise<boolean>;
 };
-export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudioProps) {
+// Keep the shared genre indices stable for older files.
+const galleryGenres = ['adventure', 'valley', ...genres.filter((g) => g !== 'adventure' && g !== 'valley')] as const;
+
+export function MapStudio(props: MapStudioProps) {
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    loadArt().then(
+      () => {
+        if (active) setReady(true);
+      },
+      (error) => {
+        console.error(error);
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+  if (failed)
+    return (
+      <p role="alert">
+        {tr('Không tải được hình vẽ bản đồ.', 'Map artwork could not be loaded.')}{' '}
+        <button
+          onClick={() => {
+            setFailed(false);
+            retry((n) => n + 1);
+          }}
+        >
+          {tr('Thử lại', 'Try again')}
+        </button>
+      </p>
+    );
+  return ready ? <MapEditor {...props} /> : <p>{tr('Đang tải tranh bản đồ…', 'Loading map artwork…')}</p>;
+}
+function MapEditor({ scan, current, go, modified, beforeLeave }: MapStudioProps) {
   const brain = useContext(BrainContext)!;
   const [scene, setScene] = useState<Scene>(() => ({ name: 'Willow Vale', map: generate(initial), skins: {} }));
   const [past, setPast] = useState<Scene[]>([]),
@@ -185,11 +238,15 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
     [showObjects, show] = useState(true);
   const [samples, setSamples] = useState<Sample[]>([]);
   const [filter, setFilter] = useState('');
+  const gallery = useRef<HTMLDivElement>(null);
   const genreFilter = searchKey(filter);
   const [lastPack, setPack] = useState(0);
+  const [playing, play] = useState(false);
   const [camera, setCamera] = useState<CameraMode>();
   const [mode, selectMode] = useState<DesignMode>('new'),
     [brief, describe] = useState('');
+  const [direction, setDirection] = useState('');
+  const [genreChoice, chooseGenre] = useState<Genre | 'current' | ''>('');
   const [locks, pin] = useState<LockKey[]>([]);
   const [focus, maximize] = useState(false);
   const [idea, nextIdea] = useState(0);
@@ -205,10 +262,11 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
     request = useRef(0);
   const { ticket } = scan;
   const { map } = scene;
+  const targetGenre = mode !== 'new' ? undefined : genreChoice === 'current' ? map.genre : genreChoice || undefined;
   const thumbs = useMemo(presets, []);
   const swatches = useMemo(stylePreviews, []);
   const canUpdate = saved?.game === scan.game.dir;
-  const clean = canUpdate && saved?.scene === scene;
+  const clean = canUpdate && saved?.scene === scene && !saved.upgrade;
   const dirty = !!draft || scene !== (saved?.scene ?? original.current);
   useEffect(() => modified(dirty), [modified, dirty]);
   const clear = () => {
@@ -236,15 +294,21 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
   function rebuild(patch: Partial<Settings>) {
     if (patch.genre) {
       patch.projection = defaultProjection(patch.genre);
-      patch.theme = suggestedTheme[patch.genre] ?? map.theme;
+      patch.theme = suggestedTheme[patch.genre];
+      chooseGenre('current');
+      selectMode('new');
+      setZoom(1);
+      show(true);
+      editor.reset();
     }
     commit({ ...scene, map: generate({ ...map, ...patch }) });
     if (patch.cols) setZoom(1);
   }
+  const active = draft && !compare ? draft.scene : scene;
   const editor = useMapTools({
-    cells: map[layer],
-    seed: map.seed,
-    cols: map.cols,
+    cells: active.map[layer],
+    seed: active.map.seed,
+    cols: active.map.cols,
     tileCount: layer === 'terrain' ? ground.length : props.length,
     markers: layer === 'objects' ? [4, 5] : [],
     initialGrid: false,
@@ -266,15 +330,24 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
       redo: future.length ? () => travel(true) : undefined,
     },
   });
-  const locked = !!busy || !!draft;
-  const active = draft && !compare ? draft.scene : scene;
+  const locked = !!busy || !!draft || playing;
   const view = useMemo(
     () => (editor.draft && !locked ? { ...active.map, [layer]: editor.draft } : active.map),
     [active.map, editor.draft, locked, layer],
   );
+  useEffect(() => {
+    const list = gallery.current;
+    const item = list?.querySelector('button[aria-pressed=true]');
+    if (!list || !item) return;
+    const bounds = list.getBoundingClientRect(),
+      card = item.getBoundingClientRect();
+    if (card.bottom > bounds.bottom) list.scrollTop += card.bottom - bounds.bottom;
+    else if (card.top < bounds.top) list.scrollTop += card.top - bounds.top;
+  }, [view.genre, filter]);
   const atlas = useMemo(
-    () => makeAtlas(view.theme, active.skins, view.projection === 'side', view.style, view.light),
-    [view.theme, view.projection, view.style, view.light, active.skins],
+    () =>
+      makeAtlas(view.theme, active.skins, view.projection === 'side', view.style, view.light, view.genre, view.design),
+    [view.theme, view.projection, view.style, view.light, view.genre, view.design, active.skins],
   );
   const images = useMemo(() => slots.map((s) => extract(atlas, sampleIndex(s)).toDataURL()), [atlas]);
   const names = tileNames(),
@@ -293,11 +366,20 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
   const canvasRef = editor.canvasRef;
   const isoTiles = useMemo(() => {
     if (view.projection !== 'iso' && view.projection !== 'oblique') return null;
-    const img = isoAtlas(ctx2(atlas).getImageData(0, 0, atlas.width, atlas.height).data, view.projection === 'oblique');
+    const img = isoAtlas(
+      ctx2(atlas).getImageData(0, 0, atlas.width, atlas.height).data,
+      view.projection === 'oblique',
+      view,
+      active.skins,
+    );
     const tiles = make(img.w, img.h);
     ctx2(tiles).putImageData(new ImageData(img.data, img.w, img.h), 0, 0);
     return tiles;
-  }, [atlas, view.projection]);
+  }, [atlas, view.projection, active.skins, view.landscape]);
+  const surface = useMemo(
+    () => terrainCanvas(view, active.skins, atlas, !!isoTiles),
+    [view.terrain, view.cols, view.rows, view.seed, atlas, isoTiles, active.skins],
+  );
   // Keep the existing light field while dragging. Recalculate when a stroke commits.
   const visibleObjects = showObjects || !!draft;
   const light = useMemo(
@@ -306,30 +388,38 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
   );
   const artwork = useMemo(() => {
     if (isoTiles) {
+      const painted = visibleObjects && objectCanvas(view, active.skins, atlas, true);
       const { width, height } = view.projection === 'oblique' ? obliqueBounds(view) : isoBounds(view);
       const c = make(width, height),
         g = ctx2(c);
-      walkIso(view, visibleObjects, (id, x, y) =>
-        g.drawImage(
-          isoTiles,
-          (id % atlasCols) * isoSize,
-          Math.floor(id / atlasCols) * isoSize,
-          isoSize,
-          isoSize,
-          x,
-          y,
-          isoSize,
-          isoSize,
-        ),
+      walkIso(
+        view,
+        visibleObjects && !painted,
+        (id, x, y) =>
+          g.drawImage(
+            isoTiles,
+            (id % atlasCols) * isoSize,
+            Math.floor(id / atlasCols) * isoSize,
+            isoSize,
+            isoSize,
+            x,
+            y,
+            isoSize,
+            isoSize,
+          ),
+        () => {
+          if (surface) g.drawImage(surface, 0, 0);
+          if (painted) g.drawImage(painted, 0, 0);
+        },
       );
       drawLighting(g, light);
       return c;
     }
     const c = make(view.cols * unit, view.rows * unit);
-    drawMap(ctx2(c), view, atlas, visibleObjects, active.skins, false);
+    drawMap(ctx2(c), view, atlas, visibleObjects, active.skins, false, surface);
     drawLighting(ctx2(c), light);
     return c;
-  }, [view, atlas, isoTiles, visibleObjects, active.skins, light]);
+  }, [view, atlas, isoTiles, visibleObjects, active.skins, light, surface]);
   useEffect(() => {
     const c = canvasRef.current;
     if (!c) return;
@@ -375,20 +465,33 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
     const skins: Skins = {};
     for (const key of slots)
       if (labels[key]) skins[key] = { name: labels[key]!, image: extract(image, sampleIndex(key)) };
-    const next = { map: { ...map, style: map.style ?? 'pixel', light: map.light ?? 'day' }, name: data.name, skins };
+    const next = {
+      map: { ...map, landscape: 2 as const, style: map.style ?? 'pixel', light: map.light ?? 'day' },
+      name: data.name,
+      skins,
+    };
     setScene(next);
-    remember({ id, scene: next, revision: data.revision, game: data.linked ? scan.game.dir : undefined });
+    remember({
+      id,
+      scene: next,
+      revision: data.revision,
+      game: data.linked ? scan.game.dir : undefined,
+      upgrade: map.landscape !== 2 && map.style === 'storybook' && map.projection !== 'side',
+    });
     setCamera(undefined);
     setPast([]);
     setFuture([]);
     setZoom(1);
     editor.reset();
     clear();
+    chooseGenre('');
+    setDirection('');
     selectMode('edit');
   }
   const initialized = useRef(false);
   useEffect(() => {
     live.current = ticket;
+    play(false);
     clear();
     wait('');
     undoExport('');
@@ -443,8 +546,11 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
       g.imageSmoothingEnabled = false;
       samples.forEach((s, i) => g.drawImage(s.image, i * 64, 0, 64, 64));
       const options = {
-        text: brief.trim(),
+        text: [brief.trim(), direction.trim() && tr('Mỹ thuật mong muốn · ', 'Art direction · ') + direction.trim()]
+          .filter(Boolean)
+          .join('\n'),
         mode,
+        targetGenre,
         locks,
         map,
         brain: brain.choice,
@@ -456,7 +562,7 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
       if (!valid()) return;
       const response = await api().mapPlan(ticket, options);
       if (valid()) {
-        propose(composePlan(response, scene, mode, samples, locks));
+        propose(composePlan(response, scene, mode, samples, locks, targetGenre, true));
         setCamera(undefined);
         maximize(false);
         setZoom(1);
@@ -500,17 +606,41 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
     styleNames()[styles.indexOf(style)],
     lightNames()[lights.indexOf(view.light ?? 'day')],
   ];
+  const resized = draft && (draft.scene.map.cols !== map.cols || draft.scene.map.rows !== map.rows);
   const delta = draft
     ? draft.scene.map.terrain.filter((t, i) => t !== map.terrain[i] || draft.scene.map.objects[i] !== map.objects[i])
         .length
     : 0;
   return (
     <div className={'ms' + (focus ? ' ms-focus' : '')} onKeyDown={locked || preview ? undefined : editor.keyDown}>
+      {playing && (
+        <PlayView
+          map={active.map}
+          atlas={atlas}
+          isoTiles={isoTiles}
+          skins={active.skins}
+          name={active.name}
+          back={() => play(false)}
+        />
+      )}
       <section className="ms-left">
         <fieldset disabled={locked}>
           <label className="ms-library-title">
             <b>{tr('Thể loại', 'Genre')}</b>
-            <small>{genreNames()[genres.indexOf(view.genre)]}</small>
+            <select
+              aria-label={tr('Đổi thể loại', 'Change genre')}
+              value={view.genre}
+              onChange={(e) => {
+                setFilter('');
+                rebuild({ genre: e.target.value as Genre });
+              }}
+            >
+              {genres.map((genre, i) => (
+                <option key={genre} value={genre}>
+                  {genreNames()[i]}
+                </option>
+              ))}
+            </select>
           </label>
           <input
             type="search"
@@ -519,9 +649,10 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
           />
-          <div className="ms-genres" key={filter}>
-            {genres.map(
-              (genre, i) =>
+          <div className="ms-genres" key={filter} ref={gallery}>
+            {galleryGenres.map((genre) => {
+              const i = genres.indexOf(genre);
+              return (
                 genreKeywords[i].includes(genreFilter) && (
                   <button
                     key={genre}
@@ -533,8 +664,9 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                     <img src={thumbs[i]} alt="" />
                     {genreNames()[i]}
                   </button>
-                ),
-            )}
+                )
+              );
+            })}
             {!genreKeywords.some((name) => name.includes(genreFilter)) && (
               <small>{tr('Không tìm thấy thể loại.', 'No matching genres.')}</small>
             )}
@@ -602,7 +734,7 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
             {tr('Kích thước', 'Grid size')}
             <select
               aria-label={tr('Kích thước', 'Grid size')}
-              value={map.cols}
+              value={view.cols}
               onChange={(e) => {
                 const [cols, rows] = layouts.find((s) => s[0] === +e.target.value)!;
                 rebuild({ cols, rows });
@@ -619,10 +751,10 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
             {tr('Mật độ', 'Density')}
             <select
               aria-label={tr('Mật độ', 'Density')}
-              value={map.density}
+              value={view.density}
               onChange={(e) => rebuild({ density: +e.target.value })}
             >
-              {Array.from(new Set([0, 25, 55, 80, 100, map.density]))
+              {Array.from(new Set([0, 25, 55, 80, 100, view.density]))
                 .sort((a, b) => a - b)
                 .map((n) => (
                   <option key={n} value={n}>
@@ -631,10 +763,29 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                 ))}
             </select>
           </label>
-          <MapSeed seed={map.seed} generate={(seed) => rebuild({ seed })} />
+          <MapSeed seed={view.seed} generate={(seed) => rebuild({ seed })} />
           <button className="st-btn" onClick={() => rebuild({ seed: (map.seed % 999) + 1 })}>
             <Dices size={15} />
             {tr('Đổi bố cục', 'Shuffle layout')}
+          </button>
+          <button
+            className="st-btn"
+            onClick={() => {
+              const terrain = map.terrain.map<number>(() => (track ? 3 : 0));
+              const objects = map.objects.map(() => 0);
+              if (side) terrain.fill(1, (map.rows - 2) * map.cols);
+              const row = side ? map.rows - 3 : Math.floor(map.rows / 2);
+              objects[row * map.cols + 1] = 4;
+              objects[(row + 1) * map.cols - 2] = 5;
+              commit({ ...scene, map: { ...map, terrain, objects, density: 0 } });
+              setCamera(undefined);
+              editor.reset();
+              editor.select(1);
+              setLayer('terrain');
+              show(true);
+            }}
+          >
+            {tr('Vẽ từ nền trống', 'Start with a blank map')}
           </button>
           <p>
             {tr(
@@ -666,11 +817,13 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
               if (!(await beforeLeave())) return;
               if (!id) {
                 remember(undefined);
+                setDirection('');
                 setScene(original.current);
                 setCamera(undefined);
                 editor.reset();
                 setPast([]);
                 setFuture([]);
+                chooseGenre('');
                 selectMode('new');
                 setZoom(1);
                 clear();
@@ -688,6 +841,19 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                 </option>
               ))}
           </select>
+          <button
+            className="st-btn cta ms-try"
+            disabled={!!busy || !!editor.draft || noRoute}
+            onClick={() => play(true)}
+            title={
+              noRoute
+                ? tr('Sửa đường đi trước khi chơi', 'Repair the route first')
+                : tr('Chơi ngay cả khi chưa lưu', 'Play before saving')
+            }
+          >
+            <Gamepad2 size={17} />
+            {tr('Chơi thử', 'Playtest')}
+          </button>
           <button
             className="st-tool"
             aria-label={tr('Toàn khung', 'Focus view')}
@@ -898,10 +1064,7 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                   )
                 : tr('Kiểm tra điểm đầu, đích và các ô chặn đường.', 'Check start, exit and blocked cells.')
             : side
-              ? tr(
-                  'Đi cảnh · Xem va chạm, kiểm tra bước nhảy trong game.',
-                  'Platformer · Inspect collision, test jumps in your game.',
-                )
+              ? tr('Đi cảnh · Chọn Chơi thử để kiểm tra bước nhảy.', 'Platformer · Choose Playtest to test jumps.')
               : (view.genre === 'circuit'
                   ? tr('Qua các mốc pha lê', 'Via crystal checkpoints')
                   : view.genre === 'defense'
@@ -934,9 +1097,16 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
               </b>
               <p>{appearance.slice(1).join(' · ')}</p>
               <strong>
-                {delta} {tr('ô thay đổi', 'changed cells')} ·{' '}
-                {slots.filter((s) => draft.scene.skins[s] !== scene.skins[s]).length} {tr('mẫu mới', 'new skins')}
+                {resized
+                  ? map.cols + ' × ' + map.rows + ' → ' + draft.scene.map.cols + ' × ' + draft.scene.map.rows
+                  : delta + tr(' ô thay đổi', ' changed cells')}{' '}
+                · {slots.filter((s) => draft.scene.skins[s] !== scene.skins[s]).length} {tr('mẫu mới', 'new skins')}
               </strong>
+              {active.map.design && (
+                <p>
+                  {active.map.design.name} · {active.map.design.assets.length} {tr('asset riêng', 'custom assets')}
+                </p>
+              )}
               {draft.summary && <p>{draft.summary}</p>}
               {invalidDraft && (
                 <p className="ms-warn">
@@ -966,6 +1136,7 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                     commit(draft.scene);
                     propose(undefined);
                     toggle(false);
+                    chooseGenre('current');
                     selectMode('edit');
                     show(true);
                   }}
@@ -995,6 +1166,33 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                       {tr('Mỹ thuật', 'Restyle')}
                     </button>
                   </div>
+                  <label className="ms-genre-target">
+                    {tr('Thể loại nháp', 'Draft genre')}
+                    <select
+                      aria-label={tr('Thể loại nháp', 'Draft genre')}
+                      value={mode === 'new' ? (targetGenre ?? '') : 'keep'}
+                      onChange={(e) => {
+                        chooseGenre(e.target.value as Genre | '');
+                        selectMode('new');
+                      }}
+                    >
+                      {mode !== 'new' && <option value="keep">{tr('Giữ ', 'Keep ') + appearance[0]}</option>}
+                      <option value="">{tr('Theo mô tả', 'From brief')}</option>
+                      {genres.map((genre, i) => (
+                        <option key={genre} value={genre}>
+                          {genreNames()[i]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <input
+                    type="text"
+                    aria-label={tr('Chỉ dẫn mỹ thuật', 'Art direction')}
+                    placeholder={tr('Mỹ thuật tự do · thủy mặc, chibi, neon…', 'Custom art · ink wash, chibi, neon…')}
+                    value={direction}
+                    maxLength={320}
+                    onChange={(e) => setDirection(e.target.value)}
+                  />
                   <textarea
                     rows={4}
                     maxLength={2000}
@@ -1004,7 +1202,14 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                       'Autumn river town with two bridges and a hidden chest on the eastern island…',
                     )}
                     value={brief}
-                    onChange={(e) => describe(e.target.value)}
+                    onChange={(e) => {
+                      const text = e.target.value;
+                      if (mode === 'edit' && !requestsNewMap(brief) && requestsNewMap(text)) {
+                        chooseGenre('');
+                        selectMode('new');
+                      }
+                      describe(text);
+                    }}
                   />
                   <button
                     className="ms-inspire"
@@ -1022,16 +1227,15 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                       {tr('Giữ nguyên khi AI thiết kế', 'Keep unchanged')}
                     </small>
                     {lockKeys.map((key, i) => {
-                      const fixed = key === 'genre' && mode !== 'new';
+                      if (key === 'genre') return null;
                       return (
                         <button
                           key={key}
-                          disabled={fixed}
                           aria-label={tr('Giữ nguyên ', 'Keep ') + appearance[i]}
-                          aria-pressed={fixed || locks.includes(key)}
+                          aria-pressed={locks.includes(key)}
                           onClick={() => pin(locks.includes(key) ? locks.filter((k) => k !== key) : [...locks, key])}
                         >
-                          {fixed || locks.includes(key) ? <LockKeyhole size={11} /> : null}
+                          {locks.includes(key) ? <LockKeyhole size={11} /> : null}
                           {appearance[i]}
                         </button>
                       );
@@ -1054,12 +1258,12 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                         )
                       : mode === 'new'
                         ? tr(
-                            'AI chọn bố cục và điểm nhấn. Studio tìm ô trống có thể đi tới để đặt vật thể.',
-                            'AI plans the layout and landmarks. Studio places them on reachable, empty tiles.',
+                            'CLI agent dựng map, vẽ nhân vật và bộ asset. Chơi thử ngay trước khi dùng bản nháp.',
+                            'Your CLI agent designs the map, hero and assets. Play before applying.',
                           )
                         : tr(
-                            'AI dùng hai lớp ô và tuyến hiện tại để sửa đúng vùng.',
-                            'AI uses both grids and the current route for targeted edits.',
+                            'Sửa trên bố cục hiện tại. Chọn thể loại nháp khác để dựng mới.',
+                            'Edit the current layout. Choose another draft genre to generate a new one.',
                           )}{' '}
                     {tr(
                       'Gửi mô tả, ảnh map và mẫu đã chọn khi tạo nháp.',
@@ -1074,7 +1278,7 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                 ) : (
                   <button
                     className="st-btn cta"
-                    disabled={locked || !brief.trim() || !brain.choice || !!brain.problem}
+                    disabled={locked || (!brief.trim() && !direction.trim()) || !brain.choice || !!brain.problem}
                     onClick={ask}
                   >
                     <Sparkles size={15} />
@@ -1086,6 +1290,24 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
           )}
           {tab === 'assets' && (
             <fieldset disabled={locked}>
+              <MapKit
+                map={map}
+                atlas={atlas}
+                skins={scene.skins}
+                update={(design) => commit({ ...scene, map: { ...map, design } })}
+                store={(name, image) =>
+                  void run('save', async (valid) => {
+                    const bytes = await png(image);
+                    if (!valid()) return;
+                    await api().importImage(bytes, name, { set: scene.name, pixel: map.style === 'pixel' });
+                    const items = await api().list();
+                    if (valid()) {
+                      list(items);
+                      tell(tr('Đã lưu asset vào thư viện', 'Saved asset to library'));
+                    }
+                  })
+                }
+              />
               <Assets
                 key={ticket}
                 scan={scan}
@@ -1123,6 +1345,14 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
                   {tr(
                     'Có thêm ảnh góc xiên, bộ ô riêng và thông số chiếu trong JSON.',
                     'Includes an oblique PNG, projected tileset and projection parameters in JSON.',
+                  )}
+                </p>
+              )}
+              {surface && (
+                <p>
+                  {tr(
+                    'Trong Tiled, ẩn landscape và scenery, bật objects để sửa từng ô. Xuất lại từ Studio để cập nhật lớp ảnh.',
+                    'In Tiled, hide landscape and scenery and show objects to edit tiles. Export again from Studio to refresh the artwork.',
                   )}
                 </p>
               )}
@@ -1232,6 +1462,14 @@ export function MapStudio({ scan, current, go, modified, beforeLeave }: MapStudi
           )}
           {saved && !canUpdate && (
             <p>{tr('Lưu bản sao để dùng map này trong game đang chọn.', 'Save a copy for this game.')}</p>
+          )}
+          {saved?.upgrade && canUpdate && !dirty && (
+            <p>
+              {tr(
+                'Đang xem nét vẽ mới. Lưu hoặc tạo bản sao để xuất như hình.',
+                'Updated artwork preview. Save or make a copy to export this look.',
+              )}
+            </p>
           )}
           <button className="st-btn cta" disabled={locked || !scene.name.trim() || clean} onClick={() => save(false)}>
             <Save size={14} />

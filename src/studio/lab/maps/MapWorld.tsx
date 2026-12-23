@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RotateCcw } from 'lucide-react';
 import { tr } from '../UI';
 import { atlasCols, unit, props, sideScroller, tileIndex, type Layout } from '../mapLayout';
-import { colors, skyImage, type Skins } from './art';
+import { colors, skyImage, terrainCanvas, type Skins } from './art';
 import { move, solid, spawn } from './walk';
 import { obstacle, scenery } from './obstacles';
 import { atmosphere } from './atmosphere';
@@ -48,6 +48,22 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
   const stone = p[8],
     rnd = random(m.seed);
   const side = sideScroller(m.genre);
+  // One continuous material covers meadows, water and paths in all four
+  // cameras. Walls, bridges and imported tiles keep their own geometry.
+  const floor = !side && terrainCanvas(m, skins, atlas, false, false);
+  let floorTexture: T.CanvasTexture | undefined;
+  if (floor) {
+    floorTexture = new T.CanvasTexture(floor);
+    floorTexture.colorSpace = T.SRGBColorSpace;
+    const plane = new T.Mesh(
+      new T.PlaneGeometry(m.cols, m.rows),
+      new T.MeshLambertMaterial({ map: floorTexture, alphaTest: 0.5 }),
+    );
+    plane.position.set(m.cols / 2, 0.004, m.rows / 2);
+    plane.rotation.x = -Math.PI / 2;
+    plane.receiveShadow = true;
+    scene.add(plane);
+  }
   const dummy = new T.Object3D(),
     billboards: T.InstancedMesh[] = [];
   function add(
@@ -109,7 +125,7 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
       if (sprite >= 0) add('sprite', sprite, x, y, 0.65, 1, 1, 1);
       continue;
     }
-    const top = t === 1 ? 1.5 : t === 2 ? -0.09 : t === 5 ? 0.055 : 0;
+    const top = t === 1 ? 1.5 : t === 2 && !floor ? -0.09 : t === 5 ? 0.055 : 0;
     add('box', id, x, (top - 0.42) / 2, z, 1, top + 0.42, 1);
     if (
       ((t === 6 && !skins.grass) || (t === 0 && !skins.ground && rnd() < 0.09)) &&
@@ -124,19 +140,26 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
     }
     if (prop === 'empty') continue;
     if (t !== 2) add('shadow', '#181432', x, top + 0.012, z, 0.9, 1, 0.66);
-    const solidModel = !skins[prop];
+    const custom = !skins[prop] && m.design?.assets.find((a) => a.role === prop);
+    const solidModel = !skins[prop] && !custom;
     if (solidModel && prop === 'start' && (mode === 'first' || mode === 'third')) {
       // A flat ring keeps the flag from cutting through the player at spawn.
       add('cylinder', '#48efdd', x, top + 0.016, z, 0.84, 0.03, 0.84);
       add('cylinder', stone, x, top + 0.024, z, 0.61, 0.03, 0.61);
     } else {
-      if (solidModel && (obstacle(prop, p, x, top, z, add, m.theme === 'frost', i) || scenery(prop, x, top, z, add)))
+      if (
+        solidModel &&
+        (obstacle(prop, p, x, top, z, add, m.theme === 'frost', sprite, m.genre === 'valley') ||
+          scenery(prop, x, top, z, add))
+      )
         continue;
-      const scale = ['windmill', 'crane', 'reactor', 'portal', 'door', 'lamp'].includes(prop)
-        ? 1.48
-        : ['wheat', 'mushroom', 'coin', 'pumpkin', 'key'].includes(prop)
-          ? 0.67
-          : 1;
+      const scale = custom
+        ? custom.size / unit
+        : ['windmill', 'crane', 'reactor', 'portal', 'door', 'lamp'].includes(prop)
+          ? 1.48
+          : ['wheat', 'mushroom', 'coin', 'pumpkin', 'key'].includes(prop)
+            ? 0.67
+            : 1;
       add('sprite', sprite, x, top + scale * 0.45, z, scale, scale, 1);
     }
   }
@@ -169,7 +192,7 @@ function geometry(scene: T.Scene, { map: m, atlas, skins, mode }: Props) {
       mesh.instanceMatrix.needsUpdate = true;
     }
   };
-  return { face, tex };
+  return { face, tex, floorTexture };
 }
 
 // Simple original explorer, facing down the local -Z axis.
@@ -407,6 +430,7 @@ function mount(canvas: HTMLCanvasElement, props: Props) {
       }
     });
     world.tex.dispose();
+    world.floorTexture?.dispose();
     backdrop?.dispose();
     clearSky();
     renderer.dispose();

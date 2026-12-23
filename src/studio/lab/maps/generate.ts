@@ -1,5 +1,5 @@
 import { random } from '../terrain';
-import { props, defaultProjection, type Prop, type Layout, type Settings } from '../mapLayout';
+import { props, defaultProjection, traceRoad, type Prop, type Layout, type Settings } from '../mapLayout';
 
 type Point = [number, number];
 export const initial: Settings = {
@@ -20,7 +20,13 @@ export function generate(settings: Settings): Layout {
     d = density / 100;
   const terrain = Array<number>(w * h).fill(0),
     objects = Array<number>(w * h).fill(0);
-  const map = { ...settings, projection: settings.projection ?? defaultProjection(genre), terrain, objects };
+  const map: Layout = {
+    ...settings,
+    landscape: 2,
+    projection: settings.projection ?? defaultProjection(genre),
+    terrain,
+    objects,
+  };
   const roll = (n: number) => Math.floor(rnd() * n);
   const point = (x: number, y: number): Point => [Math.round(x * (w - 1)), Math.round(y * (h - 1))];
   const index = ([x, y]: Point) => y * w + x;
@@ -45,33 +51,222 @@ export function generate(settings: Settings): Layout {
     for (let n = 1; n < points.length; n++) {
       const [x, y] = points[n - 1],
         [a, b] = points[n];
-      const count = Math.max(1, Math.abs(x - a), Math.abs(y - b));
-      let prior = x;
-      for (let k = 0; k <= count; k++) {
-        const col = Math.round(x + ((a - x) * k) / count),
-          row = Math.round(y + ((b - y) * k) / count);
-        for (const u of [prior, col]) {
-          if (tile === 3 && !r && [2, 5].includes(terrain[row * w + u])) area([u, row], 0, 0, 5);
-          else area([u, row], r, r, tile, true);
-        }
-        prior = col;
-      }
+      traceRoad(x, y, a, b, (col, row) => {
+        const bridge = tile === 3 && !r && [2, 5].includes(terrain[row * w + col]);
+        area([col, row], r, r, bridge ? 5 : tile, true);
+      });
     }
   }
+  // A low-frequency field keeps trees in stands, with clearings between them.
+  // Keep its phase independent of the number of decorations.
+  const woodland = (x: number, y: number) =>
+    Math.sin(x * 0.39 + y * 0.25 + seed) +
+    Math.cos(y * 0.58 - x * 0.23 - seed * 2.3) +
+    0.56 * Math.sin(x * 0.83 + y * 0.72 + seed * 0.7);
   const decor = () =>
     each((x, y, i) => {
       const v = terrain[i];
       if (objects[i] || ![0, 4, 6, 7].includes(v)) return;
       const edge = Math.min(x, w - 1 - x, y, h - 1 - y);
-      if (rnd() < d * (edge === 0 ? 0.88 : edge === 1 ? 0.48 : v === 6 ? 0.46 : 0.13)) objects[i] = rnd() < 0.8 ? 1 : 2;
-      else if (rnd() < d * 0.038) objects[i] = [6, 7, 9][roll(3)];
+      const cover = (v === 6 ? 0.59 : v === 4 ? 0.07 : 0.16) + Math.max(0, 2 - edge) * 0.24;
+      if (rnd() < d * Math.max(0, cover + woodland(x, y) * 0.18)) at(x, y, v === 4 || rnd() < 0.17 ? 'rock' : 'tree');
     });
   function meadows() {
-    for (let k = 0; k < (w * h) / 42; k++) area([roll(w), roll(h)], 1 + roll(5), 1 + roll(3), rnd() < 0.7 ? 6 : 7);
+    each((x, y, i) => {
+      const cover = woodland(x, y);
+      terrain[i] = cover > 0.48 ? 6 : cover < -1.94 ? 7 : 0;
+    });
+  }
+  // Branching footpaths follow smooth arcs between landmarks. Only the
+  // centreline crosses the stream so bridges always have a single deck.
+  function trail(points: Point[]) {
+    const line: Point[] = [points[0]];
+    for (let n = 1; n < points.length; n++) {
+      const [x, y] = points[n - 1],
+        [u, v] = points[n];
+      const length = Math.max(1, Math.hypot(u - x, v - y));
+      const bend = (rnd() - 0.5) * Math.min(length * 0.5, 5);
+      for (let k = 1; k <= length; k++) {
+        const t = k / length,
+          offset = (Math.sin(t * Math.PI) * bend) / length;
+        const col = Math.max(0, Math.min(w - 1, Math.round(x + (u - x) * t - (v - y) * offset)));
+        const row = Math.max(0, Math.min(h - 1, Math.round(y + (v - y) * t + (u - x) * offset)));
+        line.push([col, row]);
+      }
+      line.push([u, v]);
+    }
+    // Keep the curved guide on dry land. Detour around a river bend instead
+    // of converting its shoreline into a diagonal staircase of bridge tiles.
+    const dry = (i: number) => terrain[i] !== 2 && terrain[i] !== 5;
+    let last = index(line[0]);
+    terrain[last] = 3;
+    for (const p of line) {
+      const target = index(p);
+      if (target === last || !dry(target)) continue;
+      const parent = new Map<number, number>([[last, last]]);
+      const queue = [last];
+      for (const i of queue) {
+        if (parent.has(target)) break;
+        for (const j of [i - w, i + w, i + 1, i - 1]) {
+          if (j < 0 || j >= terrain.length || Math.abs((j % w) - (i % w)) > 1 || !dry(j) || parent.has(j)) continue;
+          parent.set(j, i);
+          queue.push(j);
+        }
+      }
+      if (!parent.has(target)) continue;
+      for (let i = target; i !== last; i = parent.get(i)!) terrain[i] = 3;
+      last = target;
+    }
+  }
+  function riverside() {
+    meadows();
+    const phase = rnd() * Math.PI * 2 + seed;
+    const centers = Array.from({ length: h }, (_, y) => {
+      const s = y / h;
+      return w * (0.5 + 0.075 * Math.sin(phase + 7 * s) + 0.035 * Math.sin(phase * 2 + 14 * s));
+    });
+    each((x, y, i) => {
+      const dist = Math.abs(x - centers[y]);
+      const radius = Math.max(1.1, w * (0.045 + 0.015 * Math.sin(phase + y * 0.43)));
+      if (dist <= radius) terrain[i] = 2;
+      else if (dist <= radius + 0.85 && woodland(x, y) > -0.5) terrain[i] = 4;
+    });
+    return centers;
   }
   let start = point(0.08, 0.76),
     end = point(0.91, 0.19);
-  if (genre === 'citadel') {
+  if (genre === 'valley' || genre === 'adventure' || genre === 'town') {
+    const valley = genre === 'valley',
+      town = genre === 'town';
+    const river = riverside();
+    const village = point(0.21 + rnd() * 0.05, 0.66 + rnd() * 0.1);
+    const hill = point(0.76 + rnd() * 0.05, 0.21 + rnd() * 0.09);
+    const grove = point(0.14 + rnd() * 0.12, 0.18 + rnd() * 0.1);
+    const shore = point(0.76 + rnd() * 0.09, 0.71 + rnd() * 0.09);
+    const ford = Math.round(h * (0.44 + rnd() * 0.16));
+    const banks = (y: number): [Point, Point] => {
+      let a = Math.round(river[y]),
+        b = a;
+      while (terrain[y * w + a] === 2) a--;
+      while (terrain[y * w + b] === 2) b++;
+      return [
+        [a, y],
+        [b, y],
+      ];
+    };
+    start = point(0.08, 0.81);
+    end = valley ? hill : point(0.92, 0.15);
+    const pond = point(town ? 0.9 : 0.78, town ? 0.5 : 0.88);
+    area(pond, Math.floor(w * 0.1), Math.max(1, Math.floor(h * 0.08)), 2);
+    area([pond[0] - 2, pond[1] - 1], Math.floor(w * 0.065), Math.floor(h * 0.07), 2);
+    const wide = Math.max(2, Math.round(w * 0.102));
+    const deep = Math.max(1, Math.round(h * 0.092));
+    area(village, wide, deep, 0);
+    area(hill, wide, deep, 0);
+    area(grove, 2, 1, 0);
+    area(shore, 1, 1, 0);
+    const [west, east] = banks(ford);
+    if (valley) {
+      area(hill, Math.min(3, wide), 2, 4);
+      area(hill, 1, 1, 3);
+    }
+    trail([start, village, west]);
+    road([west, east]);
+    trail([east, point(0.69, 0.43), hill, end]);
+    trail([village, point(0.12, 0.46), grove]);
+    trail([east, shore, point(0.91, 0.57), hill]);
+    if (town || valley) {
+      const [a, b] = banks(Math.round(h * (town ? 0.74 : 0.21)));
+      trail([town ? village : grove, a]);
+      road([a, b]);
+      trail([b, town ? shore : hill]);
+    }
+    if (town) {
+      // Build frontage on either side of two neighbourhood streets.
+      for (const [cx, cy] of [grove, village, hill, shore]) {
+        const r = Math.max(2, Math.floor(w * 0.12));
+        for (let u = cx - r; u <= cx + r; u++) {
+          if (![2, 5].includes(terrain[cy * w + u])) terrain[cy * w + u] = 3;
+        }
+        for (let x = cx - r; x <= cx + r; x += 3) {
+          for (const dir of [-1, 1]) {
+            const y = cy + dir * 2,
+              i = y * w + x;
+            if (y < 0 || y >= h || [2, 3, 5].includes(terrain[i]) || rnd() > 0.54 + d * 0.46) continue;
+            terrain[i] = 7;
+            at(x, y, 'house');
+            if (![2, 5].includes(terrain[i - dir * w])) terrain[i - dir * w] = 3;
+          }
+        }
+      }
+    }
+    // Scatter solid props around each site, leaving its paths unobstructed.
+    const near = ([cx, cy]: Point, key: Prop, dx: number, dy: number) => {
+      for (const [u, v] of [
+        [0, 0],
+        [1, 0],
+        [-1, 0],
+        [0, -1],
+        [0, 1],
+        [1, -1],
+        [-1, -1],
+      ]) {
+        const x = cx + dx + u,
+          y = cy + dy + v,
+          i = y * w + x;
+        if (x < 0 || x >= w || y < 0 || y >= h || objects[i] || [2, 3, 5].includes(terrain[i])) continue;
+        at(x, y, key);
+        return;
+      }
+    };
+    for (const s of [-1, 1]) {
+      if (!town) near(village, 'house', s * Math.min(wide, 3), -2);
+      near(hill, valley ? 'tower' : 'tree', (valley && w >= 32 ? 3 : 2) * s, -1);
+      near(hill, valley ? 'lamp' : 'banner', 2 * s, 1);
+      if (valley) near(hill, 'tree', 3 * s, -2);
+    }
+    near(village, 'well', -1, 2);
+    near(village, 'sign', -3, 0);
+    near(grove, town ? 'windmill' : valley ? 'house' : 'tent', -1, -1);
+    near(shore, town ? 'crane' : 'rock', 1, -1);
+    if (valley) {
+      near(hill, 'house', -1, -Math.min(3, hill[1] - 1));
+      near(grove, 'crystal', 1, -1);
+      near(village, 'tree', 0, -2);
+      for (const bank of [west, east]) near(bank, 'lamp', 0, -1);
+    }
+    place(village, 'npc');
+    place(grove, town ? 'npc' : valley ? 'key' : 'campfire');
+    place(shore, 'chest');
+    place(west, 'sign');
+    if (!valley) place(hill, town ? 'npc' : 'enemy');
+    if (!town && !valley) {
+      near(grove, 'chest', -1, 0);
+      near(shore, 'crystal', -1, 0);
+      near(hill, 'tower', 1, -2);
+    }
+    const sites = objects.flatMap((v, i) => (v ? [i] : []));
+    sites.push(index(start), index(end));
+    terrain.forEach((tile, i) => {
+      if (tile === 5) sites.push(i);
+    });
+    decor();
+    // The outer forest frames the clearings. Leave enough space for the
+    // crowns in front of a building or an objective in both projections.
+    each((x, y, i) => {
+      if (objects[i] || ![0, 6].includes(terrain[i])) return;
+      const edge = Math.min(x, w - x - 1, y, h - y - 1);
+      if (edge < 2 && rnd() < Math.min(1, d * 3) * (edge ? 0.27 : 0.58)) at(x, y, rnd() < 0.84 ? 'tree' : 'rock');
+      else if (terrain[i] === 6 && rnd() < 0.07 * d) at(x, y, 'mushroom');
+    });
+    for (const i of sites)
+      for (let y = -1; y <= 2; y++)
+        for (let x = -1; x <= 2; x++) {
+          const j = i + x + y * w;
+          if (Math.abs((j % w) - (i % w)) > 2 || j < 0 || j >= objects.length) continue;
+          if (objects[j] === 1 || objects[j] === 2) objects[j] = 0;
+        }
+  } else if (genre === 'citadel') {
     // A fortified keep, inner courtyard, four corner towers and a drawbridge.
     meadows();
     decor();
@@ -569,10 +764,11 @@ export function generate(settings: Settings): Layout {
     for (let y = 0; y < h; y++)
       for (let x = 0; x < Math.ceil(w / 2); x++) {
         const barrier = x === 0 || !y || y === h - 1;
-        const tile = barrier ? 1 : y === mid ? 3 : rnd() < d * 0.31 ? 1 : Math.abs(y - mid) <= 2 ? 4 : 0;
+        const cover = Math.sin(0.75 * x + seed) + Math.cos(0.93 * y - seed);
+        const tile = barrier ? 1 : y === mid ? 3 : cover > 1.8 - 0.98 * d ? 1 : Math.abs(y - mid) <= 2 ? 4 : 0;
         for (const i of [y * w + x, y * w + w - 1 - x]) {
           terrain[i] = tile;
-          if (tile === 1 && !barrier) objects[i] = 0;
+          if (!barrier && tile === 0 && x === 4 && Math.abs(y - mid) === 2) objects[i] = props.indexOf('medkit');
         }
       }
     for (const y of [3, h - 4]) {
@@ -646,63 +842,6 @@ export function generate(settings: Settings): Layout {
       x = right + 2 + roll(2);
       y = Math.max(5, Math.min(h - 3, y + roll(5) - 2));
     }
-  } else {
-    meadows();
-    const town = genre === 'town';
-    const river: Point[] = Array.from({ length: h }, (_, y) => [
-      Math.round(w * (0.5 + (town ? 0 : 0.085 * Math.sin(seed + y * 0.34)))),
-      y,
-    ]);
-    road(river, 2, 1);
-    const places = [point(0.2, 0.27), point(0.36, 0.72), point(0.68, 0.38), point(0.8, 0.76)];
-    if (town) {
-      for (let x = 3; x < w - 2; x += 6) {
-        if (Math.abs(x - w * 0.5) < 2) continue;
-        road([
-          [x, 1],
-          [x, h - 2],
-        ]);
-        for (let y = 2; y < h - 2; y += 5)
-          for (const u of [x - 1, x + 1]) {
-            const i = y * w + u;
-            if (terrain[i] !== 2 && rnd() < 0.4 + 0.6 * d) {
-              area([u, y], 0, 1, 7, true);
-              objects[i] = 3;
-            }
-          }
-      }
-      for (let y = 4; y < h - 1; y += 5)
-        road([
-          [1, y],
-          [w - 2, y],
-        ]);
-    }
-    decor();
-    if (town) road([start, places[1], places[2], end]);
-    else {
-      // Cross the river perpendicular to the bank. Keep two clearings and
-      // connect a smaller camp via a northern forest trail.
-      const ford = my + roll(3) - 1;
-      for (const p of places) area(p, 2, 1, 0);
-      road([start, places[1], [places[1][0], ford], [places[2][0], ford], places[2], end]);
-      const camp = point(0.31, 0.15);
-      road([places[0], camp]);
-      place(camp, 'campfire');
-      at(camp[0], camp[1] - 1, 'tent');
-      for (const x of [river[ford][0] - 3, river[ford][0] + 3]) at(x, ford, 'lamp');
-    }
-    road([places[0], [places[0][0], places[1][1]], places[1]]);
-    road([places[2], [places[3][0], places[2][1]], places[3]]);
-    if (town) road([places[0], [places[2][0], places[0][1]], places[2]]);
-    places.forEach((p, k) => {
-      objects[index(p)] = [7, 8, 6, 9][k];
-      if (!town) {
-        const site = [-w, -w - 1, -w + 1, 1, -1]
-          .map((offset) => index(p) + offset)
-          .find((i) => !objects[i] && [0, 4, 6, 7].includes(terrain[i]));
-        if (site !== undefined) objects[site] = props.indexOf((['tower', 'house', 'windmill', 'well'] as const)[k]);
-      }
-    });
   }
   objects[index(start)] = 4;
   objects[index(end)] = 5;

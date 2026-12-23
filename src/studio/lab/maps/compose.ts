@@ -1,5 +1,6 @@
 import {
   blocked,
+  checkDesign,
   genres,
   ground,
   props,
@@ -10,6 +11,7 @@ import {
   lights,
   anchors,
   routeFor,
+  traceRoad,
   badMarkers,
   sideScroller,
   onRoad,
@@ -18,6 +20,7 @@ import {
   solidProps,
   suggestedTheme,
   type DesignMode,
+  type Genre,
   type LockKey,
   type Prop,
   defaultProjection,
@@ -120,6 +123,7 @@ export const genreNames = (tr = translate) => [
   tr('Hẻm núi', 'Canyon'),
   tr('Đền nổi', 'Floating shrines'),
   tr('Đảo trên mây', 'Sky islands'),
+  tr('Thung lũng tu tiên', 'Cultivation valley'),
 ];
 
 export const styleNames = (tr = translate) => [
@@ -139,7 +143,19 @@ export function searchKey(value: string) {
   return value.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
 }
 const bilingual = (vi: string, en: string) => vi + ' ' + en;
-export const genreKeywords = genreNames(bilingual).map((name, i) => searchKey(name + ' ' + genres[i]));
+export const genreKeywords = genreNames(bilingual).map((name, i) =>
+  searchKey(name + ' ' + genres[i] + (genres[i] === 'valley' ? ' tien hiep xianxia tan thu' : '')),
+);
+
+export function requestsNewMap(brief: string) {
+  const text = searchKey(brief);
+  const request = text.replace(/^(hay|vui long|please|toi muon)\s+/, '');
+  return (
+    /^(tao|dung|thiet ke|lam) (moi (mot )?(map|ban do)|(mot )?(map|ban do) moi)\b/.test(request) ||
+    /^(doi|chuyen) (the loai|map sang|ban do sang)\b/.test(request) ||
+    /^(create|generate|build|make) (a )?new (map|level)\b|^change (the )?genre\b/.test(request)
+  );
+}
 export const tileKeywords = tileNames(bilingual).map((name, i) => searchKey(name + ' ' + slots[i]));
 export const packKeywords = ['dia hinh terrain', ...packNames(bilingual).map(searchKey)];
 export const themeNames = (tr = translate) => [
@@ -192,6 +208,7 @@ function decorate(map: Layout, requests: { tile: Prop; near: (typeof anchors)[nu
       for (const i of ledges.slice(0, count)) objects[i] = props.indexOf(tile);
       continue;
     }
+    const placed: number[] = [];
     for (let n = 0; n < count; n++) {
       const parent = new Int32Array(objects.length).fill(-1);
       const queue = [route[0]];
@@ -204,7 +221,11 @@ function decorate(map: Layout, requests: { tile: Prop; near: (typeof anchors)[nu
           (!solid || (!reserved.has(i) && ![3, 5].includes(terrain[i]))) &&
           !(tile === 'crystal' && map.genre === 'circuit' && [3, 5].includes(terrain[i]))
         ) {
-          const cost = distance(i);
+          const crowded = placed.some(
+            (j) =>
+              Math.max(Math.abs((i % cols) - (j % cols)), Math.abs(Math.floor(i / cols) - Math.floor(j / cols))) < 2,
+          );
+          const cost = distance(i) + (crowded ? 10 : 0) + (tile === 'tree' && terrain[i] !== 6 ? 3 : 0);
           if (cost < score) {
             best = i;
             score = cost;
@@ -217,6 +238,7 @@ function decorate(map: Layout, requests: { tile: Prop; near: (typeof anchors)[nu
         }
       }
       if (best < 0) return false;
+      placed.push(best);
       objects[best] = props.indexOf(tile);
       for (let i = best; !reserved.has(i); i = parent[i]) reserved.add(i);
     }
@@ -225,7 +247,15 @@ function decorate(map: Layout, requests: { tile: Prop; near: (typeof anchors)[nu
 }
 
 // Never execute model output. Only apply bounded, named operations to a local copy.
-export function composePlan(raw: string, base: Scene, mode: DesignMode, samples: Sample[], locks: LockKey[] = []) {
+export function composePlan(
+  raw: string,
+  base: Scene,
+  mode: DesignMode,
+  samples: Sample[],
+  locks: LockKey[] = [],
+  targetGenre?: Genre,
+  cli = false,
+) {
   const invalid = (): never => {
     throw Error(
       translate(
@@ -252,17 +282,26 @@ export function composePlan(raw: string, base: Scene, mode: DesignMode, samples:
     !Array.isArray(plan.landmarks ?? []) ||
     (plan.landmarks?.length || 0) > 12 ||
     (mode === 'restyle' && (plan.paint.length || plan.landmarks?.length)) ||
-    (mode === 'new' && !plan.paint.length && !plan.genre && !plan.bindings?.length && !plan.landmarks?.length) ||
+    (mode === 'new' &&
+      !plan.paint.length &&
+      !plan.genre &&
+      !targetGenre &&
+      !plan.bindings?.length &&
+      !plan.landmarks?.length) ||
     !Array.isArray(plan.bindings ?? []) ||
     (plan.bindings?.length || 0) > slots.length
   )
     return invalid();
-  const { cols, rows } = base.map;
+  const size =
+    mode === 'new' && plan.size !== undefined
+      ? (layouts.find(([w, h]) => plan.size === w + 'x' + h) ?? invalid())
+      : [base.map.cols, base.map.rows];
+  const [cols, rows] = size;
   const pick = <K extends LockKey>(key: K, fallback: Layout[K]): Layout[K] =>
     locks.includes(key) ? base.map[key] : (plan[key] ?? fallback);
-  const genre = mode === 'new' ? pick('genre', base.map.genre) : base.map.genre;
+  const genre = mode === 'new' ? (targetGenre ?? pick('genre', base.map.genre)) : base.map.genre;
   const changed = genre !== base.map.genre;
-  const theme = pick('theme', (changed && suggestedTheme[genre]) || base.map.theme);
+  const theme = pick('theme', changed ? suggestedTheme[genre] : base.map.theme);
   const projection = pick('projection', changed ? defaultProjection(genre) : base.map.projection);
   const style = pick('style', base.map.style ?? 'pixel') ?? 'pixel';
   const light = pick('light', base.map.light ?? 'day') ?? 'day';
@@ -274,28 +313,113 @@ export function composePlan(raw: string, base: Scene, mode: DesignMode, samples:
     !lights.includes(light)
   )
     return invalid();
-  const map =
-    mode === 'new'
-      ? generate({
-          cols,
-          rows,
-          genre,
-          projection,
-          theme,
-          style,
-          light,
-          seed: number(plan.seed ?? base.map.seed, 1, 999),
-          density: number(plan.density ?? base.map.density, 0, 100),
-        })
-      : { ...base.map, theme, projection, style, light, objects: base.map.objects.slice() };
+  const settings = {
+    cols,
+    rows,
+    genre,
+    projection,
+    theme,
+    style,
+    light,
+    seed: number(plan.seed ?? base.map.seed, 1, 999),
+    density: number(plan.density ?? base.map.density, 0, 100),
+  };
+  if (cli && mode === 'new' && (!plan.layout || !plan.design || !plan.paint.length))
+    throw Error(
+      translate(
+        'CLI chưa gửi đủ bố cục và bộ asset. Hãy tạo lại bản nháp.',
+        'CLI returned an incomplete layout or asset kit. Regenerate the proposal.',
+      ),
+    );
+  const fresh = () => {
+    if (!plan.layout) return generate(settings);
+    const { fill, start, exit } = plan.layout;
+    if (!ground.includes(fill)) return invalid();
+    const terrain = Array<number>(cols * rows).fill(ground.indexOf(fill));
+    const objects = Array<number>(cols * rows).fill(0);
+    const index = (p: number[]) =>
+      Array.isArray(p) && p.length === 2 ? number(p[1], 0, rows - 1) * cols + number(p[0], 0, cols - 1) : invalid();
+    const from = index(start),
+      to = index(exit);
+    if (from === to) return invalid();
+    objects[from] = 4;
+    objects[to] = 5;
+    return { ...settings, terrain, objects, landscape: 2 as const };
+  };
+  const map: Layout =
+    mode === 'new' ? fresh() : { ...base.map, theme, projection, style, light, objects: base.map.objects.slice() };
+  if (plan.design !== undefined) {
+    const design = checkDesign(plan.design);
+    if (
+      cli &&
+      mode === 'new' &&
+      (!design.assets.some((a) => a.role === 'hero') || !design.assets.some((a) => a.role !== 'hero'))
+    )
+      return invalid();
+    if (mode === 'edit' && base.map.design)
+      design.assets = checkDesign({
+        ...design,
+        assets: [
+          ...base.map.design.assets.filter((a) => !design.assets.some((b) => a.role === b.role)),
+          ...design.assets,
+        ],
+      }).assets;
+    map.design = design;
+  }
   for (const op of plan.paint) {
-    if (!op || !['dot', 'box', 'line'].includes(op.shape) || typeof op.tile !== 'string') return invalid();
+    if (!op || !['dot', 'box', 'line', 'ellipse', 'trail', 'scatter'].includes(op.shape) || typeof op.tile !== 'string')
+      return invalid();
     const layer = ground.includes(op.tile) ? 'terrain' : 'objects';
     const tile = layer === 'terrain' ? ground.indexOf(op.tile) : props.indexOf(op.tile);
     if (tile < 0) return invalid();
     const pos = (x: number, y: number) => number(y, 0, rows - 1) * cols + number(x, 0, cols - 1);
+    // A trail travels through its waypoints on the four-way gameplay grid.
+    // The model need not know the exact position of a generated river.
+    if (op.shape === 'trail') {
+      if (op.tile !== 'road' || !Array.isArray(op.points) || op.points.length < 2 || op.points.length > 16)
+        return invalid();
+      const terrain = (map.terrain = map.terrain.slice());
+      const pave = (x: number, y: number) => {
+        const i = y * cols + x;
+        terrain[i] = [2, 5].includes(terrain[i]) ? 5 : 3;
+        if (solidProps.includes(props[map.objects[i]])) map.objects[i] = 0;
+      };
+      let last = -1;
+      for (const pair of op.points) {
+        if (!Array.isArray(pair) || pair.length !== 2) return invalid();
+        const next = pos(pair[0], pair[1]);
+        if (last >= 0) traceRoad(last % cols, Math.floor(last / cols), pair[0], pair[1], pave);
+        last = next;
+      }
+      continue;
+    }
     const from = pos(op.x, op.y),
       to = op.shape === 'dot' ? from : pos(op.x2, op.y2);
+    if (op.shape === 'scatter') {
+      if (layer !== 'objects' || tile < 1 || [4, 5].includes(tile)) return invalid();
+      const chance = number(op.chance, 1, 100);
+      for (let y = Math.min(op.y, op.y2); y <= Math.max(op.y, op.y2); y++)
+        for (let x = Math.min(op.x, op.x2); x <= Math.max(op.x, op.x2); x++) {
+          const i = y * cols + x;
+          let hash = Math.imul(i + map.seed * 971, 0x9e3779b1);
+          hash = Math.imul(hash ^ (hash >>> 16), 0x45d9f3b);
+          if (!map.objects[i] && [0, 4, 6, 7].includes(map.terrain[i]) && (hash >>> 0) % 100 < chance)
+            map.objects[i] = tile;
+        }
+      continue;
+    }
+    if (op.shape === 'ellipse') {
+      if (layer !== 'terrain') return invalid();
+      const terrain = (map.terrain = map.terrain.slice());
+      const rx = (Math.abs(op.x2 - op.x) + 1) / 2,
+        ry = (Math.abs(op.y2 - op.y) + 1) / 2;
+      const cx = (op.x2 + op.x) / 2,
+        cy = (op.y2 + op.y) / 2;
+      for (let y = Math.min(op.y, op.y2); y <= Math.max(op.y, op.y2); y++)
+        for (let x = Math.min(op.x, op.x2); x <= Math.max(op.x, op.x2); x++)
+          if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) terrain[y * cols + x] = tile;
+      continue;
+    }
     const markers = layer === 'terrain' ? [] : [4, 5];
     if (
       markers.includes(tile) &&
@@ -328,6 +452,12 @@ export function composePlan(raw: string, base: Scene, mode: DesignMode, samples:
         ),
       );
   }
+  if (
+    cli &&
+    mode === 'new' &&
+    !map.design?.assets.some((a) => a.role !== 'hero' && map.objects.includes(props.indexOf(a.role)))
+  )
+    return invalid();
   const skins = { ...base.skins };
   const assigned = new Set<Slot>();
   for (const binding of plan.bindings ?? []) {
@@ -337,6 +467,7 @@ export function composePlan(raw: string, base: Scene, mode: DesignMode, samples:
   }
   if (
     mode !== 'new' &&
+    JSON.stringify(map.design) === JSON.stringify(base.map.design) &&
     slots.every((slot) => skins[slot] === base.skins[slot]) &&
     map.terrain.every((t, i) => t === base.map.terrain[i] && map.objects[i] === base.map.objects[i]) &&
     theme === base.map.theme &&

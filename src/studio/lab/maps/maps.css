@@ -61,6 +61,19 @@
   align-items: center;
   justify-content: space-between;
 }
+.studio .ms .ms-library-title select {
+  width: 66%;
+  color: var(--accent);
+}
+.ms .ms-genre-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ms .ms-genre-target select {
+  flex: 1;
+}
 .ms .ms-genres {
   display: grid;
   max-height: clamp(132px, 24vh, 300px);
@@ -664,4 +677,145 @@
 }
 .ms.ms-focus .ms-center {
   height: 100%;
+}
+.ms-kit {
+  padding: 9px;
+  background: var(--st-plate);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+}
+.ms-kit summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.ms-kit summary svg {
+  vertical-align: middle;
+}
+.ms-kit[open] > * + * {
+  display: flex;
+  margin-top: 8px;
+  gap: 5px;
+  align-items: center;
+}
+.ms-kit .ms-pieces,
+.ms-kit .ms-swatches {
+  flex-wrap: wrap;
+  max-height: 104px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ms-kit .ms-pieces button {
+  border-radius: 6px;
+  background: var(--bg-elev-2);
+  width: 40px;
+  height: 40px;
+  padding: 3px;
+}
+.ms-kit .ms-pieces button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.ms-kit .ms-pieces img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ms-kit input[type='color'] {
+  padding: 0;
+  width: 27px;
+  height: 24px;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.ms-kit input[type='range'] {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--accent);
+}
+.ms-kit .ms-kit-selected img {
+  width: 70px;
+  height: 70px;
+  object-fit: contain;
+}
+.ms-kit .ms-kit-selected span {
+  overflow-wrap: anywhere;
+}
+.ms-kit .ms-kit-selected small {
+  display: block;
+}
+.ms-kit .st-btn {
+  width: 100%;
+}
+.studio .ms:has(.ms-game) {
+  display: block;
+}
+.studio .ms:has(.ms-game) > :is(section, aside) {
+  display: none;
+}
+.ms .ms-game {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px;
+  gap: 9px;
+  background: var(--st-plate);
+}
+.studio .ms-game header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0;
+}
+.ms-game header b {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ms-game header span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.ms-game footer {
+  text-align: center;
+  color: var(--text-secondary);
+}
+.ms .ms-screen {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at center, #294356, #091120);
+}
+.ms-screen canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  outline: 0;
+  cursor: pointer;
+  touch-action: none;
+}
+.ms-game .ms-finish {
+  position: absolute;
+  inset: 0;
+  background: #0411208c;
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-content: center;
+  gap: 15px;
+  text-align: center;
+}
+.ms-finish strong {
+  font-size: 24px;
+  color: #fff;
+}
+.ms .ms-try {
+  flex: none;
 }

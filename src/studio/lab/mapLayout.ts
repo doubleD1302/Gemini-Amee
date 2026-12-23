@@ -25,6 +25,7 @@ export const genres = [
   'canyon',
   'shrines',
   'skyway',
+  'valley',
 ] as const;
 export const themes = [
   'grove',
@@ -113,10 +114,19 @@ export const defaultProjection = (genre: Genre): Projection =>
     ? 'side'
     : ['citadel', 'canyon'].includes(genre)
       ? 'oblique'
-      : ['tactics', 'moba', 'farm', 'city', 'harbor', 'shrines'].includes(genre)
+      : ['tactics', 'moba', 'farm', 'city', 'harbor', 'shrines', 'valley'].includes(genre)
         ? 'iso'
         : 'top';
-export const suggestedTheme: Partial<Record<Genre, Theme>> = {
+export const suggestedTheme: Record<Genre, Theme> = {
+  adventure: 'grove',
+  dungeon: 'twilight',
+  islands: 'lagoon',
+  town: 'grove',
+  arena: 'dunes',
+  defense: 'grove',
+  circuit: 'steel',
+  platform: 'grove',
+  valley: 'grove',
   citadel: 'autumn',
   boss: 'volcano',
   canyon: 'dunes',
@@ -137,7 +147,71 @@ export const suggestedTheme: Partial<Record<Genre, Theme>> = {
 };
 export type Slot = (typeof slots)[number];
 export type Layer = 'terrain' | 'objects';
+// Agent artwork is plain data. Only absolute, filled paths are allowed.
+export type MapSprite = { role: Prop | 'hero'; name: string; size: number; layers: [string, string][] };
+export type MapDesign = { name: string; palette: string[]; assets: MapSprite[] };
+export function checkDesign(d: MapDesign): MapDesign {
+  const fail = (): never => {
+    throw Error('Map Studio · Invalid agent artwork');
+  };
+  const label = (s: string) => (typeof s === 'string' && s.trim() ? s.trim().slice(0, 80) : fail());
+  const color = (s: string) => (typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s) ? s : fail());
+  if (
+    !d ||
+    !Array.isArray(d.palette) ||
+    d.palette.length !== 6 ||
+    !Array.isArray(d.assets) ||
+    !d.assets.length ||
+    d.assets.length > 24
+  )
+    return fail();
+  const roles = new Set<string>();
+  let remaining = 48000;
+  const assets = d.assets.map((a) => {
+    if (
+      !a ||
+      (a.role !== 'hero' && props.indexOf(a.role) < 1) ||
+      roles.has(a.role) ||
+      !Number.isInteger(a.size) ||
+      a.size < 12 ||
+      a.size > 96 ||
+      !Array.isArray(a.layers) ||
+      !a.layers.length ||
+      a.layers.length > 48
+    )
+      return fail();
+    roles.add(a.role);
+    const layers = a.layers.map((layer): [string, string] => {
+      if (!Array.isArray(layer) || layer.length !== 2) return fail();
+      const [fill, path] = layer;
+      if (
+        typeof path !== 'string' ||
+        path.length > 1500 ||
+        (remaining -= path.length) < 0 ||
+        !/^M[0-9MLQCZ.,\s-]+Z$/u.test(path)
+      )
+        return fail();
+      const tokens = path.match(/[MLQCZ]|-?(?:\d+(?:\.\d*)?|\.\d+)/g)!;
+      if (tokens.join('') !== path.replace(/[,\s]/g, '')) return fail();
+      let open = false;
+      for (let i = 0; i < tokens.length; ) {
+        const op = tokens[i++];
+        if ((op === 'M') === open) return fail();
+        open = op !== 'Z';
+        const count = op === 'M' || op === 'L' ? 2 : op === 'Q' ? 4 : op === 'C' ? 6 : op === 'Z' ? 0 : fail();
+        for (let j = 0; j < count; j++) {
+          const n = Number(tokens[i++]);
+          if (!Number.isFinite(n) || n < -100 || n > 200) return fail();
+        }
+      }
+      return [color(fill), path];
+    });
+    return { role: a.role, name: label(a.name), size: a.size, layers };
+  });
+  return { name: label(d.name), palette: d.palette.map(color), assets };
+}
 export interface Settings {
+  design?: MapDesign;
   cols: number;
   rows: number;
   genre: Genre;
@@ -147,6 +221,8 @@ export interface Settings {
   projection: Projection;
   style?: ArtStyle;
   light?: Light;
+  // Absent on saved maps whose image layers used only the original atlas.
+  landscape?: 1 | 2;
 }
 export interface Layout extends Settings {
   terrain: number[];
@@ -171,6 +247,7 @@ export function checkMap(data: StoredMap): StoredMap {
     !projections.includes(projection) ||
     (style !== undefined && !styles.includes(style)) ||
     (light !== undefined && (!style || !lights.includes(light))) ||
+    (data.landscape !== undefined && ![1, 2].includes(data.landscape)) ||
     (version === 1 && (genres.indexOf(genre) >= 8 || themes.indexOf(theme) >= 6)) ||
     typeof atlas !== 'string' ||
     !/^[a-f0-9]{64}$/.test(atlas) ||
@@ -198,6 +275,8 @@ export function checkMap(data: StoredMap): StoredMap {
     version,
     projection,
     ...(version === 2 && style ? { style, ...(light && { light }) } : {}),
+    ...(data.landscape ? { landscape: data.landscape } : {}),
+    ...(data.design !== undefined ? { design: checkDesign(data.design) } : {}),
     atlas,
     cols,
     rows,
@@ -240,6 +319,20 @@ export function badMarkers(map: Layout) {
 }
 export const roadOnly = (genre: Genre) => genre === 'circuit' || genre === 'defense';
 export const onRoad = (m: Layout, i: number) => m.terrain[i] === 3 || m.terrain[i] === 5;
+
+// A diagonal raster line needs one extra cell at each corner to stay
+// connected under the same four-way movement rules as routeFor.
+export function traceRoad(x: number, y: number, u: number, v: number, draw: (x: number, y: number) => void) {
+  const steps = Math.max(1, Math.abs(u - x), Math.abs(v - y));
+  let previous = x;
+  for (let k = 0; k <= steps; k++) {
+    const col = Math.round(x + ((u - x) * k) / steps);
+    const row = Math.round(y + ((v - y) * k) / steps);
+    if (previous !== col) draw(previous, row);
+    draw(col, row);
+    previous = col;
+  }
+}
 
 // Both the editor and exported route use four-way travel. Defense units and
 // racers stay on the road. Crystals on a circuit mark clockwise checkpoints.

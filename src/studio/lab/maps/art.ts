@@ -14,11 +14,47 @@ import {
   type Theme,
   type ArtStyle,
   type Light,
+  type Genre,
 } from '../mapLayout';
 import { random } from '../terrain';
 import { drawProp } from './propArt';
 import { landmark, palette, surface } from './illustration';
-import { horizon, lighting } from '../mapProjection';
+import { horizon, lighting, spriteSize } from '../mapProjection';
+import { paintedFloor, paintedProps, paintedTile, hasScenery, sourceSprite, type PaintKit } from '../mapPainting';
+
+import { vectorImage } from '../mapVector';
+import type { Prop } from '../mapLayout';
+function spriteCanvas(img: { w: number; h: number; data: Uint8ClampedArray }) {
+  const c = make(img.w, img.h);
+  ctx2(c).putImageData(new ImageData(new Uint8ClampedArray(img.data), img.w, img.h), 0, 0);
+  return c;
+}
+export function mapSprite(m: Layout, role: Prop | 'hero') {
+  const src = kit && sourceSprite(kit, m, role);
+  return src ? spriteCanvas(src) : undefined;
+}
+let kit: PaintKit | undefined;
+let pending: Promise<void> | undefined;
+export function loadArt() {
+  const read = async (name: string) => {
+    const img = new Image();
+    img.src = './map-art/' + name + '.png';
+    await img.decode();
+    const w = img.naturalWidth,
+      h = img.naturalHeight;
+    const g = ctx2(make(w, h));
+    g.drawImage(img, 0, 0);
+    return { w, h, data: g.getImageData(0, 0, w, h).data };
+  };
+  return (pending ??= Promise.all(['earth', 'garden', 'village', 'items'].map(read))
+    .then(([earth, garden, village, items]) => {
+      kit = { earth, garden, village, items };
+    })
+    .catch((error) => {
+      pending = undefined;
+      throw error;
+    }));
+}
 
 export type Sample = { name: string; image: HTMLCanvasElement };
 export type Skins = Partial<Record<Slot, Sample>>;
@@ -167,11 +203,21 @@ export function sampleIndex(key: Slot) {
   const i = slots.indexOf(key);
   return i < ground.length ? i : i - ground.length + 128;
 }
-export function makeAtlas(theme: Theme, skins: Skins, side: boolean, style: ArtStyle = 'pixel', time: Light = 'day') {
+export function makeAtlas(
+  theme: Theme,
+  skins: Skins,
+  side: boolean,
+  style: ArtStyle = 'pixel',
+  time: Light = 'day',
+  genre?: Genre,
+  design?: Layout['design'],
+) {
   const atlas = make(atlasCols * unit, atlasRows * unit),
     g = ctx2(atlas);
   g.imageSmoothingEnabled = false;
-  const p = palette(colors[theme], style, time);
+  const basePalette = colors[theme].slice();
+  if (design) [0, 1, 3, 6, 4, 10].forEach((slot, i) => (basePalette[slot] = design.palette[i]));
+  const p = palette(basePalette, style, time);
   const [base, dark, light, leaf, dust, wood, water, wave, stone, rock, roof] = p;
   const ink = '#242639',
     sun = '#ffefa1',
@@ -208,7 +254,8 @@ export function makeAtlas(theme: Theme, skins: Skins, side: boolean, style: ArtS
       const mask = row < 16 ? row : 0;
       const variant = row < 16 ? 0 : row - 16;
       tile(row < 16 ? mask * 8 + t : terrainBase + variant * 8 + t, key, () => {
-        if (style !== 'pixel') return surface(g, p, style, t, mask, variant, side);
+        if (style !== 'pixel')
+          return surface(g, p, style, t, mask, variant, side, genre === 'valley' && theme !== 'volcano');
         const r = random(81227 + t * 457 + mask * 779 + variant * 391);
         const background = side && t === 0 ? '#89c4df' : [base, stone, water, dust, '#e7c884', wood, dark, wood][t];
         rect(0, 0, 24, 24, background);
@@ -306,6 +353,22 @@ export function makeAtlas(theme: Theme, skins: Skins, side: boolean, style: ArtS
   function sprite(i: number, id: number, variant: number) {
     const key = props[i];
     if (key === 'empty') return;
+    const custom = design?.assets.find((a) => a.role === key);
+    if (custom && !skins[key]) {
+      const image = spriteCanvas(vectorImage(custom));
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(image, (id % atlasCols) * unit, Math.floor(id / atlasCols) * unit, unit, unit);
+      g.imageSmoothingEnabled = false;
+      return;
+    }
+    if (style === 'storybook' && kit && !skins[key]) {
+      const pixels = paintedTile(kit, key, variant, genre, theme, time);
+      if (pixels) {
+        g.putImageData(new ImageData(pixels, unit, unit), (id % atlasCols) * unit, Math.floor(id / atlasCols) * unit);
+        return;
+      }
+    }
     tile(id, key, () => {
       if (i <= 3 && style !== 'pixel') return landmark(g, p, style, key, variant);
       if (i <= 3 && variant % 2) {
@@ -437,6 +500,7 @@ export function drawMap(
   showObjects = true,
   skins: Skins = {},
   illuminate = true,
+  surface = terrainCanvas(m, skins, atlas, false),
 ) {
   g.clearRect(0, 0, g.canvas.width, g.canvas.height);
   g.imageSmoothingEnabled = false;
@@ -446,9 +510,48 @@ export function drawMap(
     const x = (i % m.cols) * unit,
       y = Math.floor(i / m.cols) * unit;
     if (!sky || m.terrain[i]) stamp(g, atlas, tileIndex(m, i, 'terrain'), x, y);
-    if (showObjects) stamp(g, atlas, tileIndex(m, i, 'objects'), x, y);
+  }
+  if (surface) g.drawImage(surface, 0, 0, m.cols * unit, m.rows * unit);
+  const painted = showObjects && objectCanvas(m, skins, atlas, false);
+  if (painted) g.drawImage(painted, 0, 0);
+  else if (showObjects) {
+    for (let i = 0; i < m.objects.length; i++) {
+      const id = tileIndex(m, i, 'objects');
+      if (id < 0) continue;
+      const size = spriteSize(m, skins, id);
+      const x = (i % m.cols) * unit + Math.round((unit - size) / 2);
+      const y = Math.floor(i / m.cols) * unit + unit - size;
+      g.imageSmoothingEnabled = size !== unit;
+      g.drawImage(atlas, (id % atlasCols) * unit, Math.floor(id / atlasCols) * unit, unit, unit, x, y, size, size);
+    }
+    g.imageSmoothingEnabled = false;
   }
   if (illuminate) drawLighting(g, lightCanvas(m, skins, false, showObjects));
+}
+export function terrainCanvas(
+  m: Layout,
+  skins: Skins,
+  atlas: HTMLCanvasElement,
+  projected: boolean,
+  drawBridges = true,
+  scale = 1,
+) {
+  if (!m.landscape || m.style !== 'storybook' || m.projection === 'side') return;
+  const pixels = ctx2(atlas).getImageData(0, 0, atlas.width, atlas.height).data;
+  const surface = paintedFloor(m, skins, pixels, projected, kit, drawBridges, scale);
+  if (!surface) return;
+  const c = make(surface.w, surface.h);
+  ctx2(c).putImageData(new ImageData(surface.data, surface.w, surface.h), 0, 0);
+  return c;
+}
+export function objectCanvas(m: Layout, skins: Skins, atlas: HTMLCanvasElement, projected: boolean, scale = 1) {
+  if (!hasScenery(m)) return;
+  const pixels = ctx2(atlas).getImageData(0, 0, atlas.width, atlas.height).data;
+  const layer = paintedProps(m, skins, pixels, projected, kit, scale);
+  if (!layer) return;
+  const c = make(layer.w, layer.h);
+  ctx2(c).putImageData(new ImageData(layer.data, layer.w, layer.h), 0, 0);
+  return c;
 }
 export function lightCanvas(m: Layout, skins: Skins, projected: boolean, showObjects: boolean) {
   const field = lighting(m, skins, projected, showObjects);
